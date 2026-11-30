@@ -26,6 +26,7 @@ from spawn_clipper.policy import (
     PolicyError,
     assert_direct_source_url,
     assert_public_addresses,
+    assert_public_import_host,
     classify_import_url,
     refuse_publish_environment,
 )
@@ -180,6 +181,21 @@ def check_platform_info(info: dict, max_duration_ms: int) -> None:
             raise PolicyError("IMPORT_TOO_LONG")
 
 
+def _validate_platform_media_url(media: object) -> str:
+    if not isinstance(media, str) or not media or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in media):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    try:
+        parsed = urlparse(media)
+        port = parsed.port
+    except ValueError as error:
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
+    if parsed.scheme != "https" or parsed.username or parsed.password or "@" in parsed.netloc or port not in (None, 443):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    assert_public_import_host(host)
+    return host
+
+
 def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_duration_ms: int) -> Path:
     import re
 
@@ -226,12 +242,14 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
             # Resolves short links with the same extractor list and picks formats. Nothing is downloaded yet.
             info = ydl.extract_info(url, download=False)
             check_platform_info(info, max_duration_ms)
-            for chosen in info.get("requested_formats") or [info]:
-                media = chosen.get("url")
-                host = (urlparse(media).hostname or "") if isinstance(media, str) else ""
-                if not host or urlparse(media).scheme != "https":
+            raw_formats = info.get("requested_formats")
+            if raw_formats is not None and not isinstance(raw_formats, list):
+                raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+            for chosen in raw_formats or [info]:
+                if not isinstance(chosen, dict):
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-                resolve_public(host.lower())
+                host = _validate_platform_media_url(chosen.get("url"))
+                resolve_public(host)
             ydl.process_info(info)
     except PolicyError:
         raise

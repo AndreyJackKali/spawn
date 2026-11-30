@@ -255,6 +255,58 @@ class ImporterHelpersTest(unittest.TestCase):
         self.assertEqual(video, {"codec_type": "video", "disposition": "bad"})
         self.assertEqual(audio, {"codec_type": "audio"})
 
+    def test_fetch_platform_enforces_host_port_userinfo_and_format_dict_policy(self):
+        import sys
+        import tempfile
+        import types
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        for info, expected_code in (
+            ({"url": "https://1.1.1.1/video.mp4"}, "IMPORT_URL_PRIVATE"),
+            ({"url": "https://localhost./video.mp4"}, "IMPORT_URL_PRIVATE"),
+            ({"url": "https://cdn.example.com:8443/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://@cdn.example.com/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://user:pass@cdn.example.com/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://[::1/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://cdn.example.com/video.mp4\n"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"requested_formats": ["not-a-dict"]}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"requested_formats": "not-a-list"}, "IMPORT_FORMAT_UNSUPPORTED"),
+        ):
+            with self.subTest(info=info):
+                processed = []
+
+                class _FakeYDL:
+                    def __init__(self, _opts):
+                        pass
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_exc):
+                        return False
+
+                    def extract_info(self, _url, download=False):
+                        return info
+
+                    def process_info(self, _info):
+                        processed.append(True)
+
+                fake_yt_dlp = types.ModuleType("yt_dlp")
+                fake_yt_dlp.YoutubeDL = _FakeYDL
+                fake_yt_dlp.utils = types.SimpleNamespace(DownloadError=RuntimeError)
+                with (
+                    tempfile.TemporaryDirectory() as tmpdir,
+                    mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
+                    mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+                ):
+                    with self.assertRaises(PolicyError) as caught:
+                        importer._fetch_platform("https://www.youtube.com/watch?v=abc", ("youtube",), Path(tmpdir), MAX_DURATION_MS)
+                    self.assertEqual(caught.exception.code, expected_code)
+                    self.assertEqual(processed, [])
+
 
 if __name__ == "__main__":
     unittest.main()
