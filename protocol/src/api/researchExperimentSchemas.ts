@@ -134,20 +134,6 @@ export const researchPreregistration = z.object({
       message: "Preregistration phase must match sampling.kind",
     });
   }
-  if (new Set(prereg.controls.map((c) => c.control)).size !== prereg.controls.length) {
-    issue.addIssue({
-      code: "custom",
-      path: ["controls"],
-      message: "Each research control must appear once",
-    });
-  }
-  if (new Set(prereg.matching.map((m) => m.dimension)).size !== prereg.matching.length) {
-    issue.addIssue({
-      code: "custom",
-      path: ["matching"],
-      message: "Each matching dimension must appear once",
-    });
-  }
 });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
 

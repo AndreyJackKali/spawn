@@ -176,16 +176,6 @@ describe("researchExperimentSchemas invariants", () => {
     expect(researchPreregistration.safeParse(selfEndpoint).success).toBe(false);
   });
 
-  it("rejects duplicate controls or matching dimensions in researchPreregistration", () => {
-    const dupControls = basePreregistration();
-    dupControls.controls[1]!.control = dupControls.controls[0]!.control;
-    expect(researchPreregistration.safeParse(dupControls).success).toBe(false);
-
-    const dupMatching = basePreregistration();
-    dupMatching.matching[1]!.dimension = dupMatching.matching[0]!.dimension;
-    expect(researchPreregistration.safeParse(dupMatching).success).toBe(false);
-  });
-
   it("rejects inverted uncertainty intervals, invalid attempt timestamps, and duplicate coverage or usage units", () => {
     const valid = baseRecord();
     expect(researchExperimentRecord.safeParse(valid).success).toBe(true);
