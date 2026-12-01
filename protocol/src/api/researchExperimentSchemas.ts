@@ -70,7 +70,10 @@ const endpoint = z.object({
   evaluator: researchArtifactReference,
   decision_rule: researchArtifactReference,
   uncertainty_method: researchArtifactReference,
-}).strict();
+}).strict().refine(
+  (value) => value.control_condition_id !== value.treatment_condition_id,
+  { message: "Endpoint control_condition_id and treatment_condition_id must differ" },
+);
 
 export const researchPreregistration = z.object({
   schema_version: z.literal("spawn.research-preregistration.v1"),
@@ -123,7 +126,29 @@ export const researchPreregistration = z.object({
   ]),
   analysis_plan: researchArtifactReference,
   missing_outcomes_rule: researchArtifactReference,
-}).strict();
+}).strict().superRefine((prereg, issue) => {
+  if (prereg.phase !== prereg.sampling.kind) {
+    issue.addIssue({
+      code: "custom",
+      path: ["sampling", "kind"],
+      message: "Preregistration phase must match sampling.kind",
+    });
+  }
+  if (new Set(prereg.controls.map((c) => c.control)).size !== prereg.controls.length) {
+    issue.addIssue({
+      code: "custom",
+      path: ["controls"],
+      message: "Each research control must appear once",
+    });
+  }
+  if (new Set(prereg.matching.map((m) => m.dimension)).size !== prereg.matching.length) {
+    issue.addIssue({
+      code: "custom",
+      path: ["matching"],
+      message: "Each matching dimension must appear once",
+    });
+  }
+});
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
 
 const assignment = z.object({
@@ -157,7 +182,25 @@ const attempt = z.object({
       z.object({ status: z.literal("missing"), reason: text }).strict(),
     ]),
   }).strict()).max(RESEARCH_EXPERIMENT_LIMITS.endpoints),
-}).strict();
+}).strict().superRefine((value, issue) => {
+  if (value.ended_at !== null && value.started_at === null) {
+    issue.addIssue({
+      code: "custom",
+      path: ["ended_at"],
+      message: "Attempt ended_at requires started_at",
+    });
+  } else if (
+    value.started_at !== null &&
+    value.ended_at !== null &&
+    Date.parse(value.ended_at) < Date.parse(value.started_at)
+  ) {
+    issue.addIssue({
+      code: "custom",
+      path: ["ended_at"],
+      message: "Attempt ended_at must not precede started_at",
+    });
+  }
+});
 
 const money = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("external_cost"), micro_usd: amount, basis: z.enum(["observed", "estimated"]), evidence: researchArtifactReference }).strict(),
@@ -176,7 +219,10 @@ const resourceEntry = z.object({
   usage: z.array(z.object({
     unit: z.enum(["input_tokens", "output_tokens", "cpu_ms", "gpu_ms", "wall_ms", "storage_byte_seconds", "human_ms", "requests"]),
     amount,
-  }).strict()).max(8),
+  }).strict()).max(8).refine(
+    (entries) => new Set(entries.map((entry) => entry.unit)).size === entries.length,
+    { message: "Duplicate usage unit in resource entry" },
+  ),
   money,
   source: researchArtifactReference,
 }).strict();
@@ -185,7 +231,10 @@ const analysis = z.object({
   finding: z.enum(["positive", "negative", "inconclusive", "not_evaluated"]),
   estimate: z.number().finite().nullable(),
   uncertainty: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("interval"), lower: z.number().finite(), upper: z.number().finite(), level: z.number().gt(0).lt(1) }).strict(),
+    z.object({ kind: z.literal("interval"), lower: z.number().finite(), upper: z.number().finite(), level: z.number().gt(0).lt(1) }).strict().refine(
+      (interval) => interval.lower <= interval.upper,
+      { message: "Uncertainty interval lower bound must not exceed upper bound" },
+    ),
     z.object({ kind: z.literal("not_estimated"), reason: text }).strict(),
   ]),
   included_attempt_ids: z.array(id).max(RESEARCH_EXPERIMENT_LIMITS.attempts),
@@ -208,7 +257,10 @@ export const researchExperimentRecord = z.object({
       category: z.enum(RESEARCH_RESOURCE_CATEGORIES),
       status: z.enum(["recorded", "unknown", "not_applicable"]),
       explanation: text,
-    }).strict()).length(RESEARCH_RESOURCE_CATEGORIES.length),
+    }).strict()).length(RESEARCH_RESOURCE_CATEGORIES.length).refine(
+      (items) => new Set(items.map((item) => item.category)).size === items.length,
+      { message: "Each resource category must appear once in coverage" },
+    ),
     entries: z.array(resourceEntry).max(RESEARCH_EXPERIMENT_LIMITS.resources),
   }).strict(),
   analyses: z.array(analysis).max(RESEARCH_EXPERIMENT_LIMITS.endpoints),
