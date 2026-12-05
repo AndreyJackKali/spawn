@@ -39,19 +39,23 @@ function denseArtifacts(artifacts){
 function selectedPin(a,filename,hash,canonicalJson){
   const sub=a?.submission,m=sub?.manifest;
   need(submitted.includes(a?.state)&&raw(sub?.manifest_hash)&&m?.version===1&&m.provenance_kind==='external_executor'&&m.job_id===a.assignment_id&&
-    m.installation_id===a.installation_id&&m.grant_epoch===a.grant_epoch&&m.lease_generation===a.lease_generation&&hash(canonicalJson(m)).slice(7)===sub.manifest_hash&&
+    m.installation_id===a.installation_id&&m.grant_epoch===a.grant_epoch&&nat(a.lease_generation)&&a.lease_generation>0&&m.lease_generation===a.lease_generation&&
     denseArtifacts(m.artifacts),'FILE');
+  let manifestJson;try{manifestJson=canonicalJson(m);}catch{need(false,'FILE');}
+  need(hash(manifestJson).slice(7)===sub.manifest_hash,'FILE');
   const choices=m.artifacts.filter(x=>x.descriptor?.name===filename);
   need(choices.length===1,'FILE');const {upload_id,descriptor:d}=choices[0];
   need(d.media_type==='text/plain'&&raw(d.sha256)&&nat(d.size_bytes)&&d.size_bytes>0&&d.size_bytes<=8192,'FILE');
   return {submission_hash:sub.manifest_hash,upload_id,sha256:'sha256:'+d.sha256,size_bytes:d.size_bytes};
 }
-function matches(a,original,seat){return a&&original&&seat&&a.assignment_id===original.assignment_id&&a.assignment_hash===original.assignment_hash&&same(a,seat)&&a.installation_id===seat.installation_id&&a.bot_id===seat.bot_id&&a.grant_epoch===seat.grant_epoch&&a.room_id===seat.room_id;}
+function matches(a,original,seat){return a&&original&&seat&&id(original.assignment_id)&&raw(original.assignment_hash)&&a.assignment_id===original.assignment_id&&a.assignment_hash===original.assignment_hash&&same(a,seat)&&id(seat.owner_id)&&id(seat.project_id)&&id(seat.room_id)&&id(seat.installation_id)&&id(seat.bot_id)&&nat(seat.grant_epoch)&&seat.grant_epoch>0&&a.installation_id===seat.installation_id&&a.bot_id===seat.bot_id&&a.grant_epoch===seat.grant_epoch&&a.room_id===seat.room_id;}
 export function planAutomaticReview({root,source,selection,reviewAssignment,now,hash,canonicalJson}){
   const t=root?.terms,p=t?.review_automation;
   if(!p)return {state:'manual'};
   need(nat(now),'CLOCK');
-  need(isReviewAutomation(p,t)&&nat(t.expires_at_ms)&&dig(root.id)&&hash(canonicalJson(t))===root.id,'TERMS');
+  need(isReviewAutomation(p,t)&&nat(t.expires_at_ms)&&dig(root.id),'TERMS');
+  let termsJson;try{termsJson=canonicalJson(t);}catch{need(false,'TERMS');}
+  need(hash(termsJson)===root.id,'TERMS');
   if(root.state==='revoked'||now>=t.expires_at_ms)return {state:'stopped'};
   if(root.state!=='dispatched')return {state:'waiting'};
   need(matches(source,root.original,t.executor),'ORIGINAL');
