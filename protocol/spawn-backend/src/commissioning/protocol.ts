@@ -391,6 +391,34 @@ const POST_DISPATCH_PHASES = new Set<string>([
   "delivering",
   "cancel_pending",
 ]);
+const VALID_PHASES = new Set<string>([
+  "draft",
+  "requested",
+  "needs_input",
+  "quoted",
+  "approval_pending",
+  "accepted",
+  "reserve_pending",
+  "reserved",
+  "blocked",
+  ...POST_DISPATCH_PHASES,
+  "delivered",
+  "cancelled",
+  "rejected",
+  "expired",
+  "failed",
+]);
+const VALID_BUDGETS = new Set<string>([
+  "none",
+  "reserve_pending",
+  "reserved",
+  "held",
+  "unknown",
+  "settlement_pending",
+  "settled",
+  "release_pending",
+  "released",
+]);
 
 /** Local cancellation never claims a remote revoke, provider undo, or financial refund. */
 export function cancellationStatus(
@@ -400,9 +428,9 @@ export function cancellationStatus(
   assert(
     isPlainRecord(status) &&
       typeof status.phase === "string" &&
-      status.phase.trim().length > 0 &&
+      VALID_PHASES.has(status.phase) &&
       typeof status.budget === "string" &&
-      status.budget.trim().length > 0 &&
+      VALID_BUDGETS.has(status.budget) &&
       typeof dispatchCommitted === "boolean",
     "COMMISSION_CONTRACT_INVALID",
     422,
