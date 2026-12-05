@@ -154,6 +154,30 @@ describe("research-file-handoff stored lineage integrity", () => {
     }
   });
 
+  it("maps non-canonical stored descriptor, author, or selection fields during replay to RESEARCH_FILE_DENIED instead of RESEARCH_INVALID", () => {
+    for (const field of ["descriptor", "author", "selection"] as const) {
+      const { db, handoff } = makeHandoff();
+      try {
+        const first = makePacket(1, null);
+        handoff.register(first, "a");
+
+        const row = db.prepare("SELECT body FROM research_file_candidates_v1 WHERE digest=?").get(first.candidate_sha256) as {
+          body: string;
+        };
+        const tampered = JSON.parse(row.body);
+        tampered[field] = { "bad key": 1.5 };
+        db.prepare("UPDATE research_file_candidates_v1 SET body=? WHERE digest=?").run(
+          JSON.stringify(tampered),
+          first.candidate_sha256,
+        );
+
+        expect(() => handoff.register(first, "a")).toThrow(/^RESEARCH_FILE_DENIED$/);
+      } finally {
+        db.close();
+      }
+    }
+  });
+
   it("still accepts a sound correction chained onto an intact stored parent", () => {
     const { db, handoff } = makeHandoff();
     try {
