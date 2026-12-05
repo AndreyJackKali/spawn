@@ -11,6 +11,7 @@ const MAX_LIFE=7*86400000, MAX_ACTIVE=64;
 const need=(ok,code='PRIVATE_ENGINEERING_DENIED')=>{if(!ok)throw Error(code)};
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const digest=v=>typeof v==='string'&&/^sha256:[a-f0-9]{64}$/.test(v);
+const rawHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const nat=v=>Number.isSafeInteger(v)&&v>=0;
 const keys=(v,fields)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k));
 const same=(a,b)=>a&&b&&a.owner_id===b.owner_id&&a.project_id===b.project_id;
@@ -48,14 +49,17 @@ export class PrivateEngineeringCoordination {
   #load(id){
     need(digest(id));const row=this.#one(`SELECT body,state FROM ${table} WHERE id=?`,id);
     need(row,'PRIVATE_ENGINEERING_NOT_FOUND');let r;try{r=JSON.parse(row.body)}catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
-    need(r!==null&&typeof r==='object'&&!Array.isArray(r)&&r.terms!==null&&typeof r.terms==='object'&&!Array.isArray(r.terms)&&this.#H(r.terms)===id&&r.id===id&&r.state===row.state&&['offered','approved','requested','dispatched','revoked'].includes(r.state)&&
-      (r.state==='dispatched'?!!r.original:r.state==='revoked'||r.original===null)&&
-      (['requested','dispatched'].includes(r.state)?nat(r.requested_at_ms):true),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');
+    need(keys(r,['id','terms','state','requested_at_ms','original'])&&r.terms!==null&&typeof r.terms==='object'&&!Array.isArray(r.terms)&&r.id===id&&r.state===row.state&&['offered','approved','requested','dispatched','revoked'].includes(r.state)&&
+      (['requested','dispatched'].includes(r.state)?nat(r.requested_at_ms):(r.requested_at_ms===null||nat(r.requested_at_ms))),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');
     // A terms object whose hash matches is not proof it has the shape offer()
     // validated: without engineering/coordinator/executor, #live calls
     // scope(t.engineering) and throws a raw TypeError instead of failing
-    // closed. Re-validate the stored terms and refuse the row as changed.
-    try{this.#terms(r.terms)}catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
+    // closed. Re-validate stored terms and canonical digest, and validate any
+    // stored original pin before callers dereference or return it.
+    let termsHash;try{termsHash=this.#H(r.terms);this.#terms(r.terms)}catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
+    need(termsHash===id,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');
+    const validOriginal=o=>keys(o,['assignment_id','assignment_hash'])&&o.assignment_id===this.#assignmentId(r)&&rawHash(o.assignment_hash);
+    need(r.state==='dispatched'?validOriginal(r.original):(r.original===null||(r.state==='revoked'&&validOriginal(r.original))),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');
     return r;
   }
   #save(r){this.sql.exec(`UPDATE ${table} SET state=?,body=? WHERE id=?`,r.state,this.canonicalJson(r),r.id)}
