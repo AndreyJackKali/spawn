@@ -240,14 +240,19 @@ def _transcript(raw: object, duration_ms: int) -> dict:
         end = _seconds_to_ms(segment.get("end", 0))
         if start is None or end is None:
             continue
-        text = str(segment.get("text") or "").strip()
+        raw_text = segment.get("text")
+        if not isinstance(raw_text, str):
+            continue
+        text = raw_text.strip()
         if text and 0 <= start < end <= duration_ms:
             normalized = {"start_ms": start, "end_ms": end, "text": text[:500]}
             words = _transcript_words(segment.get("words"), start, end)
             if words:
                 normalized["words"] = words
             segments.append(normalized)
-    language = str(payload.get("language") or "unknown")[:32]
+    raw_language = payload.get("language")
+    trimmed_language = raw_language.strip() if isinstance(raw_language, str) else ""
+    language = trimmed_language[:32] if trimmed_language else "unknown"
     return {"language": language, "segments": segments[:512]}
 
 
@@ -543,10 +548,37 @@ def _probe_size(source: Path) -> tuple[int, int]:
     if probe.returncode != 0:
         raise PolicyError("RENDER_FAILED")
     try:
-        stream = json.loads(probe.stdout)["streams"][0]
-        width, height = int(stream["width"]), int(stream["height"])
-        rotations = [float(side_data["rotation"]) for side_data in stream.get("side_data_list", []) if "rotation" in side_data]
-    except (ValueError, TypeError, KeyError, IndexError) as error:
+        parsed = json.loads(probe.stdout)
+        if not isinstance(parsed, dict):
+            raise PolicyError("RENDER_FAILED")
+        streams = parsed.get("streams")
+        if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+            raise PolicyError("RENDER_FAILED")
+        stream = streams[0]
+        raw_width, raw_height = stream["width"], stream["height"]
+        if isinstance(raw_width, bool) or isinstance(raw_height, bool):
+            raise PolicyError("RENDER_FAILED")
+        width, height = int(raw_width), int(raw_height)
+        side_data_list = stream.get("side_data_list")
+        if side_data_list is None:
+            side_data_list = []
+        if not isinstance(side_data_list, list):
+            raise PolicyError("RENDER_FAILED")
+        rotations: list[float] = []
+        for side_data in side_data_list:
+            if not isinstance(side_data, dict):
+                raise PolicyError("RENDER_FAILED")
+            if "rotation" in side_data and side_data["rotation"] is not None:
+                raw_rotation = side_data["rotation"]
+                if isinstance(raw_rotation, bool):
+                    raise PolicyError("RENDER_FAILED")
+                rotation = float(raw_rotation)
+                if not math.isfinite(rotation):
+                    raise PolicyError("RENDER_FAILED")
+                rotations.append(rotation)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as error:
+        if isinstance(error, PolicyError):
+            raise
         raise PolicyError("RENDER_FAILED") from error
     if width <= 0 or height <= 0:
         raise PolicyError("RENDER_FAILED")
@@ -680,12 +712,21 @@ def _ass_literal(text: str) -> str:
 
 
 def _words_match_captions(captions: list, words: list, duration_ms: int) -> bool:
+    if not isinstance(captions, list):
+        return False
     try:
         validate_caption_words(words, duration_ms)
     except PolicyError:
         return False
     normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).lower().split())
-    caption_text = " ".join(str(caption.get("text") or "") for caption in captions)
+    parts = []
+    for caption in captions[:32]:
+        if not isinstance(caption, dict):
+            continue
+        raw_text = caption.get("text")
+        if isinstance(raw_text, str):
+            parts.append(raw_text)
+    caption_text = " ".join(parts)
     return normalize(caption_text) == normalize(" ".join(word["text"] for word in words))
 
 
