@@ -76,7 +76,9 @@ export function createResearchParticipationAuthority(wire, hash, ports, now = Da
       if (!senderActions.has(action) && !serviceActions.has(action) && action !== 'read') return false;
       const e=wire.parseEnvelope(packet.envelope), time=now();
       if (!Number.isSafeInteger(time) || time < 0 || !digest(packet.delivery_id) ||
+        !digest(packet.envelope_sha256) || !digest(e.payload_sha256) ||
         hash(wire.canonicalJson(e)) !== packet.envelope_sha256 || hash(wire.canonicalJson(e.payload)) !== e.payload_sha256) return false;
+      if (!e.grant || !id(e.grant.ref) || !Number.isSafeInteger(e.grant.epoch) || e.grant.epoch <= 0) return false;
       const g=ports.readGrant(e.grant.ref,e.grant.epoch);
       if (!g || g.ref !== e.grant.ref || g.epoch !== e.grant.epoch || !bindingValid(g.sender) || !bindingValid(g.recipient) ||
         !eq(g.assignment,e.assignment) || g.thread_id !== e.thread_id || !eq(g.coordinator,packet.coordinator) ||
@@ -91,7 +93,8 @@ export function createResearchParticipationAuthority(wire, hash, ports, now = Da
       // authenticated participant/service and an independently authorized original.
       if (historic.has(action)) return yes(ports.authorizeRecovery(action,subject,packet,g));
       if (g.state !== 'active' || !Number.isSafeInteger(g.expires_at_ms) || g.expires_at_ms <= time ||
-        e.expires_at_ms <= time || !yes(ports.grantCurrent(action,g,packet))) return false;
+        !Number.isSafeInteger(e.expires_at_ms) || e.expires_at_ms <= time || !yes(ports.grantCurrent(action,g,packet))) return false;
+      if (!e.disclosure || !id(e.disclosure.decision_ref) || !digest(e.disclosure.policy_sha256)) return false;
       const d=ports.readDisclosure(e.disclosure.decision_ref);
       if (!d || d.state !== 'active' || d.ref !== e.disclosure.decision_ref ||
         d.grant_ref !== g.ref || d.grant_epoch !== g.epoch || !eq(d.assignment,e.assignment) ||
