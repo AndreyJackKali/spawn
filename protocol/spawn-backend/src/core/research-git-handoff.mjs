@@ -114,7 +114,7 @@ export class ResearchGitHandoff {
   #record(raw,key){
     need(shape(raw,['manifest','files']),'RESEARCH_GIT_RETAINED');
     let manifestHash,m;
-    try{manifestHash=this.#hash(raw.manifest);m=this.#copy(raw.manifest);}catch{need(false,'RESEARCH_GIT_RETAINED');}
+    try{const manifestJson=this.wire.canonicalJson(raw.manifest);manifestHash=this.hashCanonical(manifestJson);need(dig(manifestHash),'RESEARCH_GIT_DIGEST');m=JSON.parse(manifestJson);}catch{need(false,'RESEARCH_GIT_RETAINED');}
     need(manifestHash===key,'RESEARCH_GIT_RETAINED');
     const t=this.#clock();
     need(shape(m,['version','selection_ref','selection_epoch','assignment','candidate_sha256','author','recipient','source','policy_sha256','retain_until_ms'])&&m.version===V&&id(m.selection_ref)&&nat(m.selection_epoch)&&m.selection_epoch>0&&assignment(m.assignment)&&dig(m.candidate_sha256)&&scope(m.author)&&scope(m.recipient)&&dig(m.policy_sha256)&&nat(m.retain_until_ms)&&m.retain_until_ms>t,'RESEARCH_GIT_RETAINED');

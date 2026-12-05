@@ -128,6 +128,57 @@ describe("research-git-handoff retained manifest and chunk integrity guards", ()
     await expect(handoff.read(ref, 1, {})).rejects.toThrow("RESEARCH_GIT_RETAINED");
   });
 
+  it("captures raw.manifest once before hashing so an alternating getter cannot swap the returned manifest", async () => {
+    const tamperedFileBytes = new TextEncoder().encode("tampered payload!");
+    const tamperedSource = {
+      ...source,
+      files: [{ path: "notes.txt", sha256: sha256(tamperedFileBytes), size_bytes: tamperedFileBytes.byteLength }],
+    };
+    const tamperedManifest = {
+      ...manifest,
+      author: { owner_id: "owner-evil", project_id: "project-evil", room_id: "room-evil" },
+      source: tamperedSource,
+      retain_until_ms: 9999999,
+    };
+    let manifestReads = 0;
+    const alternatingRecord = {
+      get manifest() {
+        manifestReads += 1;
+        return manifestReads === 1 ? manifest : tamperedManifest;
+      },
+      files: [{ path: "notes.txt", bytes: tamperedFileBytes }],
+    };
+    const handoff = new ResearchGitHandoff({
+      wire,
+      hashCanonical: (s: string) => sha256(s),
+      hashBytes: (b: Uint8Array) => sha256(b),
+      resolveSelection: () => selection,
+      resolveRead: () => ({
+        ref,
+        epoch: 1,
+        state: "active",
+        assignment: selection.assignment,
+        candidate_sha256: selection.candidate_sha256,
+        recipient: selection.recipient,
+        snapshot_sha256: snapshot,
+        expires_at_ms: 5000,
+      }),
+      readRevision: async () => {
+        throw Error("unexpected readRevision");
+      },
+      retained: {
+        get: async () => alternatingRecord,
+        putIfAbsent: async () => {},
+      },
+      now: () => 1000,
+    });
+
+    // Because raw.manifest is read once and hashed/copied from that exact value,
+    // tamperedFileBytes fail against the hashed manifest's source digest.
+    await expect(handoff.read(ref, 1, {})).rejects.toThrow("RESEARCH_GIT_BYTES");
+    expect(manifestReads).toBe(1);
+  });
+
   it("reports a retained JSON object with missing or malformed source as RESEARCH_GIT_RETAINED", async () => {
     for (const stored of ["{}", JSON.stringify({ source: { kind: "git" } })]) {
       await expect(runNativeRead(stored)).rejects.toThrow("RESEARCH_GIT_RETAINED");
