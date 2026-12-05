@@ -176,4 +176,98 @@ describe("private-engineering-automation canonical, lease_generation, and origin
       }),
     ).toThrow("ENGINEERING_REVIEW_AUTOMATION_ORIGINAL");
   });
+
+  it("canonicalizes and parses submission manifest once so an alternating artifacts getter or proxy cannot swap the selected pin", () => {
+    const { root, source } = makeFixture();
+    const hashedArtifacts = source.submission.manifest.artifacts;
+    const tamperedSha = "f".repeat(64);
+    const tamperedArtifacts = [
+      {
+        upload_id: "upload_evil",
+        descriptor: {
+          name: hashedArtifacts[0].descriptor.name,
+          media_type: "text/plain",
+          sha256: tamperedSha,
+          size_bytes: 999,
+        },
+      },
+    ];
+    // Case 1: alternating getter with JSON.stringify canonicalizer
+    let getterReads = 0;
+    const manifestWithGetter = { ...source.submission.manifest };
+    delete (manifestWithGetter as Record<string, unknown>).artifacts;
+    Object.defineProperty(manifestWithGetter, "artifacts", {
+      enumerable: true,
+      get() {
+        getterReads += 1;
+        return getterReads <= 2 ? hashedArtifacts : tamperedArtifacts;
+      },
+    });
+    const jsonCanon = (v: unknown) => JSON.stringify(v);
+    const rootJson = { ...root, id: hash(jsonCanon(root.terms)) };
+    const sourceJson = {
+      ...source,
+      submission: {
+        manifest_hash: hash(jsonCanon(source.submission.manifest)).slice(7),
+        manifest: manifestWithGetter as typeof source.submission.manifest,
+      },
+    };
+    const plannedGetter = planAutomaticReview({
+      root: rootJson,
+      source: sourceJson,
+      selection: null,
+      reviewAssignment: null,
+      now: 100_000,
+      hash,
+      canonicalJson: jsonCanon,
+    }) as { state: string; command: { terms: { candidate: { upload_id: string; sha256: string; size_bytes: number } } } };
+
+    expect(plannedGetter.state).toBe("action");
+    expect(plannedGetter.command.terms.candidate.upload_id).toBe(hashedArtifacts[0].upload_id);
+    expect(plannedGetter.command.terms.candidate.sha256).toBe("sha256:" + hashedArtifacts[0].descriptor.sha256);
+    expect(plannedGetter.command.terms.candidate.size_bytes).toBe(hashedArtifacts[0].descriptor.size_bytes);
+    expect(getterReads).toBe(1);
+
+    // Case 2: changing Proxy with strict research-exchange canonicalJson
+    let proxyReads = 0;
+    const manifestProxy = new Proxy(source.submission.manifest, {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === "artifacts") {
+          proxyReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            value: proxyReads <= 2 ? hashedArtifacts : tamperedArtifacts,
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+      get(target, prop, receiver) {
+        if (prop === "artifacts") {
+          proxyReads += 1;
+          return proxyReads <= 2 ? hashedArtifacts : tamperedArtifacts;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const sourceProxy = {
+      ...source,
+      submission: { ...source.submission, manifest: manifestProxy },
+    };
+    const plannedProxy = planAutomaticReview({
+      root,
+      source: sourceProxy,
+      selection: null,
+      reviewAssignment: null,
+      now: 100_000,
+      hash,
+      canonicalJson,
+    }) as { state: string; command: { terms: { candidate: { upload_id: string; sha256: string; size_bytes: number } } } };
+
+    expect(plannedProxy.state).toBe("action");
+    expect(plannedProxy.command.terms.candidate.upload_id).toBe(hashedArtifacts[0].upload_id);
+    expect(plannedProxy.command.terms.candidate.sha256).toBe("sha256:" + hashedArtifacts[0].descriptor.sha256);
+    expect(plannedProxy.command.terms.candidate.size_bytes).toBe(hashedArtifacts[0].descriptor.size_bytes);
+    expect(proxyReads).toBe(1);
+  });
 });

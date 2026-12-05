@@ -11,7 +11,7 @@
     "protocol/spawn-backend/tests/research-local-capacity.test.mjs": "2b9e02627187b08153e7c18b779efd049ff44dbe"
   },
   "fullFiles": {
-    "protocol/spawn-backend/src/core/private-engineering-automation.mjs": "4e34ef95923e26950435642298debbc5ebf19386",
+    "protocol/spawn-backend/src/core/private-engineering-automation.mjs": "7408767495c3aab4e33f641f9e3d8516e01b47a4",
     "protocol/spawn-backend/src/core/private-engineering-coordination.mjs": "d230c845fb4fb338057706859816f80668c14e0a",
     "protocol/spawn-backend/src/core/research-cross-workspace.mjs": "d839d64b4f8e187c1bb56210b546050a4b304748",
     "protocol/spawn-backend/src/core/research-file-handoff.mjs": "c455b2e9043a0b327593582b44d4dec400936a7b",

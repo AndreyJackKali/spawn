@@ -37,16 +37,18 @@ function denseArtifacts(artifacts){
   return true;
 }
 function selectedPin(a,filename,hash,canonicalJson){
-  const sub=a?.submission,m=sub?.manifest;
-  need(submitted.includes(a?.state)&&raw(sub?.manifest_hash)&&m?.version===1&&m.provenance_kind==='external_executor'&&m.job_id===a.assignment_id&&
+  const sub=a?.submission,manifestHash=sub?.manifest_hash,rawManifest=sub?.manifest;
+  need(submitted.includes(a?.state)&&raw(manifestHash)&&rawManifest&&typeof rawManifest==='object'&&!Array.isArray(rawManifest),'FILE');
+  let manifestJson,m;
+  try{manifestJson=canonicalJson(rawManifest);m=JSON.parse(manifestJson);}catch{need(false,'FILE');}
+  need(hash(manifestJson).slice(7)===manifestHash,'FILE');
+  need(m&&typeof m==='object'&&!Array.isArray(m)&&m.version===1&&m.provenance_kind==='external_executor'&&m.job_id===a.assignment_id&&
     m.installation_id===a.installation_id&&m.grant_epoch===a.grant_epoch&&nat(a.lease_generation)&&a.lease_generation>0&&m.lease_generation===a.lease_generation&&
     denseArtifacts(m.artifacts),'FILE');
-  let manifestJson;try{manifestJson=canonicalJson(m);}catch{need(false,'FILE');}
-  need(hash(manifestJson).slice(7)===sub.manifest_hash,'FILE');
   const choices=m.artifacts.filter(x=>x.descriptor?.name===filename);
   need(choices.length===1,'FILE');const {upload_id,descriptor:d}=choices[0];
   need(d.media_type==='text/plain'&&raw(d.sha256)&&nat(d.size_bytes)&&d.size_bytes>0&&d.size_bytes<=8192,'FILE');
-  return {submission_hash:sub.manifest_hash,upload_id,sha256:'sha256:'+d.sha256,size_bytes:d.size_bytes};
+  return {submission_hash:manifestHash,upload_id,sha256:'sha256:'+d.sha256,size_bytes:d.size_bytes};
 }
 function matches(a,original,seat){return a&&original&&seat&&id(original.assignment_id)&&raw(original.assignment_hash)&&a.assignment_id===original.assignment_id&&a.assignment_hash===original.assignment_hash&&same(a,seat)&&id(seat.owner_id)&&id(seat.project_id)&&id(seat.room_id)&&id(seat.installation_id)&&id(seat.bot_id)&&nat(seat.grant_epoch)&&seat.grant_epoch>0&&a.installation_id===seat.installation_id&&a.bot_id===seat.bot_id&&a.grant_epoch===seat.grant_epoch&&a.room_id===seat.room_id;}
 export function planAutomaticReview({root,source,selection,reviewAssignment,now,hash,canonicalJson}){
