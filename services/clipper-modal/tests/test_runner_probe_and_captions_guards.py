@@ -44,6 +44,19 @@ class RunnerProbeAndCaptionGuardsTest(unittest.TestCase):
         self.assertIn("Karaoke", ass)
         self.assertFalse(runner._words_match_captions("not-a-list", words, 2000))  # type: ignore[arg-type]
 
+    def test_words_match_captions_checks_all_captions_above_32(self):
+        captions = [
+            {"text": f"w{i}", "from_ms": i * 100, "to_ms": (i + 1) * 100}
+            for i in range(33)
+        ]
+        words_33 = [
+            {"text": f"w{i}", "from_ms": i * 100, "to_ms": (i + 1) * 100}
+            for i in range(33)
+        ]
+        words_32 = words_33[:32]
+        self.assertTrue(runner._words_match_captions(captions, words_33, 5000))
+        self.assertFalse(runner._words_match_captions(captions, words_32, 5000))
+
     def test_transcript_ignores_non_string_language_whitespace_language_and_non_string_text(self):
         for bad_lang in (123, ["en"], {"code": "en"}, True, "   \t\n  "):
             with self.subTest(bad_lang=bad_lang):

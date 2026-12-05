@@ -720,7 +720,7 @@ def _words_match_captions(captions: list, words: list, duration_ms: int) -> bool
         return False
     normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).lower().split())
     parts = []
-    for caption in captions[:32]:
+    for caption in captions:
         if not isinstance(caption, dict):
             continue
         raw_text = caption.get("text")
