@@ -112,10 +112,14 @@ export class ResearchGitHandoff {
     return s.files.map(p=>{const f=byPath.get(p.path);need(f&&f.bytes.byteLength===p.size_bytes&&this.hashBytes(f.bytes)===p.sha256,'RESEARCH_GIT_BYTES');return {path:p.path,bytes:new Uint8Array(f.bytes)};});
   }
   #record(raw,key){
-    need(shape(raw,['manifest','files'])&&this.#hash(raw.manifest)===key,'RESEARCH_GIT_RETAINED');const m=this.#copy(raw.manifest);
+    need(shape(raw,['manifest','files']),'RESEARCH_GIT_RETAINED');
+    let manifestHash,m;
+    try{manifestHash=this.#hash(raw.manifest);m=this.#copy(raw.manifest);}catch{need(false,'RESEARCH_GIT_RETAINED');}
+    need(manifestHash===key,'RESEARCH_GIT_RETAINED');
     const t=this.#clock();
     need(shape(m,['version','selection_ref','selection_epoch','assignment','candidate_sha256','author','recipient','source','policy_sha256','retain_until_ms'])&&m.version===V&&id(m.selection_ref)&&nat(m.selection_epoch)&&m.selection_epoch>0&&assignment(m.assignment)&&dig(m.candidate_sha256)&&scope(m.author)&&scope(m.recipient)&&dig(m.policy_sha256)&&nat(m.retain_until_ms)&&m.retain_until_ms>t,'RESEARCH_GIT_RETAINED');
-    return {manifest:m,files:this.#files(raw.files,source(m.source))};
+    let s;try{s=source(m.source);}catch{need(false,'RESEARCH_GIT_RETAINED');}
+    return {manifest:m,files:this.#files(raw.files,s)};
   }
   async capture(ref,epoch,subject){
     const first=this.#selection(ref,epoch,subject),manifest=this.#manifest(first),key=this.#hash(manifest);
@@ -305,14 +309,18 @@ export async function nativeResearchGitHandoff(host,binding,cmd) {
         const row=current();
         if (!row) return null;
         need(row.snapshot===key && row.manifest,'RESEARCH_GIT_RETAINED');
+        need(typeof row.manifest==='string','RESEARCH_GIT_RETAINED');
         let manifest;
         try {manifest=JSON.parse(row.manifest);} catch {throw Error('RESEARCH_GIT_RETAINED');}
         need(manifest!==null&&typeof manifest==='object'&&!Array.isArray(manifest),'RESEARCH_GIT_RETAINED');
-        const files=source(manifest.source).files.map(file=>{
+        let manifestSource;
+        try {manifestSource=source(manifest.source);} catch {throw Error('RESEARCH_GIT_RETAINED');}
+        const files=manifestSource.files.map(file=>{
           const bytes=new Uint8Array(file.size_bytes);
           let offset=0;
           for (const {part} of sql.exec('SELECT bytes AS part FROM research_git_chunks_v1 WHERE ref=? AND path=? ORDER BY position',ref,file.path)) {
-            const chunk=new Uint8Array(part);
+            need(part instanceof Uint8Array || part instanceof ArrayBuffer,'RESEARCH_GIT_BYTES');
+            const chunk=part instanceof Uint8Array ? part : new Uint8Array(part);
             need(offset+chunk.byteLength<=bytes.byteLength,'RESEARCH_GIT_BYTES');
             bytes.set(chunk,offset); offset+=chunk.byteLength;
           }
