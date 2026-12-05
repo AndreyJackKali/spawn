@@ -55,8 +55,8 @@ export class ResearchFileHandoff {
   #eq(a,b){return this.#wire.canonicalJson(a)===this.#wire.canonicalJson(b);}
   #scope(a){return this.#hash(this.#wire.canonicalJson(a));}
   #one(q,...args){return Array.from(this.#sql.exec(q,...args))[0]??null;}
-  #body(text){let rec;try{rec=JSON.parse(text);}catch{throw Error('RESEARCH_FILE_DENIED');}require(plain(rec) && plain(rec.candidate) && plain(rec.author));return rec;}
-  #stored(text,assignment,d){const rec=this.#body(text);let same=false,actual=null;try{same=this.#eq(rec.assignment,assignment);actual=this.#hash(this.#wire.canonicalJson(rec.candidate));}catch{throw Error('RESEARCH_FILE_DENIED');}require(rec.candidate_sha256===d && same && actual===d,'RESEARCH_FILE_DENIED');return rec;}
+  #body(text){let rec;try{rec=JSON.parse(text);}catch{throw Error('RESEARCH_FILE_DENIED');}require(plain(rec) && plain(rec.candidate) && plain(rec.author) && plain(rec.selection) && plain(rec.descriptor));return rec;}
+  #stored(text,assignment,d){const rec=this.#body(text);let same=false,actual=null;try{this.#wire.canonicalJson(rec);same=this.#eq(rec.assignment,assignment);actual=this.#hash(this.#wire.canonicalJson(rec.candidate));}catch{throw Error('RESEARCH_FILE_DENIED');}require(rec.candidate_sha256===d && same && actual===d,'RESEARCH_FILE_DENIED');return rec;}
   #get(assignment,d){const row=this.#one('SELECT body FROM research_file_candidates_v1 WHERE ns=? AND scope=? AND digest=?',this.#ns,this.#scope(assignment),d);if(!row)return null;return this.#stored(row.body,assignment,d);}
   #pin(rec){const p=this.#files.inspect(rec.selection,rec.candidate.source,rec.author);require(this.#eq(p.descriptor,rec.descriptor),'RESEARCH_FILE_CHANGED');return p;}
   register(packet,subject){
