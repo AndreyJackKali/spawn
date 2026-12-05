@@ -2,27 +2,29 @@
  * replay. This secondary index records when their admission slot can retire.
  * An unmatched original keeps its slot indefinitely. */
 const NEVER = '9223372036854775807';
-const expiry = "json_extract(o.packet,'$.envelope.expires_at_ms')";
-const proved = `json_type(o.packet,'$.envelope.expires_at_ms')='integer'
-  AND json_extract(o.packet,'$.delivery_id')=o.id
-  AND json_extract(o.packet,'$.envelope.thread_id')=o.thread
+const jExtract = (col, path) => `CASE WHEN json_valid(${col})=1 THEN json_extract(${col},'${path}') END`;
+const jType = (col, path) => `CASE WHEN json_valid(${col})=1 THEN json_type(${col},'${path}') END`;
+const expiry = jExtract('o.packet', '$.envelope.expires_at_ms');
+const proved = `${jType('o.packet', '$.envelope.expires_at_ms')}='integer'
+  AND ${jExtract('o.packet', '$.delivery_id')}=o.id
+  AND ${jExtract('o.packet', '$.envelope.thread_id')}=o.thread
   AND ((o.state='delivered' AND o.attempts>0) OR (o.state='stopped_local' AND o.attempts=0))
   AND EXISTS (SELECT 1 FROM research_thread_v1 t WHERE t.ns=o.ns AND t.thread=o.thread
-    AND json_extract(t.body,'$.state') IN ('decline','cancel','withdraw'))`;
+    AND ${jExtract('t.body', '$.state')} IN ('decline','cancel','withdraw'))`;
 const sources = {
   outbox: { table:'research_outbox_v1', key:'id', alias:'o', until:`CASE WHEN ${proved} THEN ${expiry} END` },
   inbox: { table:'research_inbox_v1', key:'id', alias:'i', until:`(SELECT ${expiry} FROM research_outbox_v1 o
     WHERE o.ns=i.coordinator AND o.id=i.id AND o.thread=i.thread AND o.seq=i.seq
       AND o.target=i.ns AND o.packet=i.packet AND o.state='delivered' AND ${proved})` },
-  consent: { table:'research_workspace_consents_v1', key:'ref', alias:'c', until:`(SELECT ${expiry} FROM research_outbox_v1 o
-    WHERE o.ns=json_array(json_extract(c.body,'$.grant.coordinator.project_ref'),json_extract(c.body,'$.grant.coordinator.room_ref'))
-      AND o.thread=json_extract(c.body,'$.grant.thread_id')
-      AND json_extract(o.packet,'$.envelope.grant.ref')=c.ref
-      AND json_extract(o.packet,'$.envelope.disclosure.decision_ref')=c.decision
-      AND json_extract(o.packet,'$.envelope_sha256')=json_extract(c.body,'$.envelope_sha256')
-      AND json_type(c.body,'$.grant.expires_at_ms')='integer' AND json_type(c.body,'$.disclosure.expires_at_ms')='integer'
-      AND json_extract(c.body,'$.grant.expires_at_ms')=${expiry} AND json_extract(c.body,'$.disclosure.expires_at_ms')=${expiry}
-      AND ${proved})` },
+  consent: { table:'research_workspace_consents_v1', key:'ref', alias:'c', until:`CASE WHEN json_valid(c.body)=1 THEN (SELECT ${expiry} FROM research_outbox_v1 o
+    WHERE o.ns=json_array(${jExtract('c.body','$.grant.coordinator.project_ref')},${jExtract('c.body','$.grant.coordinator.room_ref')})
+      AND o.thread=${jExtract('c.body','$.grant.thread_id')}
+      AND ${jExtract('o.packet','$.envelope.grant.ref')}=c.ref
+      AND ${jExtract('o.packet','$.envelope.disclosure.decision_ref')}=c.decision
+      AND ${jExtract('o.packet','$.envelope_sha256')}=${jExtract('c.body','$.envelope_sha256')}
+      AND ${jType('c.body','$.grant.expires_at_ms')}='integer' AND ${jType('c.body','$.disclosure.expires_at_ms')}='integer'
+      AND ${jExtract('c.body','$.grant.expires_at_ms')}=${expiry} AND ${jExtract('c.body','$.disclosure.expires_at_ms')}=${expiry}
+      AND ${proved}) END` },
 };
 const BACKFILL = 64;
 const MAX_COUNT = 2048; // Includes the workspace stop reserve.
