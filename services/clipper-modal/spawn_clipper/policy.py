@@ -563,7 +563,9 @@ def _split_long_segments(segments: list[dict], duration_ms: int):
             seg_end <= seg_start
             or seg_start < 0
             or seg_end > duration_ms
-            or not segment["text"].strip()
+            or not has_visible_text(segment["text"].strip())
+            or _caption_text_invalid(segment["text"])
+            or not _utf8_text(segment["text"])
         ):
             continue
         if seg_end - seg_start <= MAX_CLIP_MS:
@@ -646,7 +648,14 @@ def windows_from_transcript(
         seg_start = segment["start_ms"]
         seg_end = segment["end_ms"]
         text = segment["text"].strip()
-        if seg_end <= seg_start or seg_start < 0 or seg_end > duration_ms or not text:
+        if (
+            seg_end <= seg_start
+            or seg_start < 0
+            or seg_end > duration_ms
+            or not has_visible_text(text)
+            or _caption_text_invalid(text)
+            or not _utf8_text(text)
+        ):
             continue
         if seg_end <= covered_until:
             # The segment's speech lies entirely inside a clip already
