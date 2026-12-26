@@ -26,7 +26,9 @@ Connect `allows()` as the store's `startsAllowed`. It is read inside the claim, 
 
 `drain()` stops new runs at once. Runs already paid for are still checked, read, billed and reviewed. A start whose answer was lost keeps its money held and is not repeated.
 
-`standing()` lists what is still open. `retire()` works only when that list is empty, and is for good. Keep the older code able to read its records until then.
+A lasting resource can still be released after a rollback, an end date or a used-up cost, because that ends a cost. Its release route must have been opened once, so open that route before the one that creates the resource.
+
+`standing()` lists what is still open, and every resource that is not released. `retire()` works only when that list is empty, and is for good. Keep the older code able to read its records until then.
 
 ## When something goes wrong
 

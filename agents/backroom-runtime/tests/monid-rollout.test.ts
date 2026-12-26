@@ -38,7 +38,7 @@ async function bench(change: (ports: MonidRolloutPorts) => void = () => {}): Pro
   const b = { h, boss } as Bench;
   b.ports = {
     controls: new MonidStartControls(h.w.sql, { now: () => h.w.now }),
-    operations: { dependsOn: (on) => MonidOperations.prototype.dependsOn.call({ parts: { store: h.w.store, runs: h.w.runs, settlement: h.settlement, evidence: h.evidence }, rows: (query: string) => Array.from(h.w.sql.exec(query)) } as never, on) },
+    operations: { dependsOn: (on) => MonidOperations.prototype.dependsOn.call({ parts: { store: h.w.store, runs: h.w.runs, settlement: h.settlement, evidence: h.evidence, endpointOf: () => null }, rows: (query: string) => Array.from(h.w.sql.exec(query)) } as never, on) },
     mayRelease: (who, routeId) => who.actorId === 'operator-01' && routeId === RUN.routeId, mayStop: (who) => who.actorId === 'operator-01' || who.actorId === 'on-call-01',
     routeOf: (routeId) => routeId === RUN.routeId ? { revision: D('7'), effects: ['read'] } : null, resourcesReady: () => false, roomReady: () => true,
   };
@@ -167,6 +167,26 @@ test('rolling back stops new runs and keeps following the ones already paid for'
   assert.equal(b.r.standing(RUN.routeId).state, 'retired');
   assert.throws(() => b.r.open(b.boss, b.plan(), TRIAL), code('MONID_RELEASE_RETIRED'));
   assert.ok(b.h.evidence.load(id)!.review !== null, 'the evidence outlives the route');
+});
+
+test('giving a resource back works after a rollback, a date or a used-up cost, and nothing else does', async () => {
+  const b = await bench();
+  const scope = { routeId: RUN.routeId, accountRef: 'account-01', ...ROOM, admissionId: 'admission-x', liabilityMinor: '10000' };
+  const ask = (role?: string) => b.r.allows({ ...scope, ...(role === undefined ? {} : { resource: { role } }) } as never);
+  assert.equal(ask('release'), false, 'a route nobody ever opened stays off');
+  b.r.open(b.boss, b.plan({ maxCostMinor: '1', untilMs: b.h.w.now + 1000 }), TRIAL);
+  assert.deepEqual([ask('release'), ask('use'), ask()], [true, false, false]);
+  b.h.w.now += 1000;
+  assert.deepEqual([ask('release'), ask('renew')], [true, false]);
+  b.r.drain(b.boss, RUN.routeId, 'Leaving this provider.');
+  b.ports.controls.set({ kind: 'everything' }, 'draining', 'operator-01', 'Outage.');
+  assert.deepEqual([ask('release'), ask('provision'), ask()], [true, false, false]);
+  const { routeOf } = b.ports;
+  b.ports.routeOf = () => null;
+  assert.equal(ask('release'), false, 'a route that is no longer qualified runs nothing');
+  b.ports.routeOf = routeOf;
+  b.r.retire(b.boss, RUN.routeId, 'Nothing is left.');
+  assert.equal(ask('release'), false);
 });
 
 test('a start whose answer was lost keeps its money held through a rollback, and blocks retiring', async () => {
