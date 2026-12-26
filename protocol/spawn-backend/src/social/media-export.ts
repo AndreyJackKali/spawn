@@ -1894,6 +1894,17 @@ class Mp4Inspection {
         offset += 3;
       } else offset += 4; // the chan_loc byte follows
     }
+    // Dolby Atmos content (ETSI TS 103 420) adds two bytes after the
+    // substreams: seven reserved bits, the type-A extension flag, then a
+    // complexity index from 1 to 16. ffmpeg writes them only when the
+    // flag is set.
+    if (length - offset === 2) {
+      const complexity = this.bytes[at + offset + 1];
+      requireValue(
+        this.bytes[at + offset] === 1 && complexity >= 1 && complexity <= 16,
+      );
+      offset += 2;
+    }
     requireValue(offset === length);
   }
   /** An Opus sample entry (Opus in ISOBMFF) carries exactly one `dOps`
@@ -1921,12 +1932,26 @@ class Mp4Inspection {
       // Family 0 is the mono/stereo layout and carries no mapping table.
       requireValue(channels <= 2 && config.end - config.data === 11);
     } else {
-      // Families 1 (Vorbis layout) and 255 (no layout implied) carry the
-      // table; every other family is reserved.
+      // Families 1 (Vorbis layout), 2 (Ambisonics, RFC 8486) and 255 (no
+      // layout implied) carry the table. Family 3 describes its channels
+      // with a demixing matrix instead, which is not read here; every
+      // other family is reserved.
       requireValue(
-        (family === 1 || family === 255) &&
+        family !== 3,
+        "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+        415,
+      );
+      requireValue(
+        (family === 1 || family === 2 || family === 255) &&
           config.end - config.data === 13 + channels,
       );
+      // Family 2 holds a full Ambisonic order, (n + 1) squared channels
+      // up to order 14, alone or with one non-diegetic stereo pair.
+      if (family === 2) {
+        const order = Math.floor(Math.sqrt(channels));
+        const extra = channels - order * order;
+        requireValue(order <= 15 && (extra === 0 || extra === 2));
+      }
       // The Vorbis layout family 1 names is defined for at most 8 output
       // channels; more have no layout a decoder can open.
       requireValue(family !== 1 || channels <= 8);

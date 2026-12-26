@@ -277,7 +277,33 @@ describe("MP4 Opus dOps measurement", () => {
     );
   });
 
-  it("refuses a reserved channel mapping family", () => {
+  it("measures Ambisonic family 2 records", () => {
+    // First order alone, and with one non-diegetic stereo pair.
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4([dOps(4, 2, { streams: 4, coupled: 0, map: [0, 1, 2, 3] })], { channels: 4 }),
+      ),
+    ).toEqual(MEASURED);
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4([dOps(6, 2, { streams: 5, coupled: 1, map: [2, 3, 4, 5, 0, 1] })], { channels: 6 }),
+      ),
+    ).toEqual(MEASURED);
+  });
+
+  it("leaves the matrix-mapped family 3 unmeasured", () => {
+    try {
+      inspectGeneratedMediaBytes(
+        mp4([dOps(4, 3, { streams: 4, coupled: 0, map: [0, 1, 2, 3] })], { channels: 4 }),
+      );
+      expect.unreachable("Expected SocialMediaError(415)");
+    } catch (error) {
+      expect(error).toBeInstanceOf(SocialMediaError);
+      expect((error as SocialMediaError).status).toBe(415);
+    }
+  });
+
+  it("refuses a reserved family, or a family 2 channel count that is no Ambisonic order", () => {
     refusal(mp4([dOps(2, 2, { streams: 1, coupled: 1, map: [0, 1] })], { channels: 2 }));
     refusal(mp4([dOps(2, 254, { streams: 1, coupled: 1, map: [0, 1] })], { channels: 2 }));
   });

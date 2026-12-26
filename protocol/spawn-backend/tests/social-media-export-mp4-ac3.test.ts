@@ -223,6 +223,10 @@ describe("MP4 AC-3/E-AC-3 config measurement", () => {
         mp4([], [config("dec3", "060020040201")], "ec-3"),
       ),
     ).toEqual(MEASURED);
+    // Dolby Atmos adds the type-A extension flag and a complexity index.
+    expect(
+      inspectGeneratedMediaBytes(mp4([], [config("dec3", "06002004000110")], "ec-3")),
+    ).toEqual(MEASURED);
     // The config is found after a QuickTime version-1 audio record too.
     expect(
       inspectGeneratedMediaBytes(
@@ -265,6 +269,12 @@ describe("MP4 AC-3/E-AC-3 config measurement", () => {
     refusal(mp4([], [config("dec3", "06002004")], "ec-3"));
     refusal(mp4([], [config("dec3", "060020040000")], "ec-3"));
     refusal(mp4([], [config("dec3", "")], "ec-3"));
+    // Two bytes that are not the Dolby Atmos extension: no flag, a
+    // reserved bit, and a complexity index outside 1 to 16.
+    refusal(mp4([], [config("dec3", "06002004000010")], "ec-3"));
+    refusal(mp4([], [config("dec3", "06002004000310")], "ec-3"));
+    refusal(mp4([], [config("dec3", "06002004000100")], "ec-3"));
+    refusal(mp4([], [config("dec3", "06002004000111")], "ec-3"));
     // num_ind_sub claims a second independent substream that is absent.
     refusal(mp4([], [config("dec3", "0601200400")], "ec-3"));
     // num_dep_sub claims a dependent substream but chan_loc is absent.
