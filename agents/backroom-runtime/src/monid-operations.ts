@@ -58,11 +58,14 @@ export const MONID_OVERHEAD_KINDS = ['model', 'compute', 'storage', 'egress', 'r
 export interface MonidOperationsParts {
   gate: Pick<MonidAdmissionGate, 'access'>; store: MonidOriginalStore; runs: MonidRunStore; evidence: MonidEvidenceDesk; settlement: MonidSettlementDesk;
   tools: MonidRoomTools; queue: MonidStartQueue; resources?: MonidResourceDesk;
+  /** The endpoint a route runs, from the registry. Null when it is not known: then every lasting resource counts as needing it. */
+  endpointOf(routeId: string): { providerId: string; endpointId: string } | null;
   /** May this person see what this room cost? */
   mayReport(principal: MonidPrincipal, room: { ownerId: string; roomId: string }): boolean;
   /** The host's own measurements. A kind left out is reported as unknown, not as zero. */
   overheads(room: { ownerId: string; roomId: string }): unknown;
 }
+export interface MonidDependency { originalId: string; roomId: string; needs: string[]; resourceRef?: string }
 /** Registers read everything open, so that a long list never hides an old item. */
 const ALL = Number.MAX_SAFE_INTEGER;
 const RUN_REASONS = new Set(['overdue', 'checks-exhausted', 'check-failing', 'conflicting-status', 'stop-unanswered']);
@@ -103,6 +106,7 @@ export class MonidOperations {
       const reason = run.state.attention.find((item) => RUN_REASONS.has(item));
       if (reason !== undefined && run.taken === null) about('run-overdue', run.originalId, reason, 'recheck-the-run');
     }
+    for (const item of this.parts.tools.givenUp()) if (item.owed.includes('result')) about('output-changed', item.originalId, 'RESULT_NOT_TAKEN', 'review-the-output-contract');
     for (const bill of this.parts.settlement.openObligations(ALL)) {
       // A run still going, or whose start is lost, has its own item.
       const run = this.parts.runs.load(bill.originalId);
@@ -165,11 +169,14 @@ export class MonidOperations {
 
   // -- before a route, account or credential goes away ----------------------------
 
-  /** Everything that still needs it, with why. Empty means it can go. */
-  dependsOn(on: { routeId: string } | { credentialRef: string } | { accountRef: string }): Array<{ originalId: string; roomId: string; needs: string[] }> {
+  /**
+   * Everything that still needs it, with why. Empty means it can go. A lasting resource
+   * has its own line, named by the original that made it, until it is released.
+   */
+  dependsOn(on: { routeId: string } | { credentialRef: string } | { accountRef: string }): MonidDependency[] {
     const [[key, value]] = Object.entries(on) as [[keyof MonidRetainedScope, string]];
     const lost = new Set(this.parts.store.unresolved(ALL).map((item) => item.originalId));
-    return this.rows('SELECT original_id, state, scope_json FROM monid_originals ORDER BY rowid').flatMap((row) => {
+    const runs = this.rows('SELECT original_id, state, scope_json FROM monid_originals ORDER BY rowid').flatMap((row) => {
       const scope = JSON.parse(row['scope_json'] as string) as MonidRetainedScope, originalId = row['original_id'] as string;
       if (scope[key] !== value || row['state'] === 'rejected') return [];
       const needs: string[] = [], run = this.parts.runs.load(originalId);
@@ -180,6 +187,13 @@ export class MonidOperations {
       else if (run !== null && isMonidRunTerminal(run.state.status) && run.taken === null) needs.push('take-the-result');
       return needs.length === 0 ? [] : [{ originalId, roomId: scope.roomId, needs }];
     });
+    const endpoint = 'routeId' in on ? this.parts.endpointOf(on.routeId) : null;
+    return [...runs, ...(this.parts.resources?.held() ?? []).flatMap((item): MonidDependency[] => {
+      const needed = item.originals.some((originalId) => this.scope(originalId)?.[key] === value) || ('accountRef' in on && item.accountRef === on.accountRef) ||
+        ('routeId' in on && (endpoint === null || (item.providerId === endpoint.providerId && item.endpoints.includes(endpoint.endpointId))));
+      const need = item.state === 'provisioning' || item.state === 'unidentified' ? 'find-out-if-created' : item.state === 'expired' ? 'confirm-gone' : item.state === 'active' ? 'release-the-resource' : 'confirm-release';
+      return needed ? [{ originalId: item.originals[0]!, roomId: item.roomId, needs: [need], resourceRef: item.resourceRef }] : [];
+    })];
   }
 
   // -- one operation, and one room --------------------------------------------------

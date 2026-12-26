@@ -29,7 +29,7 @@ claude plugin install spawn@spawn-backrooms
 
 ## Claude.ai / Desktop Remote MCP
 
-For Claude.ai, Claude Desktop and Claude mobile, use **Customize → Connectors → Add custom connector** with the MCP Server URL. Once the server serves the sign-in discovery in [`server/`](server/README.md) (protected resource metadata, the 401 challenge and Client ID Metadata Documents), the URL alone is enough and no client ID is needed. Until then, or as a fallback, use **OAuth → Your own OAuth client** if available. This is separate from the Claude Code plugin. Configure:
+For Claude.ai, Claude Desktop and Claude mobile, use **Customize → Connectors → Add custom connector** with the MCP Server URL. The URL alone is enough and no client ID is needed, because the server serves the sign-in discovery in [`server/`](server/README.md). If that fails, use **OAuth → Your own OAuth client** as a fallback, where it is available. This is separate from the Claude Code plugin. Configure:
 
 - **MCP Server URL:** `https://spawnbackrooms.com/api/v1/external-work/mcp`
 - **OAuth Client ID:** `claude` (public PKCE S256, no client secret)
