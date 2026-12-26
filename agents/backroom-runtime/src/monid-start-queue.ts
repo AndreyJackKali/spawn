@@ -1,8 +1,10 @@
 import * as v from 'valibot';
 import type { MonidPrincipal } from './monid-admission.ts';
 import type { MonidSql } from './monid-budget-ledger.ts';
-import { canonicalJson, sha256Digest } from './monid-http-adapter.ts';
+import { canonicalJson, isMonidRunTerminal, sha256Digest } from './monid-http-adapter.ts';
+import type { MonidOriginalStore } from './monid-original-store.ts';
 import type { MonidRoomTools, RoomToolPlace } from './monid-room-tools.ts';
+import type { MonidRunStore } from './monid-run-lifecycle.ts';
 
 /**
  * Who starts next when many rooms want tools at once, and what may start at all
@@ -13,6 +15,7 @@ import type { MonidRoomTools, RoomToolPlace } from './monid-room-tools.ts';
  * so trying the same entry again after a crash finds the same paid operation.
  */
 const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
+const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const prose = v.pipe(v.string(), v.maxLength(1024), v.check((text) => /[\p{L}\p{N}]/u.test(text) && !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/u.test(text), 'NOT_VISIBLE'));
 
 export class MonidQueueError extends Error {
@@ -22,7 +25,7 @@ export class MonidQueueError extends Error {
 function refuse(code: string): never { throw new MonidQueueError(code); }
 
 export type MonidControlTarget = { kind: 'everything' } | { kind: 'route' | 'account'; ref: string };
-/** `draining`: no new starts; everything already started goes on. `retired`: the same, for good. */
+/** `draining`: no new starts, except to release a lasting resource; everything already started goes on. `retired`: nothing starts, for good. */
 export type MonidControlState = 'open' | 'draining' | 'retired';
 
 /** The off switches. The original store asks `allows` inside the claim, so no entry point can miss one. */
@@ -47,8 +50,10 @@ export class MonidStartControls {
       this.sql.exec('INSERT INTO monid_start_controls VALUES (?, ?, ?, ?, ?, ?)', ...this.keyOf(target), state, v.parse(identifier, by), v.parse(prose, reason), this.now());
     });
   }
-  allows(start: { routeId: string; accountRef: string }): boolean {
-    return this.state({ kind: 'everything' }) === 'open' && this.state({ kind: 'route', ref: start.routeId }) === 'open' && this.state({ kind: 'account', ref: start.accountRef }) === 'open';
+  /** A release ends a cost, so a drain lets it through. `resource` is what the gate found, not what a caller says. */
+  allows(start: { routeId: string; accountRef: string; resource?: { role: string } | undefined }): boolean {
+    const passes: readonly MonidControlState[] = start.resource?.role === 'release' ? ['open', 'draining'] : ['open'];
+    return passes.includes(this.state({ kind: 'everything' })) && passes.includes(this.state({ kind: 'route', ref: start.routeId })) && passes.includes(this.state({ kind: 'account', ref: start.accountRef }));
   }
   history(target: MonidControlTarget): Array<{ state: MonidControlState; by: string; reason: string; atMs: number }> {
     return Array.from(this.sql.exec('SELECT * FROM monid_start_controls WHERE kind = ? AND ref = ? ORDER BY rowid', ...this.keyOf(target)))
@@ -68,23 +73,35 @@ export interface MonidQueueLimits {
   /** After this a start that never answered is tried again. Longer than any start can take. */
   leaseMs: number;
 }
-export interface MonidQueuedStart { principal: MonidPrincipal; place: RoomToolPlace; optionId: string; input: unknown; rationale: string }
+/** `stageRevision` is the one the request was made for. If the stage has moved on, it does not start. */
+export interface MonidQueuedStart { principal: MonidPrincipal; place: RoomToolPlace; stageRevision: string; optionId: string; input: unknown; rationale: string }
 export type MonidStartOutcome =
   | { kind: 'started'; originalId: string }
   | { kind: 'rate-limited' }
+  /** Provably not sent, and worth another try. */
+  | { kind: 'not-sent'; code: string }
   | { kind: 'refused'; code: string };
-export type MonidQueueState = 'waiting' | 'starting' | 'started' | 'finished' | 'refused' | 'expired' | 'stuck';
+/** `lost`: it was sent, nobody knows what came of it, and it can no longer be repeated. It holds money but no place. */
+export type MonidQueueState = 'waiting' | 'starting' | 'started' | 'finished' | 'lost' | 'refused' | 'expired' | 'stuck';
 export interface MonidQueueEntry {
   entryRef: string; ownerId: string; roomId: string; stageId: string; routeId: string; state: MonidQueueState; tries: number;
   enqueuedMs: number; readyMs: number; deadlineMs: number; startedMs: number | null; originalId: string | null;
   /** Why it is not running, for the room to see. */
   code: string | null;
 }
+export type MonidStartedPlace = 'going' | 'ended' | 'lost';
+/** A run takes a place until it ended, or until its start can never be answered or repeated any more. */
+export const placeOf = (store: Pick<MonidOriginalStore, 'standing'>, runs: Pick<MonidRunStore, 'load'>) => (originalId: string): MonidStartedPlace => {
+  const run = runs.load(originalId);
+  if (run !== null) return isMonidRunTerminal(run.state.status) ? 'ended' : 'going';
+  const standing = store.standing(originalId);
+  return standing?.state === 'rejected' ? 'ended' : standing?.lost === true ? 'lost' : 'going';
+};
 export interface MonidQueuePorts {
   controls: MonidStartControls;
   start(entry: MonidQueuedStart): Promise<MonidStartOutcome>;
-  /** Whether a started run has ended, from `MonidRunStore`. */
-  hasEnded(originalId: string): boolean;
+  /** Where a started run stands. Normally `placeOf(store, runs)`. */
+  placeOf(originalId: string): MonidStartedPlace;
   /** Spreads retries so that rooms do not all return at once. In [0, 1). */
   random?: () => number;
 }
@@ -104,7 +121,7 @@ export class MonidStartQueue {
     this.now = options.now ?? Date.now;
     sql.exec(`CREATE TABLE IF NOT EXISTS monid_start_queue (
       entry_ref TEXT PRIMARY KEY, owner_id TEXT NOT NULL, room_id TEXT NOT NULL, stage_id TEXT NOT NULL, route_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_ref TEXT NOT NULL,
-      start_json TEXT, state TEXT NOT NULL, tries INTEGER NOT NULL, enqueued_ms INTEGER NOT NULL, ready_ms INTEGER NOT NULL, deadline_ms INTEGER NOT NULL, started_ms INTEGER, original_id TEXT, code TEXT)`);
+      start_json TEXT, state TEXT NOT NULL, tries INTEGER NOT NULL, enqueued_ms INTEGER NOT NULL, ready_ms INTEGER NOT NULL, deadline_ms INTEGER NOT NULL, started_ms INTEGER, original_id TEXT, code TEXT, release INTEGER NOT NULL)`);
     sql.exec('CREATE INDEX IF NOT EXISTS monid_start_queue_state ON monid_start_queue (state, ready_ms)');
     // `turn` counts servings, so the one served longest ago goes first.
     sql.exec(`CREATE TABLE IF NOT EXISTS monid_queue_turns (kind TEXT NOT NULL, ref TEXT NOT NULL, turn INTEGER NOT NULL, PRIMARY KEY (kind, ref))`);
@@ -113,10 +130,13 @@ export class MonidStartQueue {
   }
   private rows(query: string, ...bindings: Array<string | number | null>) { return Array.from(this.sql.exec(query, ...bindings)); }
 
-  /** Join the queue. The same request again finds its own entry. */
-  enqueue(start: MonidQueuedStart, about: { providerId: string; accountRef: string; deadlineMs: number }): MonidQueueEntry {
+  /**
+   * Join the queue. The same request for the same stage revision finds its own entry.
+   * `release` lets it try during a drain. If it is not a release, the claim refuses it.
+   */
+  enqueue(start: MonidQueuedStart, about: { providerId: string; accountRef: string; deadlineMs: number; release?: boolean }): MonidQueueEntry {
     const { principal, place } = start, nowMs = this.now();
-    const ref = `start-${sha256Digest(canonicalJson([principal.ownerId, place.roomId, place.stageId, place.workflowRevision, start.optionId, start.input])).slice(7, 47)}`;
+    const ref = `start-${sha256Digest(canonicalJson([principal.ownerId, place.roomId, place.stageId, place.workflowRevision, v.parse(digest, start.stageRevision), start.optionId, start.input])).slice(7, 47)}`;
     if (!Number.isSafeInteger(about.deadlineMs) || about.deadlineMs <= nowMs) refuse('MONID_QUEUE_DEADLINE_INVALID');
     return this.sql.transaction(() => {
       const existing = this.find(ref);
@@ -124,8 +144,8 @@ export class MonidStartQueue {
       const waiting = this.rows(`SELECT 1 FROM monid_start_queue WHERE owner_id = ? AND room_id = ? AND state IN ('waiting', 'starting')`, principal.ownerId, place.roomId).length;
       if (waiting >= this.limits.waitingPerRoom) return refuse('MONID_QUEUE_ROOM_FULL');
       this.sql.exec('DELETE FROM monid_start_queue WHERE entry_ref = ?', ref);
-      this.sql.exec(`INSERT INTO monid_start_queue VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 0, ?, ?, ?, NULL, NULL, NULL)`, ref, v.parse(identifier, principal.ownerId), v.parse(identifier, place.roomId),
-        v.parse(identifier, place.stageId), v.parse(identifier, start.optionId), v.parse(identifier, about.providerId), v.parse(identifier, about.accountRef), canonicalJson(start), nowMs, nowMs, about.deadlineMs);
+      this.sql.exec(`INSERT INTO monid_start_queue VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 0, ?, ?, ?, NULL, NULL, NULL, ?)`, ref, v.parse(identifier, principal.ownerId), v.parse(identifier, place.roomId),
+        v.parse(identifier, place.stageId), v.parse(identifier, start.optionId), v.parse(identifier, about.providerId), v.parse(identifier, about.accountRef), canonicalJson(start), nowMs, nowMs, about.deadlineMs, about.release === true ? 1 : 0);
       return this.find(ref)!;
     });
   }
@@ -178,17 +198,17 @@ export class MonidStartQueue {
       const turns = new Map<string, number>(this.rows('SELECT * FROM monid_queue_turns').map((row) => [`${row['kind'] as string} ${row['ref'] as string}`, row['turn'] as number]));
       let turn = Math.max(0, ...turns.values());
       const allowed = new Map<string, boolean>();
-      const allows = (routeId: string, accountRef: string) => {
-        const key = canonicalJson([routeId, accountRef]);
-        if (!allowed.has(key)) allowed.set(key, this.ports.controls.allows({ routeId, accountRef }));
+      const allows = (routeId: string, accountRef: string, release: boolean) => {
+        const key = canonicalJson([routeId, accountRef, release]);
+        if (!allowed.has(key)) allowed.set(key, this.ports.controls.allows({ routeId, accountRef, ...(release ? { resource: { role: 'release' } } : {}) }));
         return allowed.get(key)!;
       };
       // One line per room, provider and account. Limits treat everything in a line alike,
       // so only its first entry is ever a candidate.
       const lines = new Map<string, Array<Record<string, unknown>>>();
-      for (const row of this.rows(`SELECT rowid AS seq, entry_ref, owner_id, room_id, route_id, provider_id, account_ref FROM monid_start_queue WHERE state = 'waiting' AND ready_ms <= ? ORDER BY rowid`, nowMs)) {
+      for (const row of this.rows(`SELECT rowid AS seq, entry_ref, owner_id, room_id, route_id, provider_id, account_ref, release FROM monid_start_queue WHERE state = 'waiting' AND ready_ms <= ? ORDER BY rowid`, nowMs)) {
         const key = keys(row);
-        if (paused.has(key.account) || !allows(row['route_id'] as string, key.account)) continue;
+        if (paused.has(key.account) || !allows(row['route_id'] as string, key.account, row['release'] === 1)) continue;
         const line = canonicalJson([key.room, key.provider, key.account]);
         if (lines.has(line)) lines.get(line)!.push(row); else lines.set(line, [row]);
       }
@@ -224,8 +244,10 @@ export class MonidStartQueue {
   /** Close what ended or ran out of time, and give back starts that never answered. */
   private sweep(): void {
     const nowMs = this.now();
-    for (const row of this.rows(`SELECT entry_ref, original_id FROM monid_start_queue WHERE state = 'started'`)) {
-      if (this.ports.hasEnded(row['original_id'] as string)) this.sql.exec(`UPDATE monid_start_queue SET state = 'finished' WHERE entry_ref = ?`, row['entry_ref'] as string);
+    // A lost start is looked at again: a late answer can still find its run.
+    for (const row of this.rows(`SELECT entry_ref, original_id, state FROM monid_start_queue WHERE state IN ('started', 'lost')`)) {
+      const state = ({ going: 'started', ended: 'finished', lost: 'lost' } as const)[this.ports.placeOf(row['original_id'] as string)];
+      if (state !== row['state']) this.sql.exec('UPDATE monid_start_queue SET state = ?, code = ? WHERE entry_ref = ?', state, state === 'lost' ? 'START_LOST' : null, row['entry_ref'] as string);
     }
     for (const row of this.rows(`SELECT entry_ref, tries FROM monid_start_queue WHERE state = 'starting' AND ready_ms <= ?`, nowMs)) {
       const ref = row['entry_ref'] as string;
@@ -243,16 +265,16 @@ export class MonidStartQueue {
     this.sql.transaction(() => {
       const entry = this.find(ref);
       // A slow worker whose lease ran out may still report. What it learned is true either way.
-      if (entry === null || (entry.state !== 'starting' && !(entry.state === 'waiting' && outcome.kind === 'started') && !(entry.state === 'stuck' && outcome.kind === 'started'))) return;
+      if (entry === null || entry.originalId !== null || (entry.state !== 'starting' && outcome.kind !== 'started')) return;
       if (outcome.kind === 'started') {
         this.sql.exec(`UPDATE monid_start_queue SET state = 'started', started_ms = ?, original_id = ?, code = NULL, start_json = NULL WHERE entry_ref = ?`, this.now(), v.parse(identifier, outcome.originalId), ref);
       } else if (outcome.kind === 'refused') this.close(ref, 'refused', outcome.code);
-      else if (entry.tries >= this.limits.maxTries) this.close(ref, 'refused', 'MONID_RATE_LIMITED');
+      else if (entry.tries >= this.limits.maxTries) this.close(ref, 'refused', outcome.kind === 'not-sent' ? outcome.code : 'MONID_RATE_LIMITED');
       else {
         const { firstBackoffMs, maxBackoffMs } = this.limits;
         const backoff = Math.min(firstBackoffMs * 2 ** Math.min(entry.tries - 1, 30), maxBackoffMs);
-        this.sql.exec(`UPDATE monid_start_queue SET state = 'waiting', ready_ms = ?, code = 'MONID_RATE_LIMITED' WHERE entry_ref = ?`, this.now() + backoff + this.jitter(backoff), ref);
-        this.pause(accountRef, null);
+        this.sql.exec(`UPDATE monid_start_queue SET state = 'waiting', ready_ms = ?, code = ? WHERE entry_ref = ?`, this.now() + backoff + this.jitter(backoff), outcome.kind === 'not-sent' ? outcome.code : 'MONID_RATE_LIMITED', ref);
+        if (outcome.kind === 'rate-limited') this.pause(accountRef, null);
       }
     });
   }
@@ -295,7 +317,10 @@ function entryOf(row: Record<string, unknown>): MonidQueueEntry {
 
 /** Start a queued entry through the one way an agent uses a tool in a room. */
 export const startRoomTool = (tools: MonidRoomTools) => async (entry: MonidQueuedStart): Promise<MonidStartOutcome> => {
-  const result = await tools.handle(entry.principal, entry.place, { action: 'run', option_id: entry.optionId, input: entry.input as never, rationale: entry.rationale });
+  const start = await tools.start(entry.principal, entry.place, entry.stageRevision, { option_id: entry.optionId, input: entry.input as never, rationale: entry.rationale });
+  if (start.kind === 'sent') return { kind: 'started', originalId: start.originalId };
+  if (start.kind === 'not-sent') return start.final ? { kind: 'refused', code: start.code } : { kind: 'not-sent', code: start.code };
+  const { result } = start;
   if (result.kind === 'not-started') return { kind: 'refused', code: result.code };
   if (result.kind !== 'operation') return refuse('MONID_QUEUE_ANSWER_INVALID');
   if (result.status === 'refused') return result.code === 'MONID_RATE_LIMITED' ? { kind: 'rate-limited' } : { kind: 'refused', code: result.code ?? 'MONID_REFUSED' };
