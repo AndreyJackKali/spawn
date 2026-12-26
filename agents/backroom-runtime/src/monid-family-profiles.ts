@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 import resultsJson from '../../../backrooms/catalogue/tool-profiles/results.v1.json' with { type: 'json' };
 import stage from '../../../backrooms/catalogue/tool-profiles/stage.v1.json' with { type: 'json' };
+import evidence from '../../../backrooms/catalogue/tool-profiles/evidence.v1.json' with { type: 'json' };
 import visual from '../../../backrooms/catalogue/tool-profiles/visual.v1.json' with { type: 'json' };
 import type { MonidArtifactClaim, MonidOutputContract, MonidOutputReading } from './monid-evidence.ts';
 import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts';
@@ -17,7 +18,7 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
  */
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
-const FAMILIES = [visual, stage] as unknown as readonly FamilyFile[];
+const FAMILIES = [visual, stage, evidence] as unknown as readonly FamilyFile[];
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));

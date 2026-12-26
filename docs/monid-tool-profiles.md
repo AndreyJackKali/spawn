@@ -19,6 +19,7 @@ Stages for a person, for the room's own agent or for another Backroom are in the
 | --- | --- | ---: |
 | Film and visual art | [#1139](https://github.com/Spawn-Backrooms/spawn/issues/1139) | 24 |
 | Writing and music | [#1140](https://github.com/Spawn-Backrooms/spawn/issues/1140) | 13 |
+| Evidence and reporting | [#1141](https://github.com/Spawn-Backrooms/spawn/issues/1141) | 14 |
 
 ## What the readers enforce
 

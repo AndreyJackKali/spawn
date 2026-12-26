@@ -12,7 +12,8 @@
     "audio.transcribe": "transcript",
     "music.identify": "matches",
     "evidence.search": "sources",
-    "evidence.retrieve": "record"
+    "evidence.retrieve": "record",
+    "document.transcribe": "transcript"
   },
   "results": {
     "marks": {

@@ -1,0 +1,33 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M21",
+  "district": "evidence",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "COUNTERFOIL-29": "sha256:03a727e77d338ba908d6bf6c35e0364a20ac45f6558c5a0d5bb4055215b9122a",
+    "DOCKET-28": "sha256:a21a41bce639a0288f4661bcdd25db2d2020a0022532f90c5ead782266a019a0",
+    "FIELDNOTE-26": "sha256:aa72cc4ac5a84d6f43a5a5caa73461a3476694376ef91c7d12255629e44f44a4",
+    "KINLOOM-27": "sha256:a10eabc57c8e77757bfaf2347ddcf67243edc47899f311809cfaa213dad7e556",
+    "LOTMARK-31": "sha256:a785c28b1945e43109fcc6f29e76ec9e52f71b9cca11d0c6e3b70aa2b30a95e9",
+    "NIGHTWIRE-32": "sha256:48c8740d45f67812b49abb761b9043ca7ba5888085ab7eff519143ff660fba99",
+    "ODDLIGHT-99": "sha256:7aca776d188914c5527fa23ccaac51a632f4d7f00a8ac68bb883fb083f0f62bf",
+    "SIEVE-50": "sha256:60b2fb28a6a73c4ed0c83629f90f6d35c36c7cbf1d857c6237d5e87a0bf6f63c",
+    "TOPLINE-30": "sha256:c0c87e5572ad3a9dfdc8b42cfbed2dcc4c907a9adf3843d0099a5bdd00b73c39"
+  },
+  "stages": {
+    "COUNTERFOIL-29/step-01": { "gives": "The official notice. Not the other reader's result.", "rules": [], "reviewer_checks": ["Is every figure copied with its row and column?", "Is every unclear digit marked?"], "not_shown": "That the count is right. A person reads the same notice next." },
+    "DOCKET-28/step-01": { "gives": "The citation. Not the client or the case it is for.", "rules": ["dated"], "reviewer_checks": ["Is this the official judgment of the right court?", "Is the jurisdiction named?"], "not_shown": "What the judgment means for anyone's case." },
+    "DOCKET-28/step-02": { "gives": "The citation and the passage in question.", "rules": ["dated"], "reviewer_checks": ["Does the quote match the judgment word for word?", "Is later treatment that was not found marked unknown?"], "not_shown": "That the holding is still good law." },
+    "FIELDNOTE-26/step-01": { "gives": "The claim in dispute.", "rules": ["two-publishers"], "reviewer_checks": ["Do both accounts appear with their own dates?", "Is a repeated report counted once?"], "not_shown": "Which account is true." },
+    "FIELDNOTE-26/step-02": { "gives": "The timeline and the disputed points.", "rules": ["dated"], "reviewer_checks": ["Is each disputed point next to the record that supports or contradicts it?"], "not_shown": "What was never written down." },
+    "KINLOOM-27/step-02": { "gives": "The images the family agreed to send.", "rules": [], "reviewer_checks": ["Does each date and place point to its image?", "Is each doubtful name marked?"], "not_shown": "That two names are the same person." },
+    "LOTMARK-31/step-01": { "gives": "The photo of the code, without anything personal in it.", "rules": [], "reviewer_checks": ["Is every doubtful character marked, not guessed?"], "not_shown": "That the item is safe or unsafe." },
+    "LOTMARK-31/step-03": { "gives": "The confirmed code, the region and the date.", "rules": ["seen-today", "dated"], "reviewer_checks": ["Is the issuer's own action quoted?", "Are code, region and date each marked as match, no match or unknown?"], "not_shown": "That an item outside the notice is safe." },
+    "NIGHTWIRE-32/step-01": { "gives": "The beat and the time since the last bulletin.", "rules": ["dated", "seen-today"], "reviewer_checks": ["Does each item name its source and its event time?", "Is one report repeated by others counted once?"], "not_shown": "What no source has reported." },
+    "ODDLIGHT-99/step-01": { "gives": "The clip, if the witness agreed. Not the witness's name.", "rules": [], "reviewer_checks": ["Is what the pixels show kept apart from what the witness says?"], "not_shown": "What the light was." },
+    "ODDLIGHT-99/step-03": { "gives": "The original and the reconstruction.", "rules": ["compares"], "reviewer_checks": ["Is the reconstruction labelled as one?", "Is every difference listed?"], "not_shown": "That a similar picture is an explanation." },
+    "SIEVE-50/step-01": { "gives": "The paper's title or identifier.", "rules": ["dated", "versioned"], "reviewer_checks": ["Are the endpoint and the effect quoted from the paper?", "Is this the current version?"], "not_shown": "What a person should do about their health." },
+    "SIEVE-50/step-02": { "gives": "The headline and the paper's own claim.", "rules": ["dated"], "reviewer_checks": ["Is each gap between the headline and the paper quoted on both sides?", "Were corrections and retractions looked for?"], "not_shown": "That no correction exists." },
+    "TOPLINE-30/step-01": { "gives": "The headline and the pollster's name.", "rules": ["dated"], "reviewer_checks": ["Are the exact question, the dates and the denominator quoted?", "Is a missing table listed as missing?"], "not_shown": "What people outside the sample think." }
+  }
+}
