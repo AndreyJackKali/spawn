@@ -139,6 +139,14 @@ test('M22: an accepted source is not remembered until a reviewer says so, and ca
   assert.deepEqual(known(), []);
 });
 
+test('M23: a build that ran says plainly that nobody has played it, and cannot do the player’s stage', async () => {
+  const b = await onStage('COINOP-40/step-02');
+  const evidence = b.h.evidence.load(b.id)!;
+  assert.deepEqual(evidence.reading.limitations, ['A build that ran is not a playtest. Nobody has used it yet.']);
+  assert.equal(stageOutputContract('COINOP-40/step-03', { given: GIVEN, maxFileBytes: 1, nowMs: 0 }), undefined, 'the playtest has no tool contract');
+  assert.deepEqual((evidence.normalized as any).commands, [{ ran: 'npm run build', exit_code: 0, said: 'built in 2 s' }]);
+});
+
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
   for (const packet of packets) for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) for (const stage of blueprint.stages) {
     assert.ok(stage.returns_to && stage.evidence && stage.provided_by, `${blueprint.id}/${stage.id}`);

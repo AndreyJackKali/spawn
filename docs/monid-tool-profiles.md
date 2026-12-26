@@ -21,6 +21,7 @@ Stages for a person, for the room's own agent or for another Backroom are in the
 | Writing and music | [#1140](https://github.com/Spawn-Backrooms/spawn/issues/1140) | 13 |
 | Evidence and reporting | [#1141](https://github.com/Spawn-Backrooms/spawn/issues/1141) | 14 |
 | Learning and reflection | [#1142](https://github.com/Spawn-Backrooms/spawn/issues/1142) | 3 |
+| Games and worlds | [#1143](https://github.com/Spawn-Backrooms/spawn/issues/1143) | 3 |
 
 ## What the readers enforce
 

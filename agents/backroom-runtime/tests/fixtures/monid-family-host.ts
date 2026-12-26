@@ -5,7 +5,8 @@ import { D, RUN } from './monid-room-world.ts';
 import { INPUT, PLACE, toolHost, type ToolHost } from './monid-tool-host.ts';
 
 export const GIVEN = [D('1'), D('2')];
-const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), MP4 = Uint8Array.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), MP4 = Uint8Array.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]), ZIP = Uint8Array.from([0x50, 0x4b, 3, 4, 1]);
+const BYTES: Record<string, Uint8Array> = { 'video/mp4': MP4, 'application/zip': ZIP };
 const now = () => new Date().toISOString(), ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 export const RUN_ID = '01JGX222222222222222222222';
 const file = (name: string, type: string, over: Record<string, unknown> = {}) => ({ name, url: `https://files.example.com/${name}?signature=x`, type, scale: '1:10', licence: 'Ours to use', may_keep: true, ...over });
@@ -21,6 +22,7 @@ export function goodAnswer(key: string): any {
     case 'sources': return { items: ['Harbour Gazette', 'City archive'].map((publisher, index) => ({ url: `https://example.com/${index}`, title: 'The crane', publisher, published_on: '2026-01-05', about_on: null, seen_at: now(), quote: 'The crane moved in March.', stands: index === 0 ? 'supports' : 'disputes',
       price: rules.includes('priced') ? { minor: '1250', currency: 'EUR', unit: 'each', on: '2026-01-05' } : null })) };
     case 'record': return { records: [{ url: 'https://example.com/notice', title: 'Notice 12', issuer: 'Harbour office', issued_on: '2026-01-05', version: 'Edition 2', fetched_at: now(), passages: [{ where: 'Section 3', quote: 'Works end at 22:30.' }] }], not_found: ['Notice 11'] };
+    case 'built': return { source: GIVEN[0], machine: 'Linux 6, x64', tools: [{ name: 'node', version: '24.24.0' }], commands: [{ ran: 'npm run build', exit_code: 0, said: 'built in 2 s' }], files: ['playtest', 'report'].map((name) => ({ name, url: `https://files.example.com/${name}?signature=x`, type: name === 'report' ? 'application/json' : 'application/zip', licence: null, may_keep: true })) };
     case 'made': {
       const type = stage.capability === 'video.assemble' ? 'video/mp4' : stage.capability === 'audio.produce' ? 'audio/wav' : 'image/png';
       return { made_from: [GIVEN[0]], settings: { strength: '40%' }, credit: ['Terrain: invented survey, CC-BY 4.0'], changed: ['Marked area only'], files: [file('first', type), file(rules.includes('mask') ? 'mask' : 'second', type)] };
@@ -38,10 +40,12 @@ export function badAnswers(key: string): Array<[string, any]> {
   if (result === 'matches') rows.push(['CANDIDATE_LISTED_TWICE', change((a) => { a.candidates[1] = a.candidates[0]; })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.candidates[0].confirmed = true; })]);
   if (result === 'sources') rows.push(['SEEN_IN_THE_FUTURE', change((a) => { a.items[0].seen_at = ago(-2); })], ['SOURCE_LISTED_TWICE', change((a) => { a.items[1].url = a.items[0].url; })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.items[0].quote = ''; })]);
   if (result === 'record') rows.push(['SEEN_IN_THE_FUTURE', change((a) => { a.records[0].fetched_at = ago(-2); })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.records[0].passages = []; })]);
+  if (result === 'built') rows.push(['NOT_MADE_FROM_OUR_FILE', change((a) => { a.source = D('9'); })], ['FILE_NAMED_TWICE', change((a) => { a.files[1].name = a.files[0].name; })], ['WRONG_FILE_TYPE', change((a) => { a.files[0].type = 'application/x-msdownload'; })],
+    ['BUILD_FAILED', change((a) => { a.commands[0].exit_code = 1; })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.commands = []; })]);
   if (result === 'made') rows.push(['NOT_MADE_FROM_OUR_FILE', change((a) => { a.made_from.push(D('9')); })], ['FILE_NAMED_TWICE', change((a) => { a.files[1].name = a.files[0].name; })], ['WRONG_FILE_TYPE', change((a) => { a.files[0].type = 'text/html'; })],
     ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.files = []; })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.files[0].url = 'http://files.example.com/a'; })]);
   const byRule: Record<string, [string, (answer: any) => void]> = {
-    compares: ['COMPARES_FEWER_THAN_TWO', (a) => { a.observations.pop(); }], 'from-source': ['SOURCE_NOT_NAMED', (a) => { a.made_from = []; }], several: ['ONLY_ONE_FILE', (a) => { a.files.pop(); }],
+    'playtest-copy': ['PLAYTEST_COPY_MISSING', (a) => { a.files[0].name = 'debug'; }], compares: ['COMPARES_FEWER_THAN_TWO', (a) => { a.observations.pop(); }], 'from-source': ['SOURCE_NOT_NAMED', (a) => { a.made_from = []; }], several: ['ONLY_ONE_FILE', (a) => { a.files.pop(); }],
     lossless: ['WRONG_FILE_TYPE', (a) => { a.files[0].type = 'image/jpeg'; }], mask: ['MASK_MISSING', (a) => { a.files[1].name = 'second'; }], scale: ['SCALE_MISSING', (a) => { a.files[1].scale = null; }], attribution: ['CREDIT_MISSING', (a) => { a.credit = []; }],
   };
   const dated = (a: any) => { if (a.items) a.items[0].published_on = null; else a.records[0].issued_on = null; };
@@ -62,7 +66,7 @@ export async function onStage(key: string, output: any = goodAnswer(key), change
   const h = await toolHost(undefined, 'native', stage.effects.at(-1) as MonidEffectClass);
   h.contract = stageOutputContract(key, { given: GIVEN, maxFileBytes: 1000, nowMs: h.w.now })!;
   h.capability = stage.capability!;
-  for (const item of output?.files ?? []) h.files.set(item.url, { type: item.type, bytes: item.type === 'video/mp4' ? MP4 : PNG });
+  for (const item of output?.files ?? []) h.files.set(item.url, { type: item.type, bytes: BYTES[item.type] ?? PNG });
   h.w.response = answering(output);
   change(h);
   const found = await h.tools.handle(h.w.principal, PLACE, { action: 'run', option_id: RUN.routeId, input: INPUT, rationale: 'The stage needs it.' }).catch((error: { code: string }) => ({ kind: 'refused' as const, code: error.code }));

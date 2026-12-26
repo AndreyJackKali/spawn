@@ -3,6 +3,7 @@ import resultsJson from '../../../backrooms/catalogue/tool-profiles/results.v1.j
 import stage from '../../../backrooms/catalogue/tool-profiles/stage.v1.json' with { type: 'json' };
 import evidence from '../../../backrooms/catalogue/tool-profiles/evidence.v1.json' with { type: 'json' };
 import learning from '../../../backrooms/catalogue/tool-profiles/learning.v1.json' with { type: 'json' };
+import play from '../../../backrooms/catalogue/tool-profiles/play.v1.json' with { type: 'json' };
 import visual from '../../../backrooms/catalogue/tool-profiles/visual.v1.json' with { type: 'json' };
 import type { MonidArtifactClaim, MonidOutputContract, MonidOutputReading } from './monid-evidence.ts';
 import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts';
@@ -19,7 +20,7 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
  */
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
-const FAMILIES = [visual, stage, evidence, learning] as unknown as readonly FamilyFile[];
+const FAMILIES = [visual, stage, evidence, learning, play] as unknown as readonly FamilyFile[];
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));
@@ -49,8 +50,18 @@ const FILE_TYPES: Record<string, readonly string[]> = {
   'video.assemble': ['video/mp4', 'video/webm'], 'map.render': ['image/png', 'image/svg+xml', 'application/pdf'],
   'audio.produce': ['audio/wav', 'audio/flac', 'audio/mpeg', 'audio/midi'],
 };
+const BUILD_TYPES = ['application/zip', 'application/gzip', 'text/html', 'application/json', 'application/wasm'];
 const LOSSLESS = ['image/png', 'image/tiff'];
 
+/** One command that ran, and how it ended. */
+const command = v.strictObject({ ran: line, exit_code: v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(255)), said: v.nullable(line) });
+interface GivenFile { name: string; url: string; type: string; licence: string | null; may_keep: boolean }
+/** A copy we may not keep cannot be reviewed later, and that must be plain before anyone accepts it. */
+const keep = (value: unknown, files: readonly GivenFile[], maxBytes: number, limitations: readonly string[] = []): Read => ({
+  value, empty: false,
+  limitations: [...limitations, ...files.filter((file) => !file.may_keep).map((file) => `The terms do not let us keep "${file.name}". Only its description is kept.`)],
+  files: files.map((file) => ({ name: file.name, url: file.url, required: file.may_keep, types: [file.type], maxBytes, license: file.licence, retainable: file.may_keep })),
+});
 const DAY_MS = 86_400_000;
 /** A page cannot have been seen in the future, and an old look must not pass for a new one. */
 function seenProblem(times: readonly string[], rules: ReadonlySet<string>, nowMs: number): string | null {
@@ -141,12 +152,23 @@ const RESULTS: Record<string, { schema: v.GenericSchema; read: Reader }> = {
       if (rules.has('several') && files.length < 2) return 'ONLY_ONE_FILE';
       if (rules.has('scale') && files.some((file) => file.scale === null)) return 'SCALE_MISSING';
       if (rules.has('attribution') && output.credit.length === 0) return 'CREDIT_MISSING';
-      return {
-        value: { ...output, files: files.map(({ url: _, ...file }) => file) }, empty: false,
-        // A copy we may not keep cannot be reviewed later, and that must be plain before anyone accepts it.
-        limitations: files.filter((file) => !file.may_keep).map((file) => `The terms do not let us keep "${file.name}". Only its description is kept.`),
-        files: files.map((file) => ({ name: file.name, url: file.url, required: file.may_keep, types: [file.type], maxBytes: maxFileBytes, license: file.licence, retainable: file.may_keep })),
-      };
+      return keep({ ...output, files: files.map(({ url: _, ...file }) => file) }, files, maxFileBytes);
+    },
+  },
+  built: {
+    schema: v.strictObject({
+      source: digest, machine: line, tools: v.pipe(many(v.strictObject({ name: line, version: line }), 50), v.minLength(1)), commands: v.pipe(many(command, 100), v.minLength(1)),
+      files: v.pipe(v.array(v.strictObject({ name, url: link, type: line, licence: v.nullable(line), may_keep: v.boolean() })), v.minLength(1), v.maxLength(32)),
+    }),
+    read(output, rules, { given, maxFileBytes }) {
+      const files = output.files as Array<{ name: string; url: string; type: string; licence: string | null; may_keep: boolean }>;
+      if (!given.includes(output.source)) return 'NOT_MADE_FROM_OUR_FILE';
+      if (new Set(files.map((file) => file.name)).size !== files.length) return 'FILE_NAMED_TWICE';
+      if (files.some((file) => !BUILD_TYPES.includes(file.type))) return 'WRONG_FILE_TYPE';
+      // Files from a build that failed are leftovers of some earlier one, or half made.
+      if (output.commands.some((item: { exit_code: number }) => item.exit_code !== 0)) return 'BUILD_FAILED';
+      if (rules.has('playtest-copy') && !files.some((file) => file.name === 'playtest')) return 'PLAYTEST_COPY_MISSING';
+      return keep({ ...output, files: files.map(({ url: _, ...file }) => file) }, files, maxFileBytes, ['A build that ran is not a playtest. Nobody has used it yet.']);
     },
   },
 };

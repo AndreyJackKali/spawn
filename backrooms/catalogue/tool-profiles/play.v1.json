@@ -1,0 +1,15 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M23",
+  "district": "play",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "CHIMERA-00": "sha256:5af4d419e34ef7ee922c2efe0beb1c10eee56c18ebffcee25ed40527d118737a",
+    "COINOP-40": "sha256:9e2beb19ddff642c67ee4dc44a60b1f024f2bd5a1c8df9b842f1e8bb94ae19ef"
+  },
+  "stages": {
+    "CHIMERA-00/step-02": { "gives": "The guide's traits and the cleared references.", "rules": ["from-source", "several"], "reviewer_checks": ["Does each picture show both chosen traits?", "Is each picture labelled as fiction?"], "not_shown": "That the creature can be told apart by another artist." },
+    "COINOP-40/step-02": { "gives": "The accepted asset revisions and the one-button mechanic.", "rules": ["playtest-copy"], "reviewer_checks": ["Is the build made from the recorded revision?", "Are developer hints missing from the playtest copy?"], "not_shown": "That it is playable or fun. A new player shows that next." },
+    "COINOP-40/step-04": { "gives": "The last build and the player's sticking point, without the player's name.", "rules": ["playtest-copy"], "reviewer_checks": ["Is only the reported point changed?", "Is this a new build and not the old one again?"], "not_shown": "That the fix works for a new player." }
+  }
+}

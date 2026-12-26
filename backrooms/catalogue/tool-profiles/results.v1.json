@@ -13,7 +13,8 @@
     "music.identify": "matches",
     "evidence.search": "sources",
     "evidence.retrieve": "record",
-    "document.transcribe": "transcript"
+    "document.transcribe": "transcript",
+    "code.build": "built"
   },
   "results": {
     "marks": {
@@ -60,6 +61,12 @@
         "dated": "Every document says when it was issued.",
         "seen-today": "Every document was fetched in the last 24 hours.",
         "versioned": "Every document names its version or edition."
+      }
+    },
+    "built": {
+      "label": "A build from a named source revision, with the commands that ran and how each ended.",
+      "rules": {
+        "playtest-copy": "Gives a copy to try, as its own file."
       }
     }
   }
