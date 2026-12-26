@@ -141,7 +141,10 @@ test('a failed bill read is spaced out, ends, is listed, and can be started agai
   assert.deepEqual([waits[0], waits.at(-1)], [30_000, 21_600_000]);
   assert.deepEqual([h.tools.givenUp(), h.settlement.openObligations().length, h.w.ledger.balance('room-01').heldMinor], [[{ originalId: id, owed: ['bill'] }], 1, '10000']);
   h.w.now += 90 * 86_400_000 / 2;
+  const sent = h.w.sent.length;
   assert.equal((await h.tools.tick()).collected, 0);
+  await read(h, id);
+  assert.equal(h.w.sent.length, sent, 'nor does an agent that reads start them again');
   (h.settlement as any).ports.billing.rule = {};
   h.w.response = COMPLETED();
   assert.equal(h.tools.collectAgain(id), true);
@@ -177,6 +180,17 @@ test('a file that failed to arrive is fetched again; one that was refused is not
   answer = async () => ({ status: 200, contentType: 'text/html', body: (async function* () { yield PDF; })() });
   const refused = await ended(({ evidence }) => withFile(evidence, () => { fetched++; return answer(); }));
   assert.deepEqual([refused.h.evidence.load(refused.id)!.artifacts[0]!.problem, (await refused.h.tools.tick()).nextWakeMs], ['TYPE_NOT_ALLOWED', null]);
+
+  // Next to a lost one, the refused one is still left alone.
+  const both: string[] = [], pair = await ended(({ evidence }) => {
+    withFile(evidence, async () => { throw new Error('unused'); });
+    const { contractFor } = evidence;
+    evidence.fetchFile = async (url: string) => { both.push(url.slice(-1)); if (url.endsWith('a')) throw new Error('reset'); return { status: 200, contentType: 'text/html', body: (async function* () { yield PDF; })() }; };
+    evidence.contractFor = (scope: unknown) => { const contract = contractFor(scope); return { ...contract, read: (output: unknown) => { const found = contract.read(output); return { ...found, artifacts: ['a', 'b'].map((name) => ({ ...found.artifacts[0], name, url: `https://files.example.com/${name}` })) }; } }; };
+  });
+  pair.h.w.now += 30_000;
+  await pair.h.tools.tick();
+  assert.deepEqual(both, ['a', 'b', 'a']);
 
   // A decision about the result ends the wait for its files.
   answer = async () => { throw new Error('reset'); };
