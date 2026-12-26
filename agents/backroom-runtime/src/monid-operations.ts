@@ -189,7 +189,7 @@ export class MonidOperations {
     });
     const endpoint = 'routeId' in on ? this.parts.endpointOf(on.routeId) : null;
     return [...runs, ...(this.parts.resources?.held() ?? []).flatMap((item): MonidDependency[] => {
-      const needed = item.originals.some((originalId) => this.scope(originalId)?.[key] === value) || ('accountRef' in on && item.accountRef === on.accountRef) ||
+      const needed = item.originals.some((originalId) => this.scope(originalId)?.[key] === value) ||
         ('routeId' in on && (endpoint === null || (item.providerId === endpoint.providerId && item.endpoints.includes(endpoint.endpointId))));
       const need = item.state === 'provisioning' || item.state === 'unidentified' ? 'find-out-if-created' : item.state === 'expired' ? 'confirm-gone' : item.state === 'active' ? 'release-the-resource' : 'confirm-release';
       return needed ? [{ originalId: item.originals[0]!, roomId: item.roomId, needs: [need], resourceRef: item.resourceRef }] : [];
