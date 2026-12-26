@@ -53,7 +53,9 @@ function answer(b: Pick<Bench, 'w'>, output: unknown, completion = 'ok') {
     return { status: 200, headers: {}, text: JSON.stringify(body) };
   };
 }
-const judge = (b: Bench, over: Record<string, unknown> = {}) => b.desk.review(b.w.principal, { evidenceId: b.id, subjectDigest: b.desk.load(b.id)!.subjectDigest,
+/** Another agent of the same owner: whoever ran the tool does not judge it. */
+const reviewer = (b: Bench) => ({ ...b.w.principal, actorId: 'reviewer-01', installationId: 'install-reviewer' });
+const judge = (b: Bench, over: Record<string, unknown> = {}) => b.desk.review(reviewer(b), { evidenceId: b.id, subjectDigest: b.desk.load(b.id)!.subjectDigest,
   decision: 'accepted', meetsAcceptance: true, reasons: 'Sources checked.', ...over } as never);
 async function accepted(options: Parameters<typeof bench>[0] = {}) {
   const b = await bench(options);
@@ -72,9 +74,9 @@ test('the whole chain: request, run, original, file, review, stage and knowledge
   assert.deepEqual(evidence.artifacts, [{ name: 'image', required: true, license: null, state: 'stored', digest: sha(PNG), bytes: 8, contentType: 'image/png',
     origin: 'https://files.example.com', retrievedAtMs: b.w.now, problem: null }]);
   evidence = judge(b);
-  assert.deepEqual([evidence.review?.decision, evidence.review?.reviewer, b.advanced], ['accepted', 'agent-01', [b.id]]);
+  assert.deepEqual([evidence.review?.decision, evidence.review?.reviewer, b.advanced], ['accepted', 'reviewer-01', [b.id]]);
   assert.deepEqual(b.desk.knowledgeFor('owner-01', 'room-01', 'step-01'), []);
-  const knowledgeId = b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'The last bus ran in 1987.', reuse: 'this-stage' });
+  const knowledgeId = b.desk.acceptKnowledge(reviewer(b), { evidenceId: b.id, statement: 'The last bus ran in 1987.', reuse: 'this-stage' });
   assert.deepEqual(b.desk.knowledgeFor('owner-01', 'room-01', 'step-01'), [{ knowledgeId, statement: 'The last bus ran in 1987.', evidenceId: b.id, subjectDigest: evidence.subjectDigest, reuse: 'this-stage' }]);
   // Back to the exact request that was paid for.
   assert.equal(evidence.scope.requestDigest, b.w.originals.get(b.id).scope.requestDigest);
@@ -136,7 +138,7 @@ test('well-formed output that misses the stage\'s own standard is not accepted',
   assert.throws(() => judge(b, { meetsAcceptance: false }), code('MONID_ACCEPTANCE_NOT_MET'));
   judge(b, { decision: 'rejected', meetsAcceptance: false, reasons: 'No source.' });
   assert.throws(() => judge(b), code('MONID_ALREADY_REVIEWED'));
-  assert.throws(() => b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'x1', reuse: 'this-room' }), code('MONID_NOT_ACCEPTED'));
+  assert.throws(() => b.desk.acceptKnowledge(reviewer(b), { evidenceId: b.id, statement: 'x1', reuse: 'this-room' }), code('MONID_NOT_ACCEPTED'));
   assert.deepEqual([b.advanced, b.desk.outcomes('owner-01', 'room-01', RUN.routeId)], [[], { reviewed: 1, accepted: 0 }]);
 });
 
@@ -259,12 +261,12 @@ test('only an authorized reviewer of the same owner decides', async () => {
   const stranger = { ...b.w.principal, ownerId: 'owner-02' };
   const input = { evidenceId: b.id, subjectDigest: b.desk.load(b.id)!.subjectDigest, decision: 'accepted' as const, meetsAcceptance: true, reasons: 'Fine.' };
   assert.throws(() => b.desk.review(stranger, input), code('MONID_REVIEW_DENIED'));
-  for (const bad of [{ reasons: ' ' }, { reasons: 'a\u202eb' }, { decision: 'approved' }, { extra: 1 }]) assert.throws(() => b.desk.review(b.w.principal, { ...input, ...bad } as never), code('MONID_REVIEW_INVALID'));
-  assert.throws(() => b.desk.review(b.w.principal, { ...input, evidenceId: 'other' }), code('MONID_EVIDENCE_UNKNOWN'));
+  for (const bad of [{ reasons: ' ' }, { reasons: 'a\u202eb' }, { decision: 'approved' }, { extra: 1 }]) assert.throws(() => b.desk.review(reviewer(b), { ...input, ...bad } as never), code('MONID_REVIEW_INVALID'));
+  assert.throws(() => b.desk.review(reviewer(b), { ...input, evidenceId: 'other' }), code('MONID_EVIDENCE_UNKNOWN'));
   judge(b);
   const statement = { evidenceId: b.id, statement: 'x1', reuse: 'this-room' as const };
   assert.throws(() => b.desk.acceptKnowledge(stranger, statement), code('MONID_REVIEW_DENIED'));
-  const id = b.desk.acceptKnowledge(b.w.principal, statement);
+  const id = b.desk.acceptKnowledge(reviewer(b), statement);
   assert.throws(() => b.desk.withdrawKnowledge(stranger, id, 'Mine now.'), code('MONID_REVIEW_DENIED'));
   assert.throws(() => b.desk.withdrawKnowledge(b.w.principal, 'none', 'Wrong.'), code('MONID_KNOWLEDGE_UNKNOWN'));
 });
@@ -282,9 +284,9 @@ test('provider text that gives orders stays text', async () => {
 
 test('knowledge is reused only as far as it was accepted', async () => {
   const b = await accepted();
-  const stage = b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'Stage only.', reuse: 'this-stage' });
-  const room = b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'Whole room.', reuse: 'this-room' });
-  assert.equal(b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'Whole room.', reuse: 'this-room' }), room);
+  const stage = b.desk.acceptKnowledge(reviewer(b), { evidenceId: b.id, statement: 'Stage only.', reuse: 'this-stage' });
+  const room = b.desk.acceptKnowledge(reviewer(b), { evidenceId: b.id, statement: 'Whole room.', reuse: 'this-room' });
+  assert.equal(b.desk.acceptKnowledge(reviewer(b), { evidenceId: b.id, statement: 'Whole room.', reuse: 'this-room' }), room);
   const seen = (owner: string, roomId: string, stageId: string) => b.desk.knowledgeFor(owner, roomId, stageId).map((item) => item.knowledgeId);
   assert.deepEqual(seen('owner-01', 'room-01', 'step-01'), [stage, room]);
   assert.deepEqual(seen('owner-01', 'room-01', 'step-02'), [room]);
@@ -310,8 +312,9 @@ test('another room gets only the chosen files and who made them', async () => {
 });
 
 test('erasing removes the content everywhere here and keeps the history', async () => {
-  const b = await accepted();
-  b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'The last bus ran in 1987.', reuse: 'this-room' });
+  const b = await accepted({ output: { findings: ['The last bus ran in 1987.'], image: URL_1, note: 'Based on hearsay.' } });
+  assert.deepEqual(b.desk.load(b.id)!.reading.limitations, ['Based on hearsay.']);
+  b.desk.acceptKnowledge(reviewer(b), { evidenceId: b.id, statement: 'The last bus ran in 1987.', reuse: 'this-room' });
   const before = b.desk.load(b.id)!;
   await b.desk.erase(b.id);
   await b.desk.erase(b.id);
@@ -319,16 +322,46 @@ test('erasing removes the content everywhere here and keeps the history', async 
   assert.deepEqual([after.erased, after.original, after.normalized, after.artifacts[0]!.state, b.blobs.size], [true, null, null, 'erased', 0]);
   assert.deepEqual([after.subjectDigest, after.originalDigest, after.review, after.artifacts[0]!.digest], [before.subjectDigest, before.originalDigest, before.review, sha(PNG)]);
   assert.deepEqual(b.desk.knowledgeFor('owner-01', 'room-01', 'step-01'), []);
-  assert.throws(() => b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'x1', reuse: 'this-room' }), code('MONID_CONTENT_ERASED'));
+  assert.throws(() => b.desk.acceptKnowledge(reviewer(b), { evidenceId: b.id, statement: 'x1', reuse: 'this-room' }), code('MONID_CONTENT_ERASED'));
   assert.throws(() => b.desk.share(b.w.principal, b.id, ['image'], 'room-02'), code('MONID_ARTIFACT_UNAVAILABLE'));
   for (const table of ['monid_evidence', 'monid_artifacts', 'monid_knowledge', 'monid_runs']) {
     const text = JSON.stringify(Array.from(b.w.sql.exec(`SELECT * FROM ${table}`)));
-    assert.ok(!text.includes('1987') && !text.includes('signature='), table);
+    assert.ok(!text.includes('last bus') && !text.includes('hearsay') && !text.includes('signature='), table);
   }
   const unread = await bench();
   await unread.desk.erase(unread.id);
   assert.throws(() => judge(unread), code('MONID_CONTENT_ERASED'));
   await assert.rejects(unread.desk.importArtifacts(unread.w.principal, unread.id), code('MONID_CONTENT_ERASED'));
+});
+
+test('whoever ran the tool cannot judge it, unless the host says this is a person working alone', async () => {
+  const b = await bench();
+  await b.desk.importArtifacts(b.w.principal, b.id);
+  const own = { evidenceId: b.id, subjectDigest: b.desk.load(b.id)!.subjectDigest, decision: 'accepted', meetsAcceptance: true, reasons: 'Looks fine to me.' } as const;
+  assert.throws(() => b.desk.review(b.w.principal, own), code('MONID_REVIEW_OWN_WORK'));
+  assert.throws(() => b.desk.review({ ...b.w.principal, installationId: 'install-other' }, own), code('MONID_REVIEW_OWN_WORK'));
+  assert.deepEqual([b.desk.load(b.id)!.review, b.advanced], [null, []]);
+  judge(b);
+  assert.throws(() => b.desk.acceptKnowledge(b.w.principal, { evidenceId: b.id, statement: 'The last bus ran in 1987.', reuse: 'this-room' }), code('MONID_REVIEW_OWN_WORK'));
+  const alone = await bench({ change: (it) => { it.ports.mayReviewOwn = () => true; } });
+  await alone.desk.importArtifacts(alone.w.principal, alone.id);
+  assert.equal(alone.desk.review(alone.w.principal, { ...own, evidenceId: alone.id, subjectDigest: alone.desk.load(alone.id)!.subjectDigest }).review?.decision, 'accepted');
+});
+
+test('a file that stalls is given up, before its answer or half way through', async () => {
+  const b = await bench();
+  b.desk = new MonidEvidenceDesk(b.w.sql, b.ports, { now: () => b.w.now, fileTimeoutMs: 20 });
+  let closed = 0;
+  const stalled: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => { let sent = false; return {
+    next: () => { if (sent) return new Promise(() => {}); sent = true; return Promise.resolve({ done: false, value: PNG.subarray(0, 3) }); },
+    return: () => { closed++; return new Promise(() => {}); } }; } };
+  b.files[URL_1] = () => ({ status: 200, contentType: 'image/png', body: stalled });
+  const [half] = (await b.desk.importArtifacts(b.w.principal, b.id)).artifacts;
+  assert.deepEqual([half!.state, half!.problem, closed, b.blobs.size], ['missing', 'FETCH_FAILED', 1, 0]);
+  b.ports.fetchFile = () => new Promise(() => {});
+  assert.equal((await b.desk.importArtifacts(b.w.principal, b.id)).artifacts[0]!.problem, 'FETCH_FAILED');
+  b.ports.fetchFile = async () => file();
+  assert.equal((await b.desk.importArtifacts(b.w.principal, b.id)).artifacts[0]!.state, 'stored');
 });
 
 test('an erase during an import leaves no file behind', async () => {
