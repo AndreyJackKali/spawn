@@ -786,7 +786,7 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
             host = (parsed.hostname or "").lower()
             # Reading .port validates it: urlparse accepts an out-of-range
             # or non-numeric port until the attribute is touched.
-            parsed.port
+            port = parsed.port
         except ValueError:
             return "transcript_windows_no_llm", False
         # The moment picker talks to an OpenAI-compatible server, which
@@ -794,7 +794,7 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         # or host-less value cannot be that picker, so fall back like an
         # unparseable base instead of recording local_llm (and an
         # audio_left_infra verdict) for it.
-        if parsed.scheme not in ("http", "https") or not host or "%" in host or any(
+        if parsed.scheme not in ("http", "https") or not host or port == 0 or "%" in host or any(
             not label for label in host.removesuffix(".").split(".")
         ):
             return "transcript_windows_no_llm", False
