@@ -24,11 +24,10 @@ export async function existingAdmission(read: () => Promise<unknown>, missingCod
   return value === null || value === undefined ? null : v.parse(receiptSchema, value);
 }
 
-const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
-const identifier = v.pipe(v.string(), v.regex(identifierPattern));
-const researchConversationPattern =
-  /^spawn-research-v2~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
-const researchConversation = v.pipe(v.string(), v.regex(researchConversationPattern));
+const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
+const researchConversation = v.pipe(v.string(), v.regex(
+  /^spawn-research-v2~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/,
+));
 const lookupSchema = v.strictObject({
   binding_ref: identifier,
   binding_hash: v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/)),
@@ -42,14 +41,13 @@ export async function keyedSubmissionId(agent: string, intent: NativeAdmissionLo
   // carrying a newline shifts the field boundaries: agent "a\nb" with
   // conversation "c" would hash exactly like agent "a" with conversation
   // "b\nc", and one agent's admission could be recovered as another's.
-  // The lookup schema already holds conversation/delivery to their
-  // grammars (a conversation may also be a research one); hold the agent
-  // name (and direct callers of this export) to the same grammars before
-  // hashing. Valid names hash to the same frozen id as before.
+  // The lookup schema already holds conversation and delivery to their
+  // grammars; refuse the separator in all three names here, so the agent
+  // name and direct callers of this export are covered too. Names without
+  // a newline hash to the same frozen id as before.
   requireCondition(
-    typeof agent === 'string' && identifierPattern.test(agent) &&
-    (identifierPattern.test(intent.conversation_id) || researchConversationPattern.test(intent.conversation_id)) &&
-    identifierPattern.test(intent.delivery_key),
+    [agent, intent.conversation_id, intent.delivery_key].every(name =>
+      typeof name === 'string' && name.length > 0 && !name.includes('\n')),
     'NATIVE_ADMISSION_RECOVERY_MISMATCH',
   );
   const digest = await sha256(`flue-submission-key\n${agent}\n${intent.conversation_id}\n${intent.delivery_key}`);
