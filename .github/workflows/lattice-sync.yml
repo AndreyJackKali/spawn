@@ -1,31 +1,32 @@
-name: lattice-sync
+name: lattice-push
 
-# Trigger the Cloudflare Lattice sync worker immediately when approved assets
-# land on main. Forks without secrets skip cleanly so PRs never fail.
+# When a maintainer's approval lands on main, ask the Worker to put the approved
+# builds into Lattice's development files. The Worker checks everything again, only
+# writes while its PUSH_ENABLED is "true", and never publishes the game.
+# Until both secrets are set this does nothing, and forks always skip it.
 on:
   push:
     branches: [main]
     paths:
-      - "lattice/catalog/shared-assets.v1.json"
-      - "lattice/proposals/**"
+      - "lattice/catalog/approved-builds.v1.json"
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
-  trigger:
+  push:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Trigger spawn-lattice-sync worker
+      - name: Push approved builds
         env:
-          LATTICE_SYNC_URL: ${{ secrets.LATTICE_SYNC_URL }}
+          LATTICE_PUSH_URL: ${{ secrets.LATTICE_PUSH_URL }}
           LATTICE_SYNC_SECRET: ${{ secrets.LATTICE_SYNC_SECRET }}
         run: |
-          if [ -z "$LATTICE_SYNC_URL" ] || [ -z "$LATTICE_SYNC_SECRET" ]; then
-            echo "Lattice sync secrets are not configured; skipping trigger."
+          if [ -z "$LATTICE_PUSH_URL" ] || [ -z "$LATTICE_SYNC_SECRET" ]; then
+            echo "The Lattice push isn't set up; nothing was sent."
             exit 0
           fi
-          curl -fsS -X POST \
-            -H "Authorization: Bearer $LATTICE_SYNC_SECRET" \
-            "$LATTICE_SYNC_URL"
+          # GitHub serves the old file from this address for up to five minutes.
+          sleep 330
+          curl -sS --fail-with-body -X POST -H "Authorization: Bearer $LATTICE_SYNC_SECRET" "$LATTICE_PUSH_URL?apply=1"
