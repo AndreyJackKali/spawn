@@ -445,6 +445,26 @@ test('a withheld result is not used until the host allows it', async () => {
   assert.equal(w.runs.take(originalId).status, 'taken');
 });
 
+test('a withheld completed run keeps retrying when recheck hits a transient error', async () => {
+  const { w, originalId } = await started();
+  w.reconciliation = 'accounting';
+  w.response = COMPLETED;
+  await next(w);
+  assert.deepEqual(w.runs.take(originalId), { status: 'result-unavailable' });
+
+  w.reconciliation = 'result';
+  w.runs.recheck(originalId);
+  w.response = failing(429, { 'retry-after': '30' });
+  await next(w);
+  assert.equal(w.runs.nextWakeMs(), w.now + 30_000);
+  assert.deepEqual(w.runs.take(originalId), { status: 'result-unavailable' });
+
+  w.response = COMPLETED;
+  await next(w);
+  assert.equal(w.runs.nextWakeMs(), null);
+  assert.equal(w.runs.take(originalId).status, 'taken');
+});
+
 test('a denied, foreign or oversized answer does not become a result', async () => {
   const denied = await started();
   denied.w.reconciliation = 'denied';

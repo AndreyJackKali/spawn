@@ -330,6 +330,12 @@ export class MonidRunStore {
           const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
           next = nowMs + Math.max(backoff, Math.min(seen.retryAfterMs ?? 0, this.polling.maxRetryAfterMs));
         }
+      } else if (event.kind === 'check-failed' && run.nextCheckAtMs !== null) {
+        if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
+        else {
+          const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
+          next = nowMs + Math.max(backoff, Math.min(seen.retryAfterMs ?? 0, this.polling.maxRetryAfterMs));
+        }
       }
       this.sql.exec('UPDATE monid_runs SET state_json = ?, result_json = ?, next_check_ms = ?, stop_by = ?, next_stop_ms = ? WHERE original_id = ?',
         JSON.stringify(state), resultJson, next, JSON.stringify(stopBy), nextStop, originalId);
