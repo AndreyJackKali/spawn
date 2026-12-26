@@ -36,6 +36,7 @@ import {
   LatticeRoomHistory,
   type LatticeStoredInterior,
 } from "./lattice-history";
+import { LatticeSubmissions, submitLatticeRoom } from "./lattice-submissions";
 
 /**
  * Lattice C12 bridge (spawn.bridge.community.v1 / interior.v1 / presence.v1).
@@ -517,6 +518,7 @@ function withVisitorId(row: LatticeVisitorPing): LatticeVisitorPing {
 export class LatticeBridgeStore {
   readonly history: LatticeRoomHistory;
   readonly doors: LatticeRoomDoors;
+  readonly submissions: LatticeSubmissions;
   private readonly options: Required<LatticeStoreOptions>;
   constructor(private readonly sql: SqlLike, options: LatticeStoreOptions = {}) {
     this.options = {
@@ -582,6 +584,7 @@ export class LatticeBridgeStore {
     this.visitors = new LatticeVisitorStore(sql);
     this.history = new LatticeRoomHistory(sql);
     this.doors = new LatticeRoomDoors(sql);
+    this.submissions = new LatticeSubmissions(sql);
   }
 
   /** Visitor tokens and the per-sender and per-IP counters. */
@@ -757,6 +760,23 @@ export class LatticeBridgeStore {
       revisions: this.history.list(roomId, opts),
       checkpoints: this.history.checkpoints(roomId),
       draft: draft ? { ...draft, stale: draft.base_rev !== room.interior_rev } : null,
+    };
+  }
+
+  /** The live revision, or an earlier one or draft by id, with the name a build of this room carries. */
+  submittable(roomId: string, ownerKey: string, revisionId: number | undefined, nowMs = Date.now()) {
+    const room = this.ownedRoom(roomId, ownerKey);
+    const live = this.history.baseline(room, nowMs);
+    const revision = this.roomRevision(roomId, ownerKey, revisionId ?? live);
+    // The feed leaves out a model that was withdrawn from the catalog. A submission has to say so instead.
+    const stored = this.history.revision(roomId, revision.revision_id)!.interior;
+    for (const list of ["assets_json", "room_assets_json"] as const)
+      assert((JSON.parse(stored[list]) as unknown[]).length === (JSON.parse(revision.interior[list]!) as unknown[]).length, "LATTICE_MODEL_WITHDRAWN", 409);
+    // A draft has no live number yet; it would go live as the one after its parent.
+    const interior_rev = revision.interior_rev ?? (revision.parent_rev ?? 0) + 1;
+    return {
+      name: room.slug.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, ""),
+      revision: { ...revision, interior: { ...revision.interior, interior_rev } },
     };
   }
 
@@ -1803,7 +1823,7 @@ export async function refreshLatticeRooms(
  * room's owner has it listed, so a private room never appears unasked.
  */
 export const LATTICE_COMMAND_NAMES = [
-  "observe", "show", "build", "travel", "speak", "emote", "leave", "history", "draft", "checkpoint", "rollback", "edit_parts", "door",
+  "observe", "show", "build", "travel", "speak", "emote", "leave", "history", "draft", "checkpoint", "rollback", "edit_parts", "door", "submit",
 ] as const;
 export type LatticeCommandName = (typeof LATTICE_COMMAND_NAMES)[number];
 
@@ -1949,6 +1969,13 @@ export async function runLatticeCommand(
         room_id: roomId, owner_key: ownerKey, expected_rev: input.expected_rev as number,
         revision_id: input.revision_id as number, author, summary: input.summary,
       }, new Date(nowMs).toISOString());
+    }
+    case "submit": {
+      const roomId = input.room_id as string;
+      assert(actor.room_ids.includes(roomId), "LATTICE_ROOM_NOT_HELD", 403);
+      if (input.action === "withdraw") store.submissions.withdraw(roomId, ownerKey);
+      if (input.action !== "submit") return { submission: store.submissions.forRoom(roomId, ownerKey) };
+      return submitLatticeRoom(store.submissions, { room_id: roomId, owner_key: ownerKey, ...store.submittable(roomId, ownerKey, input.revision_id as number | undefined, nowMs) }, input, nowMs);
     }
     case "travel": {
       let room = input.room_key as string;

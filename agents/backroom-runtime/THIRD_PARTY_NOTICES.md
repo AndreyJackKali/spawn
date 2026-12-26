@@ -423,7 +423,7 @@ Notes:
 | `gopd` | 1.2.0 | MIT | runtime |
 | `has-symbols` | 1.1.0 | MIT | runtime |
 | `hasown` | 2.0.4 | MIT | runtime |
-| `hono` | 4.13.18 | MIT | runtime |
+| `hono` | 4.13.26 | MIT | runtime |
 | `http-errors` | 2.0.1 | MIT | runtime |
 | `http-proxy-agent` | 9.1.0 | MIT | runtime |
 | `https-proxy-agent` | 7.0.6 | MIT | runtime |
