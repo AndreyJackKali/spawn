@@ -160,6 +160,10 @@ test('private dispatch refuses a malformed event context before resolving', asyn
       eventContext: { id: '\u2060\u0301' },
     },
     { instanceId: '   ' },
+    { instanceId: '\uE000' },
+    { instanceId: '\uFFFE' },
+    { eventContext: { id: '\uFDD0' } },
+    { eventContext: { id: '\u{1FFFE}' } },
   ]) {
     const output = await f.invoke(flue);
     assert.equal(output.stopReason, 'error');
