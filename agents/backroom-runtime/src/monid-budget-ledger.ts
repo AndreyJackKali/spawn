@@ -155,9 +155,13 @@ export class MonidBudgetLedger {
       this.setScope({ scopeRef: request.stage.stageRef, parentRef: request.scopeRef, payerRef: request.payerRef,
         costs: 'pass-through', limitMinor: request.stage.limitMinor, currency: 'USD' });
       const chain = this.charged(request.stage.stageRef);
-      if (old?.['state'] !== 'held') {
-        const amount = BigInt(request.amountMinor);
-        if (chain.some((scope) => BigInt(this.balance(scope['scope_ref'] as string).availableMinor) < amount)) return { status: 'insufficient' };
+      const alreadyHeld = old?.['state'] === 'held';
+      const required = alreadyHeld ? 0n : BigInt(request.amountMinor);
+      if (chain.some((scope) => BigInt(this.balance(scope['scope_ref'] as string).availableMinor) < required)) {
+        if (alreadyHeld && (old['claim_by_ms'] as number) <= nowMs) {
+          this.sql.exec(`UPDATE monid_reservations SET state = 'released' WHERE reservation_ref = ?`, request.reservationRef);
+        }
+        return { status: 'insufficient' };
       }
       this.sql.exec(`INSERT INTO monid_reservations (reservation_ref, request_json, amount_minor, claim_by_ms, state) VALUES (?, ?, ?, ?, 'held')
         ON CONFLICT (reservation_ref) DO UPDATE SET state = 'held', claim_by_ms = excluded.claim_by_ms`,
