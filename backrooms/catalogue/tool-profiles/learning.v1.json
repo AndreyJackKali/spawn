@@ -1,0 +1,16 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M22",
+  "district": "learning",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "CARRY-34": "sha256:33a20c64b23dbd8129acf97e767b3bb7934642bc18cb1f639eb7c1997785ff05",
+    "CUTDECK-46": "sha256:000f30e6ba79f10502157daa254250146a035c8243bfe9efbbc9ab8c3f10ddad",
+    "GLOSS-47": "sha256:efa96a4740c3e2d1356d8ce00d2117340ed3aee135ca6bd16412673e0a230ffc"
+  },
+  "stages": {
+    "CARRY-34/step-02": { "gives": "The worked example. Not the learner's name, level or mistakes.", "rules": [], "reviewer_checks": ["Do the diagram and the symbols show the same numbers?", "Is the operation right?"], "not_shown": "That the learner understands. Only a fresh problem shows that." },
+    "CUTDECK-46/step-01": { "gives": "The name of the deck. Not the reading or the question.", "rules": [], "reviewer_checks": ["Are the usage terms quoted from the publisher?", "Is the artist named?"], "not_shown": "What the cards mean. An interpretation is a reflection, not a finding." },
+    "GLOSS-47/step-02": { "gives": "The passage and the commentaries in question.", "rules": ["two-publishers"], "reviewer_checks": ["Does each commentary name its edition and tradition?", "Are the traditions' own words quoted?"], "not_shown": "Which reading is right." }
+  }
+}

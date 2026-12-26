@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { READER_RESULTS, stageOutputContract, stageToolWork, toolResults } from '../src/monid-family-profiles.ts';
-import { publicStageMap } from '../src/monid-stage-coverage.ts';
+import { provisionRoomProfile, publicStageMap } from '../src/monid-stage-coverage.ts';
 import { D, RUN } from './fixtures/monid-room-world.ts';
-import { PLACE } from './fixtures/monid-tool-host.ts';
+import { INPUT, PLACE, toolHost } from './fixtures/monid-tool-host.ts';
 import { answering, badAnswers, GIVEN, goodAnswer, onStage } from './fixtures/monid-family-host.ts';
 
 const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected || assert.fail(`expected ${expected}, got ${String(error)}`);
@@ -113,6 +113,30 @@ test('M21: a claim repeated by one publisher is one source', () => {
   const contract = stageOutputContract('FIELDNOTE-26/step-01', { given: [], maxFileBytes: 1, nowMs: Date.now() })!, answer = goodAnswer('FIELDNOTE-26/step-01');
   answer.items[1].publisher = answer.items[0].publisher;
   assert.deepEqual(contract.read(answer), { valid: false, problem: 'ONLY_ONE_PUBLISHER' });
+});
+
+for (const packet of packets) test(`${packet}: a stage for a person cannot be started with a tool`, async () => {
+  for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) {
+    const { profile } = provisionRoomProfile({ roomId: 'room-family-01', roomRevision: D('1'), workflowRevision: D('2'), profileRevision: D('3'), reviewer: 'reviewer-01', actorAssignment: { actorId: 'agent-01', role: 'operator' }, deadlineMs: 1000, blueprintId: blueprint.id });
+    for (const stage of blueprint.stages.filter((item) => item.contributor === 'human')) {
+      const requirement = profile.stageRequirements.find((item) => item.stageId === stage.id)!;
+      const h = await toolHost();
+      h.w.profile.stageRequirements[0].contribution = requirement.contribution;
+      const answer = await h.tools.handle(h.w.principal, PLACE, { action: 'run', option_id: RUN.routeId, input: INPUT, rationale: 'Text would be quicker.' });
+      assert.deepEqual([(answer as any).code, h.w.sent.filter((item) => item.path === '/v1/run').length], ['ROOM_STAGE_NEEDS_A_PERSON', 0], `${blueprint.id}/${stage.id}`);
+    }
+  }
+});
+
+test('M22: an accepted source is not remembered until a reviewer says so, and can be taken back', async () => {
+  const b = await onStage('GLOSS-47/step-02'), { ownerId, scope } = { ownerId: b.h.w.principal.ownerId, scope: b.h.evidence.load(b.id)!.scope };
+  const known = () => b.h.evidence.knowledgeFor(ownerId, scope.roomId, scope.stageId).map((item) => item.statement);
+  b.judge('accepted');
+  assert.deepEqual(known(), []);
+  const id = b.h.evidence.acceptKnowledge(b.reviewer, { evidenceId: b.id, statement: 'The two traditions number this passage differently.', reuse: 'this-stage' });
+  assert.deepEqual(known(), ['The two traditions number this passage differently.']);
+  b.h.evidence.withdrawKnowledge(b.reviewer, id, 'The reader changed their mind.');
+  assert.deepEqual(known(), []);
 });
 
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
