@@ -2,6 +2,7 @@
  * Pure-TypeScript GLB v2 parser, screen-material patcher, and @backroom/lattice
  * yardIndex.js / yard/<id>.js generator. Zero native dependencies.
  */
+import { sceneBounds } from "../../../lattice/glb-bounds.mjs";
 
 export const MAX_GLB_BYTES = 6 * 1024 * 1024;
 const GLB_MAGIC = 0x46546c67;
@@ -51,6 +52,7 @@ export interface YardInspectResult {
   bytes: Uint8Array;
   matsPatched: number;
   tris: number;
+  /** The middle of the model's underside, from its own origin. Spawn moves that point to 0, and the game moves it back. */
   x: number;
   y: number;
   z: number;
@@ -178,12 +180,9 @@ export function prepareGlbForYard(raw: Uint8Array): YardInspectResult | YardSkip
   const nextGltf: GltfJson = matsPatched > 0 ? { ...gltf, materials } : gltf;
   const finalBytes = matsPatched > 0 ? encodeGlb(nextGltf, bin) : raw;
 
-  // Compute triangles & aggregate POSITION bounding box.
+  // Compute triangles, and the box the placed scene fills.
   const accessors = nextGltf.accessors ?? [];
   let tris = 0;
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  let hasBounds = false;
 
   for (const mesh of nextGltf.meshes ?? []) {
     for (const prim of mesh.primitives ?? []) {
@@ -192,24 +191,24 @@ export function prepareGlbForYard(raw: Uint8Array): YardInspectResult | YardSkip
       const count = prim.indices !== undefined ? accessors[prim.indices]?.count ?? 0 : pos?.count ?? 0;
       if (mode === 4) tris += Math.floor(count / 3);
       else if (mode === 5 || mode === 6) tris += Math.max(0, count - 2);
-      if (pos?.min?.length === 3 && pos?.max?.length === 3) {
-        hasBounds = true;
-        for (let axis = 0; axis < 3; axis++) {
-          if (pos.min[axis] < min[axis]) min[axis] = pos.min[axis];
-          if (pos.max[axis] > max[axis]) max[axis] = pos.max[axis];
-        }
-      }
     }
   }
 
-  if (!hasBounds || tris <= 0) return { ok: false, reason: "empty_geometry" };
+  let box: ReturnType<typeof sceneBounds>;
+  try {
+    box = sceneBounds(nextGltf, bin);
+  } catch (err) {
+    return { ok: false, reason: `invalid_glb: ${(err as Error).message}` };
+  }
+  if (!box || tris <= 0) return { ok: false, reason: "empty_geometry" };
 
+  const { min, max } = box;
   const dx = max[0] - min[0];
   const dy = max[1] - min[1];
   const dz = max[2] - min[2];
   const h = round7(Math.max(dy, 0.001));
   const x = round7(0.5 * (min[0] + max[0]));
-  const y = round7(min[1] + 0.5 * dy);
+  const y = round7(min[1]);
   const z = round7(0.5 * (min[2] + max[2]));
   const bounds = round7(Math.max(dx, dy, dz, 0.001));
 
@@ -241,7 +240,7 @@ export function prepareGlbForYard(raw: Uint8Array): YardInspectResult | YardSkip
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
-const round7 = (n: number) => Math.round(n * 1e7) / 1e7;
+const round7 = (n: number) => Math.round(n * 1e7) / 1e7 + 0;
 const clamp01 = (n: number) => Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));
 
 export function renderYardJs(assetId: string, cdnPath: string, info: YardInspectResult): string {

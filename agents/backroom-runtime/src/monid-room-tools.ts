@@ -103,6 +103,12 @@ export function roomToolOperationId(place: RoomToolPlace, stageRevision: string,
   return `tool-${sha256Digest(canonicalJson(['spawn.room-tool-operation.v1', place.roomId, place.stageId, place.workflowRevision, stageRevision, optionId, input])).slice(7, 47)}`;
 }
 
+/** How often one ended run's bill and files are asked for with nobody present: 14 times over about a day and a half. */
+export const MONID_COLLECT_TRIES = 14;
+const FIRST_COLLECT_WAIT_MS = 30_000;
+const MOST_COLLECT_WAIT_MS = 6 * 3_600_000;
+export type RoomToolOwed = 'result' | 'files' | 'bill';
+
 export class MonidRoomTools {
   private readonly sql: MonidSql;
   private readonly ports: RoomToolPorts;
@@ -114,6 +120,8 @@ export class MonidRoomTools {
     sql.exec(`CREATE TABLE IF NOT EXISTS monid_tool_decisions (
       operation_id TEXT NOT NULL, attempt INTEGER NOT NULL, owner_id TEXT NOT NULL, actor_id TEXT NOT NULL, entry TEXT NOT NULL, decision_json TEXT NOT NULL,
       PRIMARY KEY (owner_id, operation_id, attempt))`);
+    // One row while an ended run still owes us something. No date: the tries are used up.
+    sql.exec(`CREATE TABLE IF NOT EXISTS monid_collections (original_id TEXT PRIMARY KEY, tries INTEGER NOT NULL, next_ms INTEGER)`);
   }
 
   async handle(principal: MonidPrincipal, place: RoomToolPlace, request: RoomToolRequest): Promise<RoomToolResult> {
@@ -223,24 +231,76 @@ export class MonidRoomTools {
     if (isMonidRunTerminal(this.ports.runs.load(originalId)?.state.status ?? 'READY')) await this.collect(actorOf(scope), originalId);
   }
 
-  /** Move an ended run into evidence, copy its files and read its bill. */
-  private async collect(principal: MonidPrincipal, originalId: string): Promise<void> {
-    let opened: MonidEvidence | { notReady: string };
-    try { opened = this.ports.evidence.open(originalId); } catch { return; }
-    if (!('notReady' in opened) && opened.review === null && !opened.erased && opened.artifacts.some((item) => item.state === 'wanted')) {
-      try { await this.ports.evidence.importArtifacts(principal, originalId); } catch { /* stays wanted, and is tried again */ }
+  private rows(query: string, ...bindings: Array<string | number | null>) { return Array.from(this.sql.exec(query, ...bindings)); }
+
+  /** What an ended run still owes. A file that was refused, not lost, is not asked for again. */
+  owed(originalId: string): RoomToolOwed[] {
+    const run = this.ports.runs.load(originalId);
+    if (run === null || !isMonidRunTerminal(run.state.status)) return [];
+    return [...(run.taken === null ? ['result' as const] : []), ...(this.filesDue(originalId).length > 0 ? ['files' as const] : []),
+      ...(this.ports.settlement.liability(originalId).state === 'held' ? ['bill' as const] : [])];
+  }
+  private filesDue(originalId: string): string[] {
+    const evidence = this.ports.evidence.load(originalId);
+    return evidence === null || evidence.review !== null || evidence.erased ? [] : evidence.artifacts.filter((item) => item.state === 'wanted' || (item.state === 'missing' && item.problem === 'FETCH_FAILED')).map((item) => item.name);
+  }
+
+  /**
+   * Move an ended run into evidence, copy its files and read its bill. Asking counts,
+   * whoever asks, and the count is written first: so neither a crash nor an agent that
+   * reads often can make it ask the provider more often.
+   */
+  private async collect(principal: MonidPrincipal, originalId: string): Promise<boolean> {
+    const nowMs = this.now();
+    if (this.owed(originalId).length === 0) return this.done(originalId);
+    const begun = this.sql.transaction(() => {
+      const [row] = this.rows('SELECT tries, next_ms FROM monid_collections WHERE original_id = ?', originalId);
+      if (row !== undefined && (row['next_ms'] === null || nowMs < (row['next_ms'] as number))) return false;
+      const tries = ((row?.['tries'] as number | undefined) ?? 0) + 1;
+      this.sql.exec('INSERT INTO monid_collections VALUES (?, ?, ?) ON CONFLICT (original_id) DO UPDATE SET tries = excluded.tries, next_ms = excluded.next_ms', originalId, tries,
+        tries >= MONID_COLLECT_TRIES ? null : nowMs + Math.min(FIRST_COLLECT_WAIT_MS * 2 ** (tries - 1), MOST_COLLECT_WAIT_MS));
+      return true;
+    });
+    if (!begun) return false;
+    try { this.ports.evidence.open(originalId); } catch { /* the result stays owed. The bill does not wait for it */ }
+    const files = this.filesDue(originalId);
+    if (files.length > 0) try { await this.ports.evidence.importArtifacts(principal, originalId, files); } catch { /* stays owed */ }
+    if (this.ports.settlement.liability(originalId).state === 'held') try { await this.ports.settlement.reconcile(principal, originalId); } catch { /* stays held and listed */ }
+    const owed = this.owed(originalId);
+    if (owed.length === 0) return this.done(originalId);
+    // Waiting for a date the billing rule names is not a failed try.
+    const settlesAtMs = this.ports.settlement.settlesAtMs(originalId);
+    if (owed.length === 1 && owed[0] === 'bill' && settlesAtMs !== null) {
+      this.sql.exec('UPDATE monid_collections SET tries = tries - 1, next_ms = ? WHERE original_id = ?', Math.max(settlesAtMs, nowMs + FIRST_COLLECT_WAIT_MS), originalId);
     }
-    if (this.ports.settlement.liability(originalId).state === 'held') {
-      try { await this.ports.settlement.reconcile(principal, originalId); } catch { /* stays held and listed */ }
-    }
+    return true;
+  }
+  private done(originalId: string): true { this.sql.exec('DELETE FROM monid_collections WHERE original_id = ?', originalId); return true; }
+
+  /** Ended runs whose tries are used up while something is still owed. A person decides from here. */
+  givenUp(): Array<{ originalId: string; owed: RoomToolOwed[] }> {
+    return this.rows('SELECT original_id FROM monid_collections WHERE next_ms IS NULL ORDER BY rowid').map((row) => ({ originalId: row['original_id'] as string, owed: this.owed(row['original_id'] as string) }))
+      .filter((item) => item.owed.length > 0);
+  }
+  /** Start the tries again, once the cause is fixed. The next `tick()` asks. */
+  collectAgain(originalId: string): boolean {
+    if (this.owed(originalId).length === 0) return false;
+    this.sql.exec('INSERT INTO monid_collections VALUES (?, 0, ?) ON CONFLICT (original_id) DO UPDATE SET tries = 0, next_ms = excluded.next_ms', originalId, this.now());
+    return true;
+  }
+  /** Ended runs nobody has collected yet. Those with a row wait for their own time. */
+  private untouched() {
+    const seen = new Set(this.rows('SELECT original_id FROM monid_collections').map((row) => row['original_id'] as string));
+    return this.ports.runs.finished(Number.MAX_SAFE_INTEGER).filter((run) => !seen.has(run.originalId)).map((run) => run.originalId);
   }
 
   /** For the host's alarm: move every operation forward with no agent present. */
   async tick(limit = 20): Promise<{ checked: number; collected: number; nextWakeMs: number | null }> {
     const { checked } = await this.ports.driver.tick(limit);
-    const ended = this.ports.runs.finished(limit);
-    for (const run of ended) await this.collect(actorOf(run.scope), run.originalId);
-    return { checked, collected: ended.length, nextWakeMs: this.ports.runs.nextWakeMs() };
+    const due = [...this.untouched(), ...this.rows('SELECT original_id FROM monid_collections WHERE next_ms <= ? ORDER BY next_ms', this.now()).map((row) => row['original_id'] as string)].slice(0, limit);
+    for (const originalId of due) await this.collect(actorOf(this.ports.runs.load(originalId)!.scope), originalId);
+    const times = [this.ports.runs.nextWakeMs(), this.rows('SELECT MIN(next_ms) AS at FROM monid_collections')[0]!['at'] as number | null, this.untouched().length > 0 ? this.now() : null].filter((at) => at !== null);
+    return { checked, collected: due.length, nextWakeMs: times.length === 0 ? null : Math.min(...times) };
   }
 
   private async view(principal: MonidPrincipal, originalId: string, existing: boolean): Promise<Record<string, unknown>> {
