@@ -13,6 +13,8 @@ export interface ToolHost {
   /** Change what the live stage says. */
   stage: (stage: RoomToolStage) => RoomToolStage | null;
   mayReview: boolean;
+  /** Bytes by address, and where they are kept. */
+  files: Map<string, { type: string; bytes: Uint8Array }>; blobs: Map<string, Uint8Array>;
   /** Files the output is read as naming. */
   artifacts: MonidArtifactClaim[];
   onRateLimited?: (accountRef: string, retryAfterMs: number | null) => void;
@@ -23,20 +25,20 @@ export const INPUT = RUN.input;
 
 export async function toolHost(sql?: MonidSql, entry: MonidPrincipal['entry'] = 'native'): Promise<ToolHost> {
   const w = await world(entry, 'independent', '10000', sql);
-  const host: ToolHost = { w, advanced: [], stage: (stage) => stage, mayReview: true, artifacts: [], tools: undefined as never, evidence: undefined as never, settlement: undefined as never, restart: undefined as never };
+  const host: ToolHost = { w, advanced: [], stage: (stage) => stage, mayReview: true, files: new Map(), blobs: new Map(), artifacts: [], tools: undefined as never, evidence: undefined as never, settlement: undefined as never, restart: undefined as never };
   const holds = (principal: MonidPrincipal, place: RoomToolPlace) => w.authority !== null && w.authority.state === 'active' && w.authority.ownerId === principal.ownerId &&
     w.authority.actorId === principal.actorId && w.authority.entry === principal.entry && w.authority.roomId === place.roomId && w.authority.stageId === place.stageId;
   host.restart = () => {
     w.restart();
     host.evidence = new MonidEvidenceDesk(w.sql, {
-      gate: w.gate, runs: w.runs, fetchFile: async () => { throw new Error('no files in this fixture'); },
-      blobs: { put: async () => {}, get: async () => null, delete: async () => {} },
+      gate: w.gate, runs: w.runs, fetchFile: async (url) => { const found = host.files.get(url); if (found === undefined) throw new Error('no such file'); return { status: 200, contentType: found.type, body: (async function* () { yield found.bytes; })() }; },
+      blobs: { put: async (key, bytes) => { host.blobs.set(key, bytes); }, get: async (key) => host.blobs.get(key) ?? null, delete: async (key) => { host.blobs.delete(key); } },
       contractFor: () => ({ contractId: 'spawn.findings.v1', acceptance: 'Every finding names its source.', read: (output) => {
         const results = (output as { results?: unknown } | null)?.results;
         return Array.isArray(results) ? { valid: true, normalized: { results }, empty: results.length === 0, limitations: [], artifacts: host.artifacts } : { valid: false, problem: 'RESULTS_MISSING' };
       } }),
       workIsCurrent: (scope) => w.authority !== null && w.authority.stageRevision === scope.stageRevision && w.authority.workflowRevision === scope.workflowRevision,
-      mayReview: () => host.mayReview, mayShare: () => false, advanceStage: (scope) => { host.advanced.push(scope.stageId); },
+      mayReview: () => host.mayReview, mayShare: (_principal, _scope, toRoomId) => toRoomId === 'room-origin', advanceStage: (scope) => { host.advanced.push(scope.stageId); },
     }, { now: () => w.now });
     host.settlement = new MonidSettlementDesk(w.sql, { gate: w.gate, ledger: w.ledger,
       billing: { get: (routeId) => ({ version: 'spawn.monid-billing-qualification.v1', routeId, providerId: 'exa', endpointId: '/search', adapterRevision: MONID_ADAPTER_REVISION,
