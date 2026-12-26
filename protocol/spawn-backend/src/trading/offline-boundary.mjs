@@ -57,7 +57,8 @@ const callGap = String.raw`${gap}(?:\?\.${gap})?`;
 // `globalThis["\x66etch"]` and `process["\x65nv"]` name the same
 // properties, so the bracket spelling accepts `\xXX` per letter too.
 // Indirect comma/grouped calls `(0, eval)(...)` and `.call`/`.apply`/`.bind`
-// suffixes invoke the same authority, so match those too.
+// suffixes invoke the same authority, so match those too, including the
+// bracket spellings `fetch["call"](...)` / `eval['apply'](...)`.
 const hexDigit = digit => /[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit;
 const ident = word => [...word].map(letter => {
   const hex = letter.codePointAt(0).toString(16).padStart(2, "0");
@@ -75,7 +76,21 @@ const bracket = word =>
 // A tagged template is a call too: fetch`https://...` coerces the
 // template-strings array to the URL string, and Function`return 1`
 // compiles its body, so a backtick after the name is a call suffix.
-const callSuffix = String.raw`(?:${callGap}\(|${gap}\)${gap}\(|${gap}(?:\.|\?\.)${gap}(?:call|apply|bind)${callGap}\(|${gap}\x60)`;
+// Bracket access spells the invocation suffix too: fetch["call"](...),
+// eval['apply'](...) and sendTransaction?.["bind"](...) invoke the same
+// authority as the dotted .call/.apply/.bind suffixes. The quote pairs are
+// spelled out instead of a named backreference because callSuffix is
+// interpolated twice into activeAuthority, where duplicate group names
+// would not parse on every runtime.
+const bracketCall = ["call", "apply", "bind"].map(word =>
+  String.raw`(?:\[${gap}"${stringIdent(word)}"${gap}\]|\[${gap}'${stringIdent(word)}'${gap}\]|\[${gap}\x60${stringIdent(word)}\x60${gap}\])`).join("|");
+// Grouping parentheses nest: `((fetch))(url)`, `((0, eval))(code)` and
+// `(fetch).call(null, url)` invoke the same authority as the single-group
+// spellings, so any number of closing groups may stand before the call
+// parenthesis or the `.call`/`.apply`/`.bind` suffix.
+const grouped = String.raw`(?:${gap}\))+${gap}`;
+const memberCall = String.raw`(?:(?:\.|\?\.)${gap}(?:call|apply|bind)|(?:\?\.${gap})?(?:${bracketCall}))${callGap}\(`;
+const callSuffix = String.raw`(?:${callGap}\(|${grouped}\(|(?:${grouped}|${gap})(?:${memberCall}|\x60))`;
 const callNames = ["require", "eval", "fetch", "Function", "signTransaction",
   "signAllTransactions", "sendTransaction", "sendRawTransaction",
   "broadcastTransaction", "placeOrder", "submitOrder",
@@ -91,10 +106,12 @@ const constructorNames = ["WebSocket", "XMLHttpRequest", "EventSource",
 // it to call or reach through is refused; comparing it is not.
 const constructorMember = String.raw`(?:(?:\.|\?\.)${gap}${ident("constructor")}(?![A-Za-z0-9_$\\])|${bracket("constructor")})(?:${gap}(?:\.|\?\.|\[)|${callGap}\()`;
 // `new globalThis.WebSocket()` and `new (WebSocket)()` open the same channel
-// as the bare spelling.
+// as the bare spelling, and `new WebSocket` without an argument list still
+// constructs one. The name helper keeps a longer identifier
+// (`new WebSocketFactory(...)`) allowed.
 const memberStep = String.raw`(?<![A-Za-z0-9_$])[A-Za-z_$][A-Za-z0-9_$]*${gap}(?:\.|\?\.)`;
 const activeAuthority = new RegExp(
-  String.raw`\bimport${gap}\(|(?:${callNames.map(name).join("|")})${callSuffix}|${constructorMember}|new${gap}(?:(?:\(|${memberStep})${gap})*(?:${constructorNames.map(name).join("|")})${gap}(?:\)${gap})*\(|${name("process")}${gap}(?:(?:\.|\?\.)${gap}${name("env")}|(?:\?\.)?${bracket("env")})|(?:${[...callNames, ...constructorNames].map(bracket).join("|")})${callSuffix}`);
+  String.raw`\bimport${gap}\(|(?:${callNames.map(name).join("|")})${callSuffix}|${constructorMember}|new${gap}(?:(?:\(|${memberStep})${gap})*(?:${constructorNames.map(name).join("|")})|${name("process")}${gap}(?:(?:\.|\?\.)${gap}${name("env")}|(?:\?\.)?${bracket("env")})|(?:${[...callNames, ...constructorNames].map(bracket).join("|")})${callSuffix}`);
 const importSpecifier = new RegExp(String.raw`\b(?:from${gap}|import${gap})(["'])([^"'\n]+)\1`, "g");
 export function checkMarketsBoundary(sources) {
   const edges = [];

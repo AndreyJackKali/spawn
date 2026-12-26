@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { DiscoveryWorkspace } from "../../../src/api/discoveryWorkspace";
 import { discoveryDefinitionVersion, getDiscoveryRoom } from "../../../src/features/backrooms/discovery/catalog";
-import { assert, hasVisibleText, hash } from "../common";
+import { assert, hasVisibleLabel, hasVisibleText, hash } from "../common";
 import type { RoomRoleName, RoomWorkspace } from "../room-contracts";
 import type { AgentProfile } from "../contracts";
 import type { PlatformSeedWorkspacePort as WorkspaceStore, PlatformSeedRoomPort as RoomStore } from "./platform-room-seed-ports";
@@ -16,9 +16,9 @@ const create = z
         definition_hash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
       })
       .strict(),
-    name: z.string(),
-    description: z.string(),
-    brief: z.string(),
+    name: z.string().refine(hasVisibleLabel),
+    description: z.string().refine(hasVisibleLabel),
+    brief: z.string().refine(hasVisibleLabel),
   })
   .strict();
 export function provisionDiscoveryRoom(

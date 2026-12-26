@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, hash, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import {
   parsePlatformSeedConfiguration,
   type PlatformRoomSeedConfiguration,
@@ -189,7 +189,13 @@ export class PlatformRoomDirectoryStore {
       packet.catalogue_id,
       hash(configured.operator),
     ).map((row) => {
-      const parsed = projectionSchema.safeParse(JSON.parse(row.body));
+      let body: unknown;
+      try {
+        body = JSON.parse(row.body);
+      } catch {
+        throw new DomainError("PLATFORM_DIRECTORY_CORRUPT", 500);
+      }
+      const parsed = projectionSchema.safeParse(body);
       assert(
         parsed.success && hash(parsed.data) === row.projection_hash,
         "PLATFORM_DIRECTORY_CORRUPT",

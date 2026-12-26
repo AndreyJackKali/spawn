@@ -40,6 +40,23 @@ describe("bounded original pixel-grid results", () => {
     expect(() => parsePixelGridResult("null")).toThrow();
   });
 
+  it("refuses duplicate JSON members instead of keeping the last value", () => {
+    const valid = JSON.stringify(original());
+    const duplicatePalette = valid.replace(
+      '"palette":',
+      '"palette":["#ffffffff"],"palette":',
+    );
+    const duplicateWidth = valid.replace(
+      '"width":2',
+      '"wid\\u0074h":1,"width":2',
+    );
+    expect(() => parsePixelGridResult(duplicatePalette))
+      .toThrowError("PIXEL_GRID_JSON_REQUIRED");
+    expect(() => parsePixelGridResult(duplicateWidth))
+      .toThrowError("PIXEL_GRID_JSON_REQUIRED");
+    expect(parsePixelGridResult(valid).value.frames).toHaveLength(2);
+  });
+
   it("applies the pinned serialized text budget including JSON escaping", () => {
     const source = JSON.stringify(original());
     const size = new TextEncoder().encode(JSON.stringify(source)).length;

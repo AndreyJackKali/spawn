@@ -64,5 +64,14 @@ describe("provider display price dimension identity", () => {
       makeDisplay(["video_output", "video_output\u0600"])).success).toBe(false);
     expect(providerDisplaySchema.safeParse(
       makeDisplay(["videooutput", "video\u0007output"])).success).toBe(false);
+    // Canonically equivalent spellings render as the same label:
+    // composed vs decomposed accent, and Hangul jamo vs syllable.
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["caf\u00e9_output", "cafe\u0301_output"])).success).toBe(false);
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["\u1100\u1161_output", "\uac00_output"])).success).toBe(false);
+    // A genuinely different accented dimension stays distinct.
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["cafe_output", "caf\u00e9_output"])).success).toBe(true);
   });
 });

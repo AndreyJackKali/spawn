@@ -526,9 +526,19 @@ export function freshCreationStepInputValid(step: CreationStep): boolean {
   // not be offered for dispatch. Already-attempted steps keep their
   // exact intent for recovery; nextCreationStep applies this only to a
   // never-attempted (pending) step.
-  if (step.kind === "agent") return agentInput.safeParse(step.input).success;
+  // The draft schema bounds names by length only, so a fresh step also
+  // needs a name, instructions and token identity that render as text.
+  if (step.kind === "agent")
+    return (
+      agentInput.safeParse(step.input).success &&
+      hasVisibleLabel(step.input.name) &&
+      hasVisibleLabel(step.input.system_instructions)
+    );
   if (step.kind !== "room") return true;
+  const token = step.input.token_identity;
   return roomInput.safeParse(step.input).success &&
+    hasVisibleLabel(step.input.name) &&
+    (!token || (hasVisibleLabel(token.name) && hasVisibleLabel(token.symbol))) &&
     (step.input.config?.kind !== "research" ||
       researchConfigForWrite.safeParse(step.input.config).success);
 }
