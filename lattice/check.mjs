@@ -246,6 +246,11 @@ export function inspectPreviewImage(buffer) {
         continue;
       }
       const marker = buffer[i + 1];
+      // JPEG permits extra 0xff fill bytes before a marker.
+      if (marker === 0xff) {
+        i++;
+        continue;
+      }
       if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
         i += 2;
         continue;

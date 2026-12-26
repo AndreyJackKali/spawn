@@ -292,6 +292,31 @@ test("inspectGlb and inspectPreviewImage return expected metrics", () => {
   assert.deepEqual(inspectPreviewImage(makePng(640, 360)), { format: "png", width: 640, height: 360 });
 });
 
+const jpegSoi = Buffer.from([0xff, 0xd8]);
+const jpegSof = Buffer.from([
+  0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x68, 0x02, 0x80, 1, 1, 0x11, 0,
+]);
+
+for (const fill of [0, 1, 2, 3]) {
+  test(`reads JPEG dimensions with ${fill} fill bytes before SOF`, () => {
+    const header = Buffer.concat([jpegSoi, Buffer.alloc(fill, 0xff), jpegSof]);
+    assert.deepEqual(inspectPreviewImage(header), { format: "jpeg", width: 640, height: 360 });
+  });
+}
+
+test("rejects JPEG fill bytes without a following marker", () => {
+  const truncated = Buffer.concat([jpegSoi, Buffer.alloc(4, 0xff)]);
+  assert.throws(() => inspectPreviewImage(truncated), /missing SOF/);
+});
+
+test("skips a decoy SOF inside a JPEG comment preceded by a fill byte", () => {
+  const decoy = Buffer.from(jpegSof);
+  decoy.writeUInt16BE(320, 7);
+  const comment = Buffer.from([0xff, 0xff, 0xfe, 0, decoy.length + 2]);
+  const header = Buffer.concat([jpegSoi, comment, decoy, jpegSof]);
+  assert.deepEqual(inspectPreviewImage(header), { format: "jpeg", width: 640, height: 360 });
+});
+
 test("rejects WebP textures and emissive-only dark materials, accepts baseColor+emissive", () => {
   assert.throws(
     () => inspectGlb(makeGlb({ extensionsUsed: ["EXT_texture_webp"] })),
