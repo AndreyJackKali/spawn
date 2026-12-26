@@ -45,7 +45,7 @@ export interface MonidRolloutPorts {
   mayRelease(principal: MonidPrincipal, routeId: string): boolean;
   /** Stopping is for more people than starting is. */
   mayStop(principal: MonidPrincipal, routeId: string): boolean;
-  /** The route as it is qualified now, from the registry. Null once it has drifted, expired or been retired. */
+  /** The route as it is qualified now, from the registry, with its `monidRouteRevision`. Null once it has drifted, expired or been retired. */
   routeOf(routeId: string): { revision: string; effects: readonly string[] } | null;
   /** Whether this route's lasting-resource contract is qualified (M11). */
   resourcesReady(routeId: string): boolean;
@@ -94,7 +94,7 @@ export class MonidRollout {
       if (plan.step === 'trial' && plan.rooms.length !== 1) return refuse('MONID_RELEASE_PLAN_INVALID', ['a trial is one room']);
       const unready = plan.rooms.filter((room) => this.ports.roomReady(room) !== true);
       if (unready.length > 0) return refuse('MONID_RELEASE_ROOM_NOT_READY', unready.map((room) => room.roomId));
-      const missing = missingProof(plan.step, qualificationReport({ routeId, sourceRevision: plan.sourceRevision }, receipts));
+      const missing = missingProof(plan.step, qualificationReport({ routeId, routeRevision: route.revision, sourceRevision: plan.sourceRevision }, receipts));
       if (missing.length > 0) return refuse('MONID_RELEASE_NOT_PROVEN', missing);
       const before = RELEASE_STEPS[RELEASE_STEPS.indexOf(plan.step) - 1];
       if (before !== undefined && !this.history(routeId).some((row) => row.state === before && row.plan!.sourceRevision === plan.sourceRevision && row.revision === route.revision)) return refuse('MONID_RELEASE_STEP_SKIPPED', [before]);
@@ -104,15 +104,15 @@ export class MonidRollout {
   }
 
   /** For `MonidOriginalStoreOptions.startsAllowed`: read inside the claim, so nothing can start past it. */
-  allows(scope: Pick<MonidRetainedScope, 'routeId' | 'accountRef' | 'ownerId' | 'roomId' | 'admissionId' | 'liabilityMinor' | 'resource'>): boolean {
+  allows(scope: Pick<MonidRetainedScope, 'routeId' | 'accountRef' | 'ownerId' | 'roomId' | 'admissionId' | 'liabilityMinor' | 'resource' | 'routeRevision'>): boolean {
     if (!this.ports.controls.allows(scope)) return false;
-    const row = this.current(scope.routeId);
+    const rows = this.history(scope.routeId), row = rows.at(-1), opened = rows.findLast((item) => item.plan !== null)?.revision;
+    // Only the revision that was last opened may start anything. A route that changed since is another route, also for a release.
+    if (row === undefined || opened == null || scope.routeRevision !== opened || this.ports.routeOf(scope.routeId)?.revision !== opened) return false;
     // Giving a lasting resource back ends a cost. It outlives the step's date, cost, rooms and rollback, but not the route.
-    if (scope.resource?.role === 'release') return row !== undefined && this.ports.routeOf(scope.routeId) !== null;
-    if (row === undefined || row.plan === null || this.now() >= row.plan.untilMs) return false;
+    if (scope.resource?.role === 'release') return true;
+    if (row.plan === null || this.now() >= row.plan.untilMs) return false;
     if (!row.plan.rooms.some((room) => room.ownerId === scope.ownerId && room.roomId === scope.roomId)) return false;
-    // A route that changed since it was opened is another route.
-    if (this.ports.routeOf(scope.routeId)?.revision !== row.revision) return false;
     const { most, counted } = this.exposure(scope.routeId, row.mark, scope.admissionId);
     return most + (counted ? 0n : BigInt(scope.liabilityMinor)) <= BigInt(row.plan.maxCostMinor);
   }
@@ -189,7 +189,7 @@ export interface FinalReport {
 export function finalReport(input: { census: RoomCensus; routes: readonly QualificationReport[]; peerReturns: 'shown' | 'not-shown'; counts: { runs: number; accepted: number } | null }): FinalReport {
   const { census, routes } = input, toolStages = publicStageMap.blueprints.flatMap((item) => item.stages).filter((stage) => stage.provided_by === 'tool').length;
   const reviewed = familyReviews.filter((item) => item.state === 'reviewed').length, families = new Set(publicStageMap.blueprints.map((item) => (item as unknown as { membership: { packet: string } }).membership.packet)).size;
-  const unresolved = census.stages['unresolved-capability'] ?? 0, off = (census.stages['qualified-not-enabled'] ?? 0) + (census.stages['temporarily-unavailable'] ?? 0), liveProof = routes.map((route) => ({ routeId: route.routeId, shown: route.journeys.filter((item) => item.levels['live-provider'] === 'shown').length, of: route.journeys.length }));
+  const unresolved = census.stages['unresolved-capability'] ?? 0, retired = census.stages['retired-route'] ?? 0, off = (census.stages['qualified-not-enabled'] ?? 0) + (census.stages['temporarily-unavailable'] ?? 0), liveProof = routes.map((route) => ({ routeId: route.routeId, shown: route.journeys.filter((item) => item.levels['live-provider'] === 'shown').length, of: route.journeys.length }));
   const hidden = census.withheld + census.denied + (census.stages['withheld-evidence'] ?? 0);
   const blockers = [
     ...(stageToolWork.size < toolStages ? [`${many(toolStages - stageToolWork.size, 'tool stage')} not described.`] : []),
@@ -198,7 +198,7 @@ export function finalReport(input: { census: RoomCensus; routes: readonly Qualif
     ...(census.visible === 0 ? ['No room was counted.'] : []),
     ...(census.withoutProfile > 0 ? [`${many(census.withoutProfile, 'room')} without a profile.`] : []), ...(census.staleDefinition > 0 ? [`${many(census.staleDefinition, 'room')} on an older definition.`] : []),
     ...(census.unknownBlueprint + census.undescribed > 0 ? [`${many(census.unknownBlueprint + census.undescribed, 'room')} without a known workflow.`] : []),
-    ...(unresolved > 0 ? [`${many(unresolved, 'stage')} without a qualified tool.`] : []), ...(off > 0 ? [`${many(off, 'stage')} with a tool that is not on.`] : []),
+    ...(unresolved > 0 ? [`${many(unresolved, 'stage')} without a qualified tool.`] : []), ...(off > 0 ? [`${many(off, 'stage')} with a tool that is not on.`] : []), ...(retired > 0 ? [`${many(retired, 'stage')} whose tool was retired.`] : []),
     ...(hidden > 0 ? [`Hidden from this count: ${many(hidden, 'room or stage', 'rooms or stages')}. Nothing is known about them.`] : []),
     ...(routes.length === 0 ? ['No route has been qualified.'] : routes.filter((route) => !route.complete).map((route) => `${route.routeId} is not fully proven with the live provider.`)),
     ...(input.peerReturns === 'shown' ? [] : ['Work returned by another Backroom has not been shown (#406).']),

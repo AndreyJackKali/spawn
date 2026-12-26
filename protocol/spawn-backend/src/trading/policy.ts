@@ -328,7 +328,11 @@ export function quoteFailure(
   const cash = quoteCash(q);
   if (cash <= 0n) return "QUOTE_NONPOSITIVE_PROCEEDS";
   const adverse = q.side === "buy" ? cash * d - n : n - cash * d;
-  if (adverse * BPS > n * BigInt(s.max_all_in_deviation_bps))
+  // The limit bounds the all-in deviation from the mark itself: a quote
+  // deviating far in the favorable direction is corrupt observation data
+  // that would mint paper PnL, not a fill to accept.
+  const deviation = adverse < 0n ? -adverse : adverse;
+  if (deviation * BPS > n * BigInt(s.max_all_in_deviation_bps))
     return "QUOTE_ALL_IN_DEVIATION_LIMIT";
   return null;
 }

@@ -25,13 +25,15 @@ We ask for `openid`, `offline_access` and `user:org:read`. We do not ask for a n
 
 | What | Then |
 | --- | --- |
-| The token is about to end | It is renewed once for everyone waiting |
+| The token is about to end | It is renewed once for everyone waiting, and the old one is deleted |
 | The renewal is unclear | Nothing changes. Try again |
-| Monid revoked it, or it now belongs to someone else | New runs stop. The owner must reconnect |
+| Monid revoked it, or it now belongs to someone else | New runs stop and the token is deleted. The owner must reconnect |
 | The owner reconnects | Only the same person and workspace. Paid runs keep their identity |
 | The room gets another owner | The host calls `roomChangedOwner()`. The account stops paying for that room |
-| Disconnect, when finished | New runs stop. The token is deleted once paid runs are finished and billed |
+| Disconnect, when finished | New runs stop. The alarm deletes the token once paid runs are finished and billed |
 | Disconnect now | The token is deleted at once. Open runs keep their money held until the owner reconnects |
+
+**A token that is no longer used is written down before it is deleted.** If the deletion fails, or the host stops, it is tried again after 1 minute and then twice as long each time, up to every hour, until the host says it is gone. `disconnect()` returns `tokenDeleted`, so nobody is told too early.
 
 ## Who pays
 
@@ -40,6 +42,8 @@ We ask for `openid`, `offline_access` and `user:org:read`. We do not ask for a n
 ## The host supplies
 
 - The token exchange, the check of the identity token, the store and the `Authorization` header.
+- An alarm that calls `tick()` at `nextWakeMs()`. It finishes disconnects, looking every 5 minutes, and repeats failed deletions.
+- A `forget()` that succeeds for a token that is already gone.
 - The room authority: use `allows()` there and in the store's `startsAllowed`.
 
 Tokens never reach this package.

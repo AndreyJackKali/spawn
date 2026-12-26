@@ -23,7 +23,7 @@ Spawn issue: [#1138](https://github.com/Spawn-Backrooms/spawn/issues/1138). Code
 
 `qualificationReceipt` reads the stored records and writes digests, states and amounts. It names no room, owner, agent, input or output. The host says only which journey it exercised and at which level.
 
-`qualificationReport` covers one route at one exact source. It refuses receipts for any other route, source or adapter. One failure outweighs any number of passes at the same level.
+`qualificationReport` covers one exact route revision at one exact source. It refuses receipts for any other route, route revision, source or adapter. The claim records the revision when the run starts, so a receipt cannot be given a newer one later. One failure outweighs any number of passes at the same level.
 
 | Level | Meaning |
 | --- | --- |

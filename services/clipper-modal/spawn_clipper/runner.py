@@ -563,7 +563,7 @@ def _sample_aspect_ratio(source: Path) -> float:
     return num / den
 
 
-def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) -> list[dict]:
+def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None, sample_aspect: float = 1.0) -> list[dict]:
     if not isinstance(shorts, list):
         return []
     clips = []
@@ -636,7 +636,9 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
                 "out_ms": end,
                 "title": title,
                 "captions": _captions_between(transcript, start, end),
-                "crop": _center_crop(frame, job["aspect"]),
+                # The crop is a share of the displayed picture, as in run_job:
+                # an anamorphic source's stored grid is not its displayed size.
+                "crop": _center_crop(frame, job["aspect"], sample_aspect),
                 "face_track": None,
             }
         )

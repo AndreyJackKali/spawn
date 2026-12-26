@@ -28,7 +28,7 @@ async function bench(): Promise<Bench> {
     workspaces: async () => b.workspaces, forget: async (ref) => { b.vault.delete(ref); b.forgotten.push(ref); },
     send: (ref) => async (outgoing) => { if (!b.vault.has(ref)) return { status: 401, headers: {}, text: '{"code":401,"message":"no","errorCode":"UNAUTHENTICATED"}' }; b.sent.push({ ref, ...structuredClone(outgoing) }); return h.w.response(); },
     mayConnect: () => true, ownsRoom: (_who, room) => b.owned.has(room), random: () => createHash('sha256').update(`r${++count}`).digest('base64url'),
-    operations: { dependsOn: (on) => MonidOperations.prototype.dependsOn.call({ parts: { store: h.w.store, runs: h.w.runs, settlement: h.settlement, evidence: h.evidence }, rows: (query: string) => Array.from(h.w.sql.exec(query)) } as never, on) },
+    operations: { dependsOn: (on) => MonidOperations.prototype.dependsOn.call({ parts: { store: h.w.store, runs: h.w.runs, settlement: h.settlement, evidence: h.evidence, endpointOf: () => null }, rows: (query: string) => Array.from(h.w.sql.exec(query)) } as never, on) },
   };
   b.restart = () => { b.a = new MonidOwnerAccounts(h.w.sql, b.ports, { now: () => h.w.now }); h.w.controls = b.a as never; h.w.credentials = b.a; h.restart(); };
   b.restart();
@@ -136,6 +136,7 @@ test('a token is renewed once for everyone, and the run keeps its identity', asy
   const [row] = Array.from(b.h.w.sql.exec('SELECT tenant_ref FROM monid_owner_rooms')) as any[], ask = { purpose: 'read-run' as const, credentialRef: 'any', workspaceRef: 'org_mine', accountRef, tenantRef: row.tenant_ref };
   await Promise.all([b.a.open(ask), b.a.open(ask), b.a.open(ask)]);
   assert.equal(b.refreshes, 1);
+  assert.deepEqual([b.forgotten, b.vault.size], [[first], 1], 'the token it replaced is deleted');
   b.h.w.response = answering(FOUND);
   await b.h.tools.tick();
   assert.deepEqual([b.sent.at(-1).path.startsWith('/v1/runs/'), b.sent.at(-1).ref === first, b.sent.at(-1).headers['x-workspace-id']], [true, false, 'org_mine']);
@@ -162,9 +163,104 @@ test('an unclear refresh changes nothing, and a revoked or different one needs t
     await assert.rejects(c.a.open({ ...ask, accountRef: ref }), code('MONID_OWNER_RECONNECT_NEEDED'));
     assert.equal(c.a.view(c.me, ref).state, 'reconnect-needed');
     assert.equal(c.a.allows({ ownerId: 'owner-01', accountRef: ref, roomId: 'room-01' }), false);
-    if (over !== 'revoked') assert.equal(c.vault.size, 1, 'the new token is not kept');
+    assert.equal(c.vault.size, 0, 'neither the useless token nor the new one is kept');
   }
   await assert.rejects(b.a.open({ ...ask, tenantRef: 'tenant-other' }).catch((error) => { b.onRefresh = () => 'revoked'; throw error; }), code('MONID_OWNER_REFRESH_FAILED'));
+});
+
+test('a lease opened before a renewal sends with the new token', async () => {
+  const b = await bench(), accountRef = await b.connect();
+  b.a.setRoom(b.me, accountRef, 'room-01', true);
+  const ask = { purpose: 'read-run' as const, credentialRef: 'any', workspaceRef: 'org_mine', accountRef, tenantRef: tenantOf('owner-01', 'room-01', accountRef) }, outgoing = { method: 'GET', path: '/v1/runs/x', headers: {}, timeoutMs: 1000 } as const;
+  const early = await b.a.open(ask), [first] = b.vault;
+  b.h.w.now += HOUR;
+  await b.a.open(ask);
+  await early.transport(outgoing);
+  assert.deepEqual([b.sent.at(-1).ref === first, b.vault.has(b.sent.at(-1).ref)], [false, true]);
+  await b.a.disconnect(b.me, accountRef, 'now');
+  await assert.rejects(early.transport(outgoing), code('MONID_OWNER_RECONNECT_NEEDED'));
+});
+
+test('a renewal that comes back under the same name keeps the token', async () => {
+  const b = await bench(), accountRef = await b.connect(), [name] = b.vault;
+  b.a.setRoom(b.me, accountRef, 'room-01', true);
+  b.h.w.now += HOUR;
+  b.onRefresh = (old) => ({ credentialRef: old, subject: 'user-ada', scopes: ['openid'], expiresAtMs: b.h.w.now + HOUR, canRefresh: true });
+  await b.a.open({ purpose: 'read-run', credentialRef: 'any', workspaceRef: 'org_mine', accountRef, tenantRef: tenantOf('owner-01', 'room-01', accountRef) });
+  await b.a.tick();
+  assert.deepEqual([b.refreshes, [...b.vault], b.forgotten], [1, [name], []]);
+});
+
+test('a token whose deletion failed is remembered, and deleted later', async () => {
+  const b = await bench(), accountRef = await b.connect(), { forget } = b.ports, [held] = b.vault;
+  let asked = 0;
+  b.ports.forget = async () => { asked++; throw new Error('store down'); };
+  assert.deepEqual(await b.a.disconnect(b.me, accountRef, 'now'), { state: 'disconnected', stillOpen: [], tokenDeleted: false }, 'and the owner is not told that it is gone');
+  b.restart();
+  assert.equal(b.a.nextWakeMs(), b.h.w.now + 60_000);
+  await b.a.tick();
+  assert.equal(asked, 1, 'not before its time');
+  b.h.w.now += 60_000;
+  await b.a.tick();
+  assert.deepEqual([asked, b.a.nextWakeMs()], [2, b.h.w.now + 120_000]);
+  b.ports.forget = forget;
+  b.h.w.now += 120_000;
+  await b.a.tick();
+  assert.deepEqual([b.vault.has(held!), b.forgotten, b.a.nextWakeMs()], [false, [held], null]);
+});
+
+test('every other place that drops a token remembers it too', async () => {
+  const rows: Array<[string, (b: Bench) => Promise<unknown>]> = [
+    ['a sign-in never finished', async (b) => { await b.login(); fails(b); await b.a.begin(b.me); }],
+    ['a sign-in refused', async (b) => { b.workspaces = []; fails(b); await b.login().catch(() => {}); }],
+    ['a reconnect', async (b) => { const ref = await b.connect(); fails(b); await b.login(b.me, { reconnect: ref }); }],
+    ['a renewal', async (b) => { const ref = await b.connect(); b.a.setRoom(b.me, ref, 'room-01', true); b.h.w.now += HOUR; fails(b); await b.a.open({ purpose: 'read-run', credentialRef: 'any', workspaceRef: 'org_mine', accountRef: ref, tenantRef: tenantOf('owner-01', 'room-01', ref) }); }],
+  ];
+  const fails = (b: Bench) => { const { forget } = b.ports; b.ports.forget = async () => { b.ports.forget = forget; throw new Error('store down'); }; };
+  for (const [label, play] of rows) {
+    const b = await bench();
+    await play(b);
+    const before = b.vault.size;
+    b.h.w.now += 60_000;
+    await b.a.tick();
+    assert.deepEqual([b.vault.size, b.forgotten.length, b.a.nextWakeMs()], [before - 1, 1, null], label);
+  }
+});
+
+test('a disconnect or a new sign-in while the workspace is being chosen stands', async () => {
+  const b = await bench(), { accountRef: login } = await b.login(), { workspaces } = b.ports;
+  b.ports.workspaces = async (ref) => { const found = await workspaces(ref); await b.a.disconnect(b.me, login, 'now'); return found; };
+  await assert.rejects(b.a.choose(b.me, login, 'org_mine'), code('MONID_OWNER_ACCOUNT_CLOSED'));
+  assert.deepEqual([b.a.view(b.me, login).state, b.vault.size, Array.from(b.h.w.sql.exec('SELECT 1 FROM monid_owner_accounts')).length], ['disconnected', 0, 1]);
+  for (const [field, value] of [['credentialRef', 'vault-other'], ['state', 'disconnecting']]) {
+    const c = await bench(), { accountRef: second } = await c.login(), ask = c.ports.workspaces;
+    c.ports.workspaces = async (ref) => { const found = await ask(ref); c.h.w.sql.exec(`UPDATE monid_owner_accounts SET body = json_set(body, '$.${field}', '${value}')`); return found; };
+    await assert.rejects(c.a.choose(c.me, second, 'org_mine'), code('MONID_OWNER_ACCOUNT_CLOSED'), field);
+  }
+});
+
+test('the alarm finishes a disconnect once the paid run is done', async () => {
+  const b = await bench(), accountRef = await b.connect(), state = () => b.a.view(b.me, accountRef).state;
+  b.a.setRoom(b.me, accountRef, 'room-01', true);
+  b.use(accountRef);
+  b.h.w.response = answering(null, 'RUNNING');
+  const { operation_ref: id } = await b.run();
+  await b.a.disconnect(b.me, accountRef, 'when-finished');
+  const first = b.h.w.now + 300_000;
+  assert.equal(b.a.nextWakeMs(), first);
+  b.h.w.now = first;
+  await b.a.tick();
+  assert.deepEqual([state(), b.vault.size, b.a.nextWakeMs()], ['disconnecting', 1, first + 300_000], 'the run still needs the token');
+  b.h.w.response = answering(FOUND);
+  b.h.w.now += 10_000;
+  await b.h.tools.tick();
+  await b.h.settlement.reconcile(b.h.w.principal, id);
+  await b.a.tick();
+  assert.equal(state(), 'disconnecting', 'not before its time');
+  b.restart();
+  b.h.w.now = first + 300_000;
+  await b.a.tick();
+  assert.deepEqual([state(), b.vault.size, b.a.nextWakeMs()], ['disconnected', 0, null]);
 });
 
 test('disconnecting stops new runs, follows the paid one to its end, then deletes the token', async () => {
@@ -173,7 +269,7 @@ test('disconnecting stops new runs, follows the paid one to its end, then delete
   b.use(accountRef);
   b.h.w.response = answering(null, 'RUNNING');
   const { operation_ref: id } = await b.run();
-  assert.deepEqual(await b.a.disconnect(b.me, accountRef, 'when-finished'), { state: 'disconnecting', stillOpen: [id] });
+  assert.deepEqual(await b.a.disconnect(b.me, accountRef, 'when-finished'), { state: 'disconnecting', stillOpen: [id], tokenDeleted: false });
   b.restart();
   assert.notEqual((await b.run('another question')).kind, 'operation');
   assert.throws(() => b.a.setRoom(b.me, accountRef, 'room-01', true), code('MONID_OWNER_ACCOUNT_CLOSED'));
@@ -181,7 +277,7 @@ test('disconnecting stops new runs, follows the paid one to its end, then delete
   b.h.w.now += 10_000;
   await b.h.tools.tick();
   await b.h.settlement.reconcile(b.h.w.principal, id);
-  assert.deepEqual(await b.a.disconnect(b.me, accountRef, 'when-finished'), { state: 'disconnected', stillOpen: [] });
+  assert.deepEqual(await b.a.disconnect(b.me, accountRef, 'when-finished'), { state: 'disconnected', stillOpen: [], tokenDeleted: true });
   assert.deepEqual([b.vault.size, b.sent.filter((item) => item.path === '/v1/run').length], [0, 1]);
   assert.equal(await b.connect(), accountRef);
   assert.deepEqual(b.a.view(b.me, accountRef).rooms, [], 'coming back brings back no room');
@@ -193,7 +289,7 @@ test('leaving at once keeps the open run, and only the same person and workspace
   b.use(accountRef);
   b.h.w.response = answering(null, 'RUNNING');
   const { operation_ref: id } = await b.run();
-  assert.deepEqual(await b.a.disconnect(b.me, accountRef, 'now'), { state: 'reconnect-needed', stillOpen: [id] });
+  assert.deepEqual(await b.a.disconnect(b.me, accountRef, 'now'), { state: 'reconnect-needed', stillOpen: [id], tokenDeleted: true });
   assert.equal(b.vault.size, 0);
   b.h.w.now += 10_000;
   const sent = b.sent.length;
