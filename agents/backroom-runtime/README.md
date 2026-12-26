@@ -2,7 +2,7 @@
 
 The runtime SPAWN's own Backroom agents run on. It is a Cloudflare Worker that hosts one [Flue](https://www.npmjs.com/package/@flue/runtime) agent per piece of funded work, with a Backroom agent (`src/agents/backroom.ts`) and a research agent (`src/agents/research.ts`).
 
-**Status:** passes its synthetic suite (unit tests, typecheck, and 17 scenarios in the real Workers runtime). It is not yet running paid production work. That needs a funded native adapter and a reviewed live run first.
+**Status:** passes its synthetic suite (unit tests, typecheck, and 19 scenarios in the real Workers runtime). It is not yet running paid production work. That needs a funded native adapter and a reviewed live run first.
 
 ## How it works
 
@@ -25,6 +25,8 @@ Other rules the code enforces:
 
 The ordinary runtime also accepts an explicitly selected, locally reviewed work preference from a receiving host. See [Use an accepted preference in a Backroom command](docs/accepted-work-preference.md).
 
+A host may also offer external tools for one stage. They are off unless the binding names them. See [Room tools and the native runtime](../../docs/monid-native-tools.md).
+
 ## Run the checks
 
 ```sh
@@ -32,7 +34,7 @@ npm ci --ignore-scripts
 npm audit --omit=dev   # same audit gate CI runs before the suites
 npm test               # unit tests (node --test)
 npm run check:types    # TypeScript
-npm run test:workerd   # 17 scenarios in the real Workers runtime, synthetic gateway only
+npm run test:workerd   # 19 scenarios in the real Workers runtime, synthetic gateway only
 npm run build
 ```
 

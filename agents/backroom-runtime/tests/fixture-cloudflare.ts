@@ -7,8 +7,10 @@ import {
 import {
   canonicalJson, requireCondition, sha256,
   type AcceptedWorkPreference, type NativeAuthority, type NativeDispatchIntent, type NativeDispatchReceipt, type NativeModelRequest,
-  type NativeToolRequest, type NativeWorkBinding,
+  type NativeExternalToolRequest, type NativeToolRequest, type NativeWorkBinding,
 } from '../src/contracts.ts';
+import { answerNativeExternalTool } from '../src/native-external-tools.ts';
+import { toolHost, type ToolHost } from './fixtures/monid-tool-host.ts';
 
 export { BackroomRuntime };
 
@@ -76,6 +78,38 @@ export class SyntheticNativeRecords extends DurableObject<FixtureEnv> {
       input => this.env.GATEWAY_RECORDS.getByName('gateway').execute(input));
   }
 
+  /** The whole Monid stack on this Durable Object's own SQLite, over recorded replies. */
+  private external?: Promise<ToolHost>;
+  private async toolHost(): Promise<ToolHost> {
+    const { storage } = this.ctx;
+    this.external ??= toolHost({
+      exec: (query, ...bindings) => storage.sql.exec(query, ...bindings) as Iterable<Record<string, unknown>>,
+      transaction: (run) => storage.transactionSync(run),
+    });
+    const host = await this.external;
+    host.w.now = Date.now();
+    host.w.response = () => {
+      const status = this.records.get<string>('external-provider') ?? 'COMPLETED';
+      return { status: 200, headers: {}, text: JSON.stringify({ runId: '01JGX222222222222222222222', status, stoppable: status === 'RUNNING', provider: 'exa', endpoint: '/search',
+        ...(status === 'COMPLETED' ? { output: { results: ['EXTERNAL_RESULT_FROM_FIXTURE'] }, cost: { currency: 'USD', value: 0.01 }, providerResponse: { httpStatus: 200 } } : {}) }) };
+    };
+    return host;
+  }
+  externalProvider(status: string) { this.records.set('external-provider', status); }
+  async executeExternalTool(call: NativeExternalToolRequest) {
+    const binding = await this.authority.resolveWork(call.binding_ref, 'dispatch');
+    const host = await this.toolHost();
+    const result = await answerNativeExternalTool(host.tools, binding, host.w.principal, call);
+    this.records.set(`external:${call.binding_ref}:${call.call_id}`, { request: call.request, result, starts: host.w.originals.size });
+    return result;
+  }
+  async externalTick() {
+    const host = await this.toolHost();
+    // Everything is due: the fixture does not wait for the real backoff.
+    host.w.now += 600_000;
+    return { ...await host.tools.tick(), originals: host.w.originals.size, balance: host.w.ledger.balance('room-01') };
+  }
+
   configurePreference(binding: NativeWorkBinding, text: string) {
     requireCondition(binding.work_preference, 'FIXTURE_PREFERENCE_REQUIRED');
     this.authority.configure(binding, 'text');
@@ -114,7 +148,7 @@ export class SyntheticNativeRecords extends DurableObject<FixtureEnv> {
   executeTool(request: NativeToolRequest) { return this.authority.executeTool(request); }
   stop(ref: string) { return this.authority.stop(ref); }
   noteModelCallback(id: string) { this.authority.callback(id); }
-  snapshot(ref: string) { return this.authority.snapshot(ref); }
+  snapshot(ref: string) { return { ...this.authority.snapshot(ref), external: this.records.list<Record<string, unknown>>(`external:${ref}:`) }; }
 }
 
 export class SyntheticNativeService extends WorkerEntrypoint<FixtureEnv> implements NativeAuthority {
@@ -138,6 +172,7 @@ export class SyntheticNativeService extends WorkerEntrypoint<FixtureEnv> impleme
   resolveConversation(id: string) { return this.records().resolveConversation(id); }
   executeModel(request: NativeModelRequest) { return this.records().executeModel(request); }
   executeTool(request: NativeToolRequest) { return this.records().executeTool(request); }
+  async executeExternalTool(call: NativeExternalToolRequest): Promise<unknown> { return this.records().executeExternalTool(call); }
   stop(ref: string) { return this.records().stop(ref); }
   noteModelCallback(id: string) { return this.records().noteModelCallback(id); }
 }

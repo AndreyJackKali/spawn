@@ -46,6 +46,17 @@ export const workPreferenceSchema = v.strictObject({
 });
 export type AcceptedWorkPreference = v.InferOutput<typeof workPreferenceSchema>;
 
+/** Version of the optional external-tool requests (Monid program M09). */
+export const EXTERNAL_TOOLS_VERSION = 'spawn.native-external-tools.v1' as const;
+/**
+ * Present only when the host offers external tools for this command. It fixes the
+ * stage, so the model cannot name another. An unknown version is refused.
+ */
+export const externalToolsSchema = v.strictObject({
+  version: v.literal(EXTERNAL_TOOLS_VERSION), stage_id: identifier, workflow_revision: digest,
+});
+export type NativeExternalTools = v.InferOutput<typeof externalToolsSchema>;
+
 export const bindingSchema = v.strictObject({
   version: v.literal('spawn.native-runtime-binding.v1'),
   binding_ref: identifier,
@@ -79,6 +90,7 @@ export const bindingSchema = v.strictObject({
     v.check(value => value.isWellFormed() &&
       value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Co}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Noncharacter_Code_Point}\uFFFC]/gu, '').length > 0)),
   work_preference: v.optional(workPreferenceSchema),
+  external_tools: v.optional(externalToolsSchema),
 });
 export type NativeWorkBinding = v.InferOutput<typeof bindingSchema>;
 // Retained (already-admitted) bindings were accepted under the previous
@@ -146,6 +158,16 @@ export const modelResultSchema = v.variant('state', [
 ]);
 export type NativeModelResult = v.InferOutput<typeof modelResultSchema>;
 
+/** One external-tool call. The host derives room, actor and owner from the binding. */
+export interface NativeExternalToolRequest {
+  binding_ref: string;
+  binding_hash: string;
+  /** Names this call only. What makes two paid requests the same is their content. */
+  call_id: string;
+  external_tools: NativeExternalTools;
+  request: unknown;
+}
+
 export interface NativeToolRequest {
   binding_ref: string;
   binding_hash: string;
@@ -184,6 +206,8 @@ export interface NativeAuthority {
   resolveConversation(conversationId: string): Promise<unknown>;
   executeModel(request: NativeModelRequest): Promise<unknown>;
   executeTool(request: NativeToolRequest): Promise<unknown>;
+  /** Optional. Required only for a binding with `external_tools`. The host keeps the original. */
+  executeExternalTool?(request: NativeExternalToolRequest): Promise<unknown>;
   /** Each preference method must preserve its ordinary operation's grants and original identity.
    * Prepare atomically pins this exact binding/pin per work command, checks current recipient acceptance,
    * disclosure destination, retrieval purpose, epoch, correction and expiry before releasing the UTF-8 text.

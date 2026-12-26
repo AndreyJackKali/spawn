@@ -89,6 +89,20 @@ export class MonidOriginalStore {
   private rows(query: string, ...bindings: Array<string | number | null>) { return Array.from(this.sql.exec(query, ...bindings)); }
   private row(originalId: string) { return this.rows('SELECT * FROM monid_originals WHERE original_id = ?', originalId)[0]; }
 
+  /** The latest attempt of one operation, however it began. */
+  latest(ownerId: string, roomId: string, stageId: string, operationId: string): { originalId: string; attempt: number; state: MonidOriginalState } | null {
+    const [row] = this.rows(`SELECT original_id, attempt, state FROM monid_originals
+      WHERE owner_id = ? AND room_id = ? AND stage_id = ? AND operation_id = ? ORDER BY attempt DESC LIMIT 1`, ownerId, roomId, stageId, operationId);
+    return row === undefined ? null : { originalId: row['original_id'] as string, attempt: row['attempt'] as number, state: row['state'] as MonidOriginalState };
+  }
+
+  /** Where one original stands. `sending` means its first send may still be in progress. */
+  standing(originalId: string): { state: MonidOriginalState; sending: boolean; code: string | null } | null {
+    const row = this.row(originalId);
+    return row === undefined ? null : { state: row['state'] as MonidOriginalState, code: row['last_code'] as string | null,
+      sending: row['state'] === 'claimed' && this.now() < (row['lease_until_ms'] as number) };
+  }
+
   /** Store the exact original and take its one permission to send. */
   async claim(scope: MonidRetainedScope, request: unknown): Promise<MonidClaimResult> {
     const nowMs = this.now();

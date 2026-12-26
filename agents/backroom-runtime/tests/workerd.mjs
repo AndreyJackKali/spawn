@@ -212,6 +212,39 @@ try {
     assert.equal(untouched.intent, undefined);
     assert.equal(untouched.effects.length, 0);
   });
+  await check('an external tool runs once through the agent, survives a restart and is found by a replacement', async () => {
+    await post('/external-provider', { scenario: 'RUNNING' });
+    const first = await post('/configure-external', { name: 'external_first' });
+    references.add(first.binding_ref);
+    await read(first.binding_ref, await send(first.binding_ref));
+    const before = await snapshot(first.binding_ref);
+    const [options, started] = ['options', 'operation'].map(kind => before.external.find(item => item.result.kind === kind)?.result);
+    assert.equal(options.recommended, 'route-exa-search-01');
+    assert.deepEqual([started.status, started.existing, started.mode, started.cost.held_minor], ['running', false, 'synthetic', '10000']);
+    const offered = JSON.parse(before.effects[0].request.wire_text).tools.map(tool => tool.function.name);
+    for (const name of ['options', 'run', 'read', 'stop']) assert.ok(offered.includes(`native_external_${name}_v1`), name);
+
+    await runtime.dispose();
+    runtime = start();
+    await runtime.ready;
+    await post('/external-provider', { scenario: 'COMPLETED' });
+    assert.deepEqual(await post('/external-tick', {}), { checked: 1, collected: 1, nextWakeMs: null, originals: 1,
+      balance: { limitMinor: '50000', heldMinor: '0', spentMinor: '10000', availableMinor: '40000' } });
+
+    // Another command for the same stage makes the same request.
+    const second = await post('/configure-external', { name: 'external_second' });
+    references.add(second.binding_ref);
+    await read(second.binding_ref, await send(second.binding_ref));
+    const after = await snapshot(second.binding_ref);
+    const found = after.external.find(item => item.result.kind === 'operation');
+    assert.deepEqual([found.result.operation_ref, found.result.existing, found.result.status, found.starts], [started.operation_ref, true, 'in-review', 1]);
+    assert.ok(after.effects.at(-1).request.wire_text.includes('EXTERNAL_RESULT_FROM_FIXTURE'));
+  });
+  await check('work without external tools is never offered one', async () => {
+    const binding = await configure('no_external', 'text');
+    await read(binding.binding_ref, await send(binding.binding_ref));
+    assert.ok(!(await snapshot(binding.binding_ref)).effects[0].request.wire_text.includes('native_external_'));
+  });
   for (const scenario of ['read', 'harness', 'two_summaries', 'delegate']) {
     await check(`${scenario} through native provider and versioned tools`, async () => {
       const binding = await configure(scenario);

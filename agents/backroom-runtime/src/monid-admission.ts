@@ -589,6 +589,13 @@ export class MonidAdmissionGate {
     };
   }
 
+  /** What this caller may see of one retained original now. Refuses if nothing. */
+  async access(rawPrincipal: MonidPrincipal, originalId: string): Promise<'accounting' | 'result'> {
+    const principal = parse(principalSchema, rawPrincipal, 'MONID_PRINCIPAL_INVALID');
+    const { scope } = await this.retained(principal, originalId, 'read-run');
+    return this.reconciliationAccess(principal, scope);
+  }
+
   /** Refuse unless this caller may stop this original's run and its id is known. */
   async assertStoppable(rawPrincipal: MonidPrincipal, originalId: string): Promise<void> {
     const { runId } = await this.retained(parse(principalSchema, rawPrincipal, 'MONID_PRINCIPAL_INVALID'), originalId, 'stop');

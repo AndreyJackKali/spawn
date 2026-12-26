@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import type { MonidSql } from '../../src/monid-budget-ledger.ts';
 
 /** The same narrow surface a Durable Object's SqlStorage gives, on node:sqlite. */
@@ -22,4 +22,5 @@ export function sqlOn(db: DatabaseSync): MonidSql {
     },
   };
 }
-export const memorySql = (): MonidSql => sqlOn(new DatabaseSync(':memory:'));
+// Loaded on use, so that the Workers tests can import this file.
+export const memorySql = (): MonidSql => sqlOn(new (process.getBuiltinModule('node:sqlite').DatabaseSync)(':memory:'));

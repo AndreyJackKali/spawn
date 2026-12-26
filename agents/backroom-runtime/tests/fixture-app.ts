@@ -44,6 +44,17 @@ export default {
         await records.revokePreference(body.ref);
         return Response.json({ revoked: true });
       }
+      if (path === '/configure-external') {
+        const binding = await fixtureBinding(body.name, { tenant_id: 'owner-01', room_id: 'room-01', actor_id: 'agent-01',
+          external_tools: { version: 'spawn.native-external-tools.v1', stage_id: 'step-01', workflow_revision: `sha256:${'d'.repeat(64)}` } });
+        await records.configure(binding, 'external');
+        return Response.json(binding);
+      }
+      if (path === '/external-provider') {
+        await records.externalProvider(body.scenario);
+        return Response.json({ set: true });
+      }
+      if (path === '/external-tick') return Response.json(await records.externalTick() as unknown);
       if (path === '/configure') {
         const binding = await fixtureBinding(body.name, {
           ...(body.message ? { message: body.message } : {}),
@@ -58,7 +69,7 @@ export default {
         await bindings.RUNTIME.abort(body.ref);
         return Response.json({ aborted: true });
       }
-      if (path === '/snapshot') return Response.json({ ...await records.snapshot(body.ref),
+      if (path === '/snapshot') return Response.json({ ...(await records.snapshot(body.ref) as object),
         gateway: await bindings.GATEWAY_RECORDS.getByName('gateway').snapshot(body.ref) });
       if (path === '/conflicting-dispatch') {
         const binding = parseBinding(await records.resolveWork(body.ref, 'dispatch'));

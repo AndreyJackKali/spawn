@@ -205,15 +205,16 @@ export class MonidEvidenceDesk {
   /**
    * Copy the files the output names, before their links expire. A link that has
    * already expired is refreshed once by reading the same run again; the file must
-   * be named the same there. What cannot be fetched is recorded as missing.
+   * be named the same there. What cannot be fetched is recorded as missing. `only`
+   * leaves the other files as they are.
    */
-  async importArtifacts(principal: MonidPrincipal, evidenceId: string): Promise<MonidEvidence> {
+  async importArtifacts(principal: MonidPrincipal, evidenceId: string, only?: readonly string[]): Promise<MonidEvidence> {
     const evidence = this.must(evidenceId);
     need(evidence.review === null, 'MONID_ALREADY_REVIEWED');
     need(!evidence.erased, 'MONID_CONTENT_ERASED');
     for (const row of this.rows(`SELECT name, claim_json FROM monid_artifacts WHERE evidence_id = ? AND state IN ('wanted','missing') ORDER BY name`, evidenceId)) {
       const claim = JSON.parse(row['claim_json'] as string) as MonidArtifactClaim;
-      if (!claim.retainable) continue;
+      if (!claim.retainable || only?.includes(claim.name) === false) continue;
       let result = await this.fetch(principal, evidenceId, claim);
       if (result.problem === 'LINK_EXPIRED') {
         const fresh = await this.refresh(principal, evidence, claim.name);

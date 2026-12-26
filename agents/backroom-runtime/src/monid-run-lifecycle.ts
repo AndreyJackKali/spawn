@@ -257,10 +257,33 @@ export class MonidRunStore {
     return this.sql.transaction(() => this.rows(`SELECT * FROM monid_runs WHERE next_check_ms <= ? OR next_stop_ms <= ?
       ORDER BY MIN(COALESCE(next_check_ms, next_stop_ms), COALESCE(next_stop_ms, next_check_ms)) LIMIT ?`, nowMs, nowMs, limit).map((row) => {
       const { resultJson: _, ...run } = this.read(row);
-      const isDue = (at: number | null) => at !== null && at <= nowMs, checkDue = isDue(run.nextCheckAtMs), stopDue = isDue(run.nextStopAtMs), until = nowMs + this.polling.leaseMs;
-      this.sql.exec('UPDATE monid_runs SET next_check_ms = ?, next_stop_ms = ? WHERE original_id = ?', checkDue ? until : run.nextCheckAtMs, stopDue ? until : run.nextStopAtMs, run.originalId);
-      return { ...run, checkDue, stopDue };
+      return this.lease(run, nowMs);
     }));
+  }
+
+  private lease(run: MonidTrackedRun, nowMs: number): MonidDueRun {
+    const isDue = (at: number | null) => at !== null && at <= nowMs, checkDue = isDue(run.nextCheckAtMs), stopDue = isDue(run.nextStopAtMs), until = nowMs + this.polling.leaseMs;
+    this.sql.exec('UPDATE monid_runs SET next_check_ms = ?, next_stop_ms = ? WHERE original_id = ?', checkDue ? until : run.nextCheckAtMs, stopDue ? until : run.nextStopAtMs, run.originalId);
+    return { ...run, checkDue, stopDue };
+  }
+
+  /** Take one run if its check or stop is due, under the same lease as `takeDue`. */
+  takeIfDue(originalId: string): MonidDueRun | null {
+    const nowMs = this.now();
+    return this.sql.transaction(() => {
+      const run = this.load(originalId);
+      if (run === null) return null;
+      const due = this.lease(run, nowMs);
+      return due.checkDue || due.stopDue ? due : null;
+    });
+  }
+
+  /** Runs that have ended and nobody has taken yet. */
+  finished(limit = 20): MonidTrackedRun[] {
+    return this.rows('SELECT * FROM monid_runs WHERE next_check_ms IS NULL AND taken IS NULL ORDER BY rowid').map((row) => {
+      const { resultJson: _, ...run } = this.read(row);
+      return run;
+    }).filter((run) => isMonidRunTerminal(run.state.status)).slice(0, limit);
   }
 
   /** Runs a person or M12 should look at. */
@@ -382,6 +405,12 @@ export class MonidRunDriver {
     const due = this.runs.takeDue(limit);
     await Promise.all(due.map((run) => this.check(run)));
     return { checked: due.length, nextWakeMs: this.runs.nextWakeMs() };
+  }
+
+  /** Check one run now if it is due. Asking often does not check more often. */
+  async follow(originalId: string): Promise<void> {
+    const run = this.runs.takeIfDue(originalId);
+    if (run !== null) await this.check(run);
   }
 
   /**

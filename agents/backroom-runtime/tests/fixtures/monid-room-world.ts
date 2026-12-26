@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath, URL as NodeURL } from 'node:url';
+import corpusJson from './monid-http-fixtures.json' with { type: 'json' };
 import {
   MONID_RECIPIENT,
   MonidAdmissionGate,
@@ -33,7 +32,7 @@ export const SECRET = 'fixture-value-that-must-never-leave-the-host';
 export const CREDENTIAL = `credential-ref:${'7'.repeat(32)}`;
 export const DAY = 86_400_000;
 
-const corpus = JSON.parse(readFileSync(fileURLToPath(new NodeURL('./monid-http-fixtures.json', import.meta.url)), 'utf8')) as {
+const corpus = corpusJson as unknown as {
   fixtures: Array<{ name: string; response: { status: number; headers?: Record<string, string>; body: unknown } }>;
 };
 export function recorded(name: string): MonidHttpResponse {

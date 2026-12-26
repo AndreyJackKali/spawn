@@ -23,7 +23,7 @@ export class MemoryFixtureStore implements FixtureStore {
 }
 
 export type FixtureScenario = 'text' | 'read' | 'harness' | 'two_summaries' | 'reused_call_id' | 'delegate' | 'unknown' | 'delay' |
-  'lost_ack' | 'tool_lost_ack' | 'tool_wrong_operation' | 'tool_wrong_evidence' | 'compaction' | 'overflow' | 'tampered';
+  'external' | 'lost_ack' | 'tool_lost_ack' | 'tool_wrong_operation' | 'tool_wrong_evidence' | 'compaction' | 'overflow' | 'tampered';
 interface FixtureWork {
   binding: NativeWorkBinding;
   scenario: FixtureScenario;
@@ -71,6 +71,12 @@ export async function syntheticGatewayResponse(input: SyntheticGatewayRequest): 
   } else if ((scenario === 'harness' && priorRoot === 0) ||
     (scenario === 'two_summaries' && (priorRoot === 0 || priorRoot === 2))) {
     tool = { name: 'native_summarize_v1', arguments: { text: 'inside harness' } };
+  } else if (scenario === 'external' && priorRoot === 0) {
+    tool = { name: 'native_external_options_v1', arguments: {} };
+  } else if (scenario === 'external' && priorRoot === 1) {
+    // Read the option from the reply, as a real model would.
+    const { recommended } = JSON.parse(last.content) as { recommended: string };
+    tool = { name: 'native_external_run_v1', arguments: { option_id: recommended, input: { body: { query: 'spawn' } }, rationale: 'The command needs current sources.' } };
   } else if (scenario === 'delegate' && priorRoot === 0) {
     tool = { name: 'task', arguments: { agent: 'bounded-inspector', prompt: 'inside delegate' } };
   // Threshold compaction runs after a settled turn: finish after two long
