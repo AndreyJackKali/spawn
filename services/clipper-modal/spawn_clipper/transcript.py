@@ -64,6 +64,20 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
             continue
         start = _milliseconds(segment.get("start"))
         end = _milliseconds(segment.get("end"))
+        # Half-up rounding can collapse a real sub-millisecond segment to
+        # an empty interval, or push an end that sits within half a
+        # millisecond past the media duration one millisecond beyond it.
+        # Widen/clamp that single rounded millisecond instead of refusing
+        # the whole transcript for a segment the transcriber timed inside
+        # (or a hair past) the media; genuinely out-of-range timings
+        # still fail the check below.
+        if end == duration_ms + 1 and start < duration_ms:
+            end = duration_ms
+        if start == end and segment["start"] < segment["end"] and 0 <= start <= duration_ms:
+            if end < duration_ms:
+                end += 1
+            elif start > 0:
+                start -= 1
         if not 0 <= start < end <= duration_ms:
             raise PolicyError("TRANSCRIPT_TIMING_INVALID")
         if _text_units(text) > MAX_SEGMENT_CHARACTERS:

@@ -198,6 +198,38 @@ class TranscriptEvidenceTest(unittest.TestCase):
             {"start_ms": 63, "end_ms": 500, "text": "Hello"},
         ])
 
+    def test_sub_millisecond_segment_at_media_edge_is_not_refused(self):
+        # 0.9996s..1.0000s in a 1000ms clip rounds half-up to
+        # 1000ms..1000ms: an empty interval that used to refuse the whole
+        # transcript (evidence path) / drop the segment (legacy path).
+        raw = {"segments": [{"start": .9996, "end": 1.0, "text": "Edge."}]}
+        self.assertEqual(
+            [(s["start_ms"], s["end_ms"]) for s in normalized(raw, 1000)["segments"]],
+            [(999, 1000)],
+        )
+        self.assertEqual(
+            [(s["start_ms"], s["end_ms"]) for s in _transcript(raw, 1000)["segments"]],
+            [(999, 1000)],
+        )
+        # An end half a millisecond past the media rounds to 1001ms and
+        # clamps to the duration instead of refusing.
+        raw = {"segments": [{"start": .5, "end": 1.0005, "text": "Tail."}]}
+        self.assertEqual(
+            [(s["start_ms"], s["end_ms"]) for s in normalized(raw, 1000)["segments"]],
+            [(500, 1000)],
+        )
+        self.assertEqual(
+            [(s["start_ms"], s["end_ms"]) for s in _transcript(raw, 1000)["segments"]],
+            [(500, 1000)],
+        )
+        # A genuinely empty or out-of-range segment still refuses/drops.
+        with self.assertRaises(PolicyError):
+            normalized({"segments": [{"start": .5, "end": .5, "text": "Empty."}]}, 1000)
+        self.assertEqual(
+            _transcript({"segments": [{"start": .5, "end": .5, "text": "Empty."}]}, 1000)["segments"],
+            [],
+        )
+
     def test_invalid_or_excessive_evidence_refuses_instead_of_slicing(self):
         for segment in (
             {"start": math.nan, "end": 1, "text": "invalid"},

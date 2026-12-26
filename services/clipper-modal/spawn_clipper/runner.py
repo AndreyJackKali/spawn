@@ -428,6 +428,18 @@ def _transcript(raw: object, duration_ms: int) -> dict:
         end = _seconds_to_ms(segment.get("end"))
         if start is None or end is None:
             continue
+        # Match normalize_transcript: half-up rounding must not drop a
+        # real sub-millisecond segment it collapsed to an empty interval,
+        # or one whose end rounds a millisecond past the media duration.
+        raw_start, raw_end = segment.get("start", 0), segment.get("end", 0)
+        if end == duration_ms + 1 and start < duration_ms:
+            end = duration_ms
+        if (start == end and float(raw_start) < float(raw_end)
+                and 0 <= start <= duration_ms):
+            if end < duration_ms:
+                end += 1
+            elif start > 0:
+                start -= 1
         text = segment["text"].strip()[:500]
         # Visibility is tested on the 500 characters actually retained:
         # visible text past the cut cannot rescue a blank stored caption.
