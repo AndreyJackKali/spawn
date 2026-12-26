@@ -18,11 +18,12 @@ Monid has no tenants on x402. Rooms are kept apart by our own records of who sta
 
 ## One run
 
-1. The gate claims the original, as for any run.
-2. We ask Monid without paying. It answers with a challenge.
-3. The challenge must match the reviewed network, asset, recipient and address, and cost no more than was approved. Otherwise nothing is signed.
-4. The terms are stored. SPAWN's payment authority is asked to sign exactly those terms, by name.
-5. The signed proof is stored, then sent.
+1. The room must allow `x402.monid.ai` and the tool's provider, and the disclosure review must cover both. The input goes there, not to `api.monid.ai`.
+2. The gate claims the original, as for any run.
+3. We ask Monid without paying. It answers with a challenge.
+4. The challenge must match the reviewed network, asset, recipient and address, and cost no more than was approved. Otherwise nothing is signed.
+5. The terms are stored. SPAWN's payment authority is asked to sign exactly those terms, by name.
+6. The signed proof is stored, then sent.
 
 A proof lasts as long as Monid asks for, and at most ten minutes. The chain accepts its number once.
 
@@ -32,7 +33,8 @@ A proof lasts as long as Monid asks for, and at most ten minutes. The chain acce
 | --- | --- |
 | Crash before the proof left | Nothing was paid. The same terms may be signed again until they run out |
 | Answer lost | The same proof is sent again. Never a second one |
-| Monid refuses after the proof left | Not believed. The run stays unknown and its money held |
+| The run's ID is known, but not its state | That run is read. The proof is not sent again |
+| Monid refuses after the proof left, with any status | Not believed. The run stays unknown and its money held. If the refusal names a run, its ID is kept |
 | Proof ran out, and the chain shows it unused | `unpaid`. The held money is released. The run stays unknown, because the tool may still have run |
 | Chain shows it used, but no run came back | `paid`. The money stays held, and `unfinished()` lists it for a person to take up with Monid |
 

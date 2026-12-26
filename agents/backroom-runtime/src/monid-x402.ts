@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import type { MonidCredentialLease, MonidCredentialPort, MonidRetainedScope } from './monid-admission.ts';
+import { MONID_RECIPIENT, type MonidCredentialLease, type MonidCredentialPort, type MonidRetainedScope } from './monid-admission.ts';
 import type { MonidBudgetLedger, MonidSql } from './monid-budget-ledger.ts';
 import { canonicalJson, type MonidHttpRequest, type MonidHttpResponse, type MonidTransport, sha256Digest } from './monid-http-adapter.ts';
 import type { MonidToolLiability } from './monid-settlement.ts';
@@ -26,6 +26,8 @@ export const MONID_X402_NETWORKS = {
   'eip155:143': { name: 'Monad', asset: '0x754704bc059f8c67012fed69bc8a327a5aafb603', domain: { name: 'USDC', version: '2' } },
 } as const;
 export const MONID_X402_MINIMUM_MINOR = 10_000n;
+/** The answers that carry a run (M02). Any other one, once a proof has left, is not a refusal: the run may exist and be paid. */
+const RUN_REPLIES = new Set([200, 202, 408, 502]);
 const LONGEST_PROOF_SECONDS = 600, SEND_MARGIN_SECONDS = 5, SIGN_IN_LASTS_MS = 600_000;
 
 const address = v.pipe(v.string(), v.regex(/^0x[0-9a-fA-F]{40}$/), v.transform((value) => value.toLowerCase()));
@@ -139,12 +141,15 @@ export class MonidX402Payments implements MonidCredentialPort {
     return row === undefined ? null : { terms: JSON.parse(row['terms_json'] as string) as MonidX402Terms, state: row['state'] as MonidX402State, sends: row['sends'] as number, runId: row['run_id'] as string | null, transaction: row['tx'] as string | null, lastCode: row['last_code'] as string | null };
   }
 
+  /** Input goes to Monid's x402 address, so that is what the room must allow and have reviewed. */
+  recipientOf(account: { accountRef: string }): string { return account.accountRef === this.accountRef ? MONID_X402_WORKSPACE : MONID_RECIPIENT; }
+
   /** `MonidAdmissionPorts.credentials` for the x402 account. Finding and inspecting tools, and stopping a run, are not offered here. */
   async open(request: Parameters<MonidCredentialPort['open']>[0]): Promise<MonidCredentialLease> {
     if (request.accountRef !== this.accountRef || request.workspaceRef !== MONID_X402_WORKSPACE) return fail('MONID_X402_ACCOUNT_UNKNOWN');
     if (request.purpose !== 'run' && request.purpose !== 'read-run') return fail('MONID_X402_PURPOSE_UNSUPPORTED');
     return {
-      credentialRef: request.credentialRef, workspaceRef: request.workspaceRef, accountRef: this.accountRef, tenantRef: null, purposes: ['run', 'read-run'],
+      credentialRef: request.credentialRef, workspaceRef: request.workspaceRef, accountRef: this.accountRef, tenantRef: null, recipient: MONID_X402_WORKSPACE, purposes: ['run', 'read-run'],
       auditRef: `x402-use-${sha256Digest(canonicalJson([this.accountRef, request.tenantRef, request.purpose, this.now()])).slice(7, 39)}`,
       transport: request.purpose === 'run' ? (outgoing) => this.run(outgoing) : (outgoing) => this.read(outgoing),
     };
@@ -164,6 +169,7 @@ export class MonidX402Payments implements MonidCredentialPort {
     const ask: MonidHttpRequest = { method: 'POST', path: '/v1/run', headers: { 'content-type': 'application/json', 'idempotency-key': key }, body, timeoutMs: outgoing.timeoutMs };
     const known = this.payment(originalId);
     if (known !== null && known.terms.requestDigest !== requestDigest) return fail('MONID_X402_REQUEST_CHANGED');
+    if (known?.runId) return this.known(originalId, known.runId, outgoing.timeoutMs);
     let proof: string;
     try {
       const found = await this.proof(originalId, key, scope, ask, requestDigest, BigInt(Math.round((maxCost ?? 0) * 1_000_000)));
@@ -174,6 +180,9 @@ export class MonidX402Payments implements MonidCredentialPort {
       this.note(originalId, error.code);
       return refusal(error.code);
     }
+    // Another worker may have found the run while this one was preparing.
+    const found = this.payment(originalId)?.runId;
+    if (found) return this.known(originalId, found, outgoing.timeoutMs);
     // From here on nothing but a run or the chain can say what happened.
     this.sql.exec(`UPDATE monid_x402_payments SET sends = sends + 1, state = CASE state WHEN 'approved' THEN 'sent' ELSE state END WHERE original_id = ?`, originalId);
     const reply = await this.ports.send({ ...ask, headers: { ...ask.headers, 'PAYMENT-SIGNATURE': proof } });
@@ -183,7 +192,17 @@ export class MonidX402Payments implements MonidCredentialPort {
     if (before.runId !== null && before.runId !== runId) { this.note(originalId, 'MONID_X402_SECOND_RUN'); return fail('MONID_X402_OUTCOME_UNKNOWN'); }
     // Monid's word for the transaction is kept to look it up. It is not proof of payment.
     const said = typeof receipt?.transaction === 'string' && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction) ? receipt.transaction.toLowerCase() : null;
-    this.sql.exec('UPDATE monid_x402_payments SET run_id = ?, tx = COALESCE(tx, ?), last_code = NULL WHERE original_id = ?', runId, said, originalId);
+    const good = RUN_REPLIES.has(reply.status);
+    this.sql.exec('UPDATE monid_x402_payments SET run_id = ?, tx = COALESCE(tx, ?), last_code = ? WHERE original_id = ?', runId, said, good ? null : `MONID_X402_REPLY_${reply.status}`, originalId);
+    // A refusal that names a run still names a run. The next try reads it.
+    return good ? reply : fail('MONID_X402_OUTCOME_UNKNOWN');
+  }
+
+  /** The run of this payment is known, so it is read. The proof is not sent again. */
+  private async known(originalId: string, runId: string, timeoutMs: number): Promise<MonidHttpResponse> {
+    const reply = await this.read({ method: 'GET', path: `/v1/runs/${runId}`, headers: {}, timeoutMs });
+    if (!RUN_REPLIES.has(reply.status) || runIdOf(reply.text) !== runId) { this.note(originalId, `MONID_X402_READ_${reply.status}`); return fail('MONID_X402_OUTCOME_UNKNOWN'); }
+    this.note(originalId, null);
     return reply;
   }
 

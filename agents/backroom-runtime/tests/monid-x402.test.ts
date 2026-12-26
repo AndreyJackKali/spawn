@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { MonidHttpRequest, MonidHttpResponse } from '../src/monid-http-adapter.ts';
 import { MONID_X402_WORKSPACE, MonidX402Payments, type MonidX402Ports, type MonidX402SignIn, type MonidX402Terms } from '../src/monid-x402.ts';
-import { RUN, tenantOf } from './fixtures/monid-room-world.ts';
+import { DISCOVER, RUN, tenantOf } from './fixtures/monid-room-world.ts';
 import { INPUT, PLACE, toolHost, type ToolHost } from './fixtures/monid-tool-host.ts';
 
 const PAYER = `0x${'a1'.repeat(20)}`, MONID = `0x${'B2'.repeat(20)}`, OTHER = `0x${'c3'.repeat(20)}`, SIGNATURE = `0x${'5'.repeat(130)}`, TX = `0x${'7'.repeat(64)}`;
@@ -51,6 +51,7 @@ async function bench(): Promise<Bench> {
     chain: async ({ nonce }) => ({ used: b.used.has(nonce), atSeconds: Math.floor(h.w.now / 1000) + b.chainAhead, transaction: b.used.get(nonce) ?? null }),
   };
   b.restart = () => { b.x = new MonidX402Payments(h.w.sql, b.ports, { now: () => h.w.now }); h.w.credentials = b.x; h.restart(); Object.assign(h.w.authority.provider, { accountRef: b.x.accountRef, workspaceRef: MONID_X402_WORKSPACE }); };
+  h.w.profile.exportPolicy.allowedDestinations = ['x402.monid.ai', 'exa', 'files.example.com'];
   b.restart();
   h.w.profile.stageRequirements[0].budgetPolicy.maxCostMinor = '100000';
   b.start = (query) => h.tools.handle(h.w.principal, PLACE, { action: 'run', option_id: RUN.routeId, input: (query === undefined ? INPUT : { body: { query } }) as never, rationale: 'The brief needs it.' });
@@ -174,6 +175,83 @@ test('a refusal after the proof left is not believed until the chain shows it ca
   assert.deepEqual([b.x.payment(id)!.state, b.h.w.originals.get(id).state, b.h.w.ledger.balance('room-01').heldMinor, b.signed.length], ['unpaid', 'unknown', '0', 1]);
 });
 
+test('no refusal after the proof left is taken for "nothing was paid", and a run it names is kept', async () => {
+  for (const status of [400, 401, 402, 403, 404, 409, 410, 422, 429, 500, 503]) for (const named of [false, true]) {
+    const b = await bench(), { send } = b.ports, label = `${status} ${named ? 'with' : 'without'} a run`;
+    b.ports.send = async (request) => {
+      if (!('PAYMENT-SIGNATURE' in request.headers)) return send(request);
+      await send(request);
+      return { status, headers: {}, text: JSON.stringify({ code: status, message: 'no', errorCode: 'NO', ...(named ? { runId: RUN_ID } : {}) }) };
+    };
+    b.restart();
+    assert.equal((await b.start()).status, 'unknown', label);
+    const id = b.original(), found = b.x.payment(id)!;
+    assert.deepEqual([found.state, found.runId, found.lastCode, b.h.w.originals.get(id).state, b.h.w.ledger.balance('room-01').heldMinor], ['sent', named ? RUN_ID : null, `MONID_X402_REPLY_${status}`, 'unknown', '10000'], label);
+  }
+});
+
+test('a payment whose run is known reads that run and does not send the proof again', async () => {
+  const b = await bench(), { send } = b.ports;
+  b.ports.send = async (request) => { const reply = await send(request); return 'PAYMENT-SIGNATURE' in request.headers ? { ...reply, status: 409 } : reply; };
+  b.restart();
+  await b.start();
+  const id = b.original();
+  assert.deepEqual([b.x.payment(id)!.runId, b.h.w.originals.get(id).state], [RUN_ID, 'unknown']);
+  // Long after the proof ran out, and while Monid will not answer, it stays unknown.
+  b.h.w.now += 120_000;
+  for (const answer of [{ status: 404, headers: {}, text: '{}' }, { status: 429, headers: {}, text: JSON.stringify({ runId: RUN_ID }) }, { status: 200, headers: {}, text: '{"runId":"01JGX222222222222222222229"}' }]) {
+    b.ports.send = async () => answer;
+    b.restart();
+    await assert.rejects((await direct(b))(), code('MONID_X402_OUTCOME_UNKNOWN'));
+    assert.equal(b.x.payment(id)!.lastCode, `MONID_X402_READ_${answer.status}`);
+  }
+  b.ports.send = send;
+  b.restart();
+  await b.h.w.gate.recover(b.h.w.principal, id);
+  assert.deepEqual([paidCalls(b), b.signed.length, b.signIns.length, b.h.w.originals.get(id).state, b.h.w.originals.get(id).providerRunId, b.x.payment(id)!.lastCode], [1, 1, 1, 'acknowledged', RUN_ID, null]);
+});
+
+test('a run found by another worker while this one was signing is read, not paid again', async () => {
+  const b = await bench();
+  await b.start();
+  b.h.w.sql.exec('DELETE FROM monid_x402_payments');
+  b.used.clear();
+  const before = paidCalls(b);
+  b.ports.authority.authorizePayment = async () => { b.h.w.sql.exec(`UPDATE monid_x402_payments SET run_id = '${RUN_ID}'`); return SIGNATURE; };
+  assert.equal(JSON.parse((await (await direct(b))()).text).runId, RUN_ID);
+  assert.deepEqual([paidCalls(b), b.used.size], [before, 0]);
+});
+
+test('the room must allow the x402 address and have it reviewed before anything leaves', async () => {
+  const seen: string[][] = [], b = await bench(), { disclosure } = b.h.w.ports, review = disclosure.review.bind(disclosure);
+  disclosure.review = (request) => { seen.push(request.recipients.map((to) => to.endpoint)); return review(request); };
+  await b.start();
+  assert.ok(seen.length > 0 && seen.every((list) => list[0] === 'x402.monid.ai/v1/run' && !list.some((to) => to.includes('api.monid.ai'))), JSON.stringify(seen));
+  seen.length = 0;
+  await b.h.w.gate.admit(b.h.w.principal, DISCOVER);
+  assert.deepEqual(seen, [['x402.monid.ai/v1/discover/endpoints']], 'a search query would go there too');
+  const rows: Array<[string, (b: Bench) => void]> = [
+    ['MONID_DESTINATION_NOT_ALLOWED', (c) => { c.h.w.profile.exportPolicy.allowedDestinations = ['api.monid.ai', 'exa', 'files.example.com']; }],
+    ['MONID_DISCLOSURE_RECIPIENT_MISSING', (c) => { c.h.w.review.recipients = [{ surface: 'tool', destination: 'api.monid.ai', endpoint: 'api.monid.ai/v1/run' }, { surface: 'tool', destination: 'exa', endpoint: 'exa/search' }]; }],
+    ['MONID_CREDENTIAL_MISMATCH', (c) => { const open = c.x.open.bind(c.x); c.x.open = async (request) => { const { recipient, ...lease } = await open(request); return lease; }; }],
+    ['MONID_CREDENTIAL_MISMATCH', (c) => { const open = c.x.open.bind(c.x); c.x.open = async (request) => ({ ...await open(request), recipient: 'x402.example.com' }); }],
+    ['MONID_CREDENTIAL_INVALID', (c) => { c.x.recipientOf = () => 'https://x402.monid.ai'; }],
+    ['MONID_CREDENTIAL_UNAVAILABLE', (c) => { c.x.recipientOf = () => { throw new Error('down'); }; }],
+  ];
+  for (const [expected, change] of rows) {
+    const c = await bench();
+    change(c);
+    await assert.rejects(c.h.w.gate.admit(c.h.w.principal, RUN).then((admission) => c.h.w.gate.run(c.h.w.principal, admission)), code(expected));
+    assert.deepEqual([c.calls.length, c.signed.length, c.h.w.ledger.balance('room-01').heldMinor], [0, 0, '0'], expected);
+  }
+  const moved = await bench(), admission = await moved.h.w.gate.admit(moved.h.w.principal, RUN);
+  moved.x.recipientOf = () => 'files.example.com';
+  await assert.rejects(moved.h.w.gate.run(moved.h.w.principal, admission), code('MONID_AUTHORITY_CHANGED'), 'an approval covers one address');
+  assert.equal(moved.calls.length, 0);
+  const d = await bench();
+  assert.equal(d.x.recipientOf({ accountRef: 'account-01' }), 'api.monid.ai', 'another account keeps its own address');
+});
+
 test('a crash around signing never leads to a second set of terms', async () => {
   const b = await bench();
   // The process dies while the signer works.
@@ -278,9 +356,12 @@ test('two workers at once use one proof, and a second run id is never accepted',
   b.used.clear(); b.signed.length = 0; b.proofs.length = 0;
   const send = await direct(b), both = await Promise.allSettled([send(), send()]), id = b.original();
   assert.deepEqual([both.filter((item) => item.status === 'fulfilled').length, new Set(b.proofs).size, new Set(b.signed.map((item) => item.nonce)).size, b.used.size], [1, 1, 1, 1]);
-  b.h.w.sql.exec(`UPDATE monid_x402_payments SET run_id = '01JGX222222222222222222229'`);
+  b.h.w.sql.exec('UPDATE monid_x402_payments SET run_id = NULL');
   b.used.clear();
-  await assert.rejects(send(), code('MONID_X402_OUTCOME_UNKNOWN'));
+  const { send: monid } = b.ports;
+  b.ports.send = async (request) => { const reply = await monid(request); b.h.w.sql.exec(`UPDATE monid_x402_payments SET run_id = '01JGX222222222222222222229'`); return reply; };
+  b.restart();
+  await assert.rejects((await direct(b))(), code('MONID_X402_OUTCOME_UNKNOWN'));
   assert.deepEqual([b.x.payment(id)!.lastCode, b.x.payment(id)!.runId], ['MONID_X402_SECOND_RUN', '01JGX222222222222222222229']);
 });
 
