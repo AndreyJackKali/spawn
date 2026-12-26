@@ -997,8 +997,9 @@ export class LatticeBridgeStore {
     const width = { private: 0, invited: 1, open: 2 } as const;
     if (width[door] > width[this.doors.get(roomId).door]) {
       this.sql.exec("DELETE FROM lattice_messages WHERE room_key=?", roomId);
+      this.sql.exec("DELETE FROM lattice_visitor_pings WHERE room_key=?", roomId);
       this.sql.exec("DELETE FROM lattice_travels WHERE origin=? OR destination=?", roomId, roomId);
-      this.sql.exec("UPDATE lattice_presence SET speech='' WHERE room_key=?", roomId);
+      this.sql.exec("UPDATE lattice_presence SET speech='', emote='', emote_target='' WHERE room_key=?", roomId);
     }
     this.doors.set(roomId, door, invited, nowMs);
   }
