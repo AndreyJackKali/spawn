@@ -113,11 +113,12 @@ export class MonidOriginalStore {
       .map((row) => row['original_id'] as string);
   }
 
-  /** Where one original stands. `sending` means its first send may still be in progress. */
-  standing(originalId: string): { state: MonidOriginalState; sending: boolean; code: string | null } | null {
+  /** Where one original stands. `sending`: its first send may still be in progress. `lost`: nobody knows its outcome and it can no longer be repeated safely. */
+  standing(originalId: string): { state: MonidOriginalState; sending: boolean; lost: boolean; code: string | null } | null {
     const row = this.row(originalId);
     return row === undefined ? null : { state: row['state'] as MonidOriginalState, code: row['last_code'] as string | null,
-      sending: row['state'] === 'claimed' && this.now() < (row['lease_until_ms'] as number) };
+      sending: row['state'] === 'claimed' && this.now() < (row['lease_until_ms'] as number),
+      lost: (row['state'] === 'claimed' || row['state'] === 'unknown') && this.now() >= (row['lease_until_ms'] as number) && this.now() >= (row['key_expires_ms'] as number) };
   }
 
   /** Store the exact original and take its one permission to send. */

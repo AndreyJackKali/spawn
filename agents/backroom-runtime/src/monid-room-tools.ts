@@ -89,6 +89,9 @@ export interface RoomToolPorts {
   onRateLimited?: (accountRef: string, retryAfterMs: number | null) => void;
 }
 
+/** How one queued start went. `final`: asking again would be refused again. */
+export type RoomToolStart = { kind: 'answered'; result: RoomToolResult } | { kind: 'sent'; originalId: string } | { kind: 'not-sent'; code: string; final: boolean };
+
 export class RoomToolError extends Error {
   readonly code: string;
   constructor(code: string) { super(code); this.name = 'RoomToolError'; this.code = code; }
@@ -131,7 +134,23 @@ export class MonidRoomTools {
     return v.parse(roomToolResultSchema, { version: ROOM_TOOLS_VERSION, mode: this.ports.mode, ...answer });
   }
 
-  private async answer(principal: MonidPrincipal, place: RoomToolPlace, request: RoomToolRequest): Promise<Record<string, unknown>> {
+  /**
+   * Start one request for the queue, at the stage revision it was made for. An error is
+   * judged by the stored original, which is written before anything is sent: with one, the
+   * run is started, however the answer was lost. Without one, nothing was sent.
+   */
+  async start(principal: MonidPrincipal, place: RoomToolPlace, stageRevision: string, request: v.InferOutput<typeof roomToolRunSchema>): Promise<RoomToolStart> {
+    try {
+      return { kind: 'answered', result: v.parse(roomToolResultSchema, { version: ROOM_TOOLS_VERSION, mode: this.ports.mode, ...await this.answer(principal, place, { action: 'run', ...request }, stageRevision) }) };
+    } catch (error) {
+      const made = this.ports.store.latest(principal.ownerId, place.roomId, place.stageId, roomToolOperationId(place, stageRevision, request.option_id, request.input));
+      if (made !== null && made.state !== 'rejected') return { kind: 'sent', originalId: made.originalId };
+      const known = error instanceof RoomToolError || error instanceof MonidSelectionError || error instanceof MonidAdmissionError;
+      return { kind: 'not-sent', code: known ? error.code : 'START_FAILED', final: known && error.code !== 'ROOM_STAGE_UNAVAILABLE' };
+    }
+  }
+
+  private async answer(principal: MonidPrincipal, place: RoomToolPlace, request: RoomToolRequest, stageRevision?: string): Promise<Record<string, unknown>> {
     if (request.action === 'read' || request.action === 'stop') {
       const ref = v.is(identifier, request.operation_ref) ? request.operation_ref : refuse('ROOM_TOOL_REQUEST_INVALID');
       const scope = await this.mine(principal, place, ref);
@@ -144,7 +163,7 @@ export class MonidRoomTools {
     try { stage = await this.ports.stage(principal, { ...place }); } catch { return refuse('ROOM_STAGE_UNAVAILABLE'); }
     if (stage === null) return refuse('ROOM_STAGE_NOT_HELD');
     const need = stage.need as { roomId?: unknown; stageId?: unknown; workflowRevision?: unknown; stageRevision?: unknown; outputContract?: unknown; semanticAcceptance?: unknown };
-    if (need.roomId !== place.roomId || need.stageId !== place.stageId || need.workflowRevision !== place.workflowRevision) return refuse('ROOM_STAGE_CHANGED');
+    if (need.roomId !== place.roomId || need.stageId !== place.stageId || need.workflowRevision !== place.workflowRevision || (stageRevision !== undefined && need.stageRevision !== stageRevision)) return refuse('ROOM_STAGE_CHANGED');
     // A person's own contribution is never replaced by a tool.
     if (stage.contribution === 'human-supplied') return { kind: 'not-started', code: 'ROOM_STAGE_NEEDS_A_PERSON', questions: [] };
     const nowMs = this.now();
