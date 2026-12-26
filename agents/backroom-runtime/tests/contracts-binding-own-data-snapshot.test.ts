@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { parseBinding, type AcceptedWorkPreference } from '../src/contracts.ts';
+import { parseBinding, parseRetainedBinding, type AcceptedWorkPreference } from '../src/contracts.ts';
 import { fixtureBinding } from './native-fixture.ts';
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -179,4 +179,23 @@ test('parseBinding ignores Object.prototype properties, avoids Proxy get traps, 
     delete (Object.prototype as Record<string, unknown>).work_preference;
   }
   assert.equal(parsedNoPref.work_preference, undefined);
+});
+
+test('parseBinding reports a schema-invalid binding with the typed code, not a raw ValibotError', async () => {
+  // Every snapshot failure above already fails as NATIVE_BINDING_INVALID;
+  // a binding from the authority with a missing or mistyped field reached
+  // v.parse and leaked the raw ValibotError message to bridge/provider
+  // callers instead of the typed code they switch on.
+  const binding = await fixtureBinding('snapshot_schema_invalid');
+  const { message: _dropped, ...missingField } = binding;
+  assert.throws(() => parseBinding(missingField), /^Error: NATIVE_BINDING_INVALID$/);
+  assert.throws(
+    () => parseBinding({ ...binding, deadline_ms: '512' }),
+    /^Error: NATIVE_BINDING_INVALID$/,
+  );
+  assert.throws(
+    () => parseRetainedBinding({ ...binding, deadline_ms: '512' }),
+    /^Error: NATIVE_BINDING_INVALID$/,
+  );
+  assert.equal(parseBinding(binding, binding.binding_ref).binding_ref, binding.binding_ref);
 });

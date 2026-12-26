@@ -27,13 +27,27 @@ class EvidenceSourceUrlTest(unittest.TestCase):
             module._evidence_source_url(
                 "https://media.example/trailer.mp4?token=abc#fragment"
             ),
-            "https://media.example/trailer.mp4",
+            "https://media.example",
         )
 
-    def test_port_url_unchanged(self):
+    def test_port_preserved_path_dropped(self):
         module = _load_script()
-        url = "https://media.example:8443/trailer.mp4"
-        self.assertEqual(module._evidence_source_url(url), url)
+        self.assertEqual(
+            module._evidence_source_url("https://media.example:8443/trailer.mp4"),
+            "https://media.example:8443",
+        )
+
+    def test_path_credentials_never_recorded(self):
+        module = _load_script()
+        for url in (
+            "https://media.example/token=SECRET/trailer.mp4",
+            "https://media.example/SECRET/trailer.mp4",
+            "https://media.example/trailer.mp4;token=SECRET",
+            "https://media.example/SECRET.mp4",
+        ):
+            recorded = module._evidence_source_url(url)
+            self.assertNotIn("SECRET", recorded)
+            self.assertEqual(recorded, "https://media.example")
 
     def test_default_port_and_root_dot_canonicalized(self):
         module = _load_script()
@@ -41,7 +55,7 @@ class EvidenceSourceUrlTest(unittest.TestCase):
             module._evidence_source_url(
                 "https://media.example.:443/trailer.mp4?token=signed"
             ),
-            "https://media.example/trailer.mp4",
+            "https://media.example",
         )
 
 
@@ -94,8 +108,7 @@ class PublishProofTest(unittest.TestCase):
             self.assertEqual(
                 evidence["sha256"], hashlib.sha256(delivered).hexdigest()
             )
-            self.assertEqual(evidence["source_url"],
-                             "https://media.example/trailer.mp4")
+            self.assertEqual(evidence["source_url"], "https://media.example")
             self.assertEqual(json.loads(printed)["sha256"], evidence["sha256"])
             self.assertEqual(
                 sorted(path.name for path in output.iterdir()),
