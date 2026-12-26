@@ -64,6 +64,20 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
             continue
         start = _milliseconds(segment.get("start"))
         end = _milliseconds(segment.get("end"))
+        # Half-up rounding can collapse a real sub-millisecond segment to
+        # an empty interval, or push an end that sits within half a
+        # millisecond past the media duration one millisecond beyond it.
+        # Widen/clamp that single rounded millisecond instead of refusing
+        # the whole transcript for a segment the transcriber timed inside
+        # (or a hair past) the media; genuinely out-of-range timings
+        # still fail the check below.
+        if end == duration_ms + 1 and start < duration_ms:
+            end = duration_ms
+        if start == end and segment["start"] < segment["end"] and 0 <= start <= duration_ms:
+            if end < duration_ms:
+                end += 1
+            elif start > 0:
+                start -= 1
         if not 0 <= start < end <= duration_ms:
             raise PolicyError("TRANSCRIPT_TIMING_INVALID")
         if _text_units(text) > MAX_SEGMENT_CHARACTERS:
@@ -134,6 +148,11 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
     # (or a replacement glyph), and embedded it makes distinct labels
     # render the same, so refuse it too. Noncharacters and the Specials
     # block are also Cn; they stay with their own guards.
+    # The Specials block has no glyph of its own either: U+FFF0-U+FFF8
+    # are unassigned and U+FFFC/U+FFFD are the object replacement and
+    # replacement characters, so distinct labels carrying them collapse
+    # to the same box or nothing -- the set mods/check.mjs refuses in a
+    # mod name. (U+FFF9-U+FFFB are Cf and refused above.)
     # Check the raw label, before stripping: strip() also removes the
     # whitespace-class controls and separators above, so an edge one was
     # silently erased and accepted while the same character inside the
@@ -141,6 +160,8 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
     if isinstance(raw_language, str) and any(
         ord(char) < 0x20
         or 0x7F <= ord(char) <= 0x9F
+        or 0xFFF0 <= ord(char) <= 0xFFF8
+        or ord(char) in (0xFFFC, 0xFFFD)
         or char in "\u2028\u2029\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\u034f"
         or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d")
         or unicodedata.category(char) in ("Co", "Cn")

@@ -84,6 +84,11 @@ test('unknown evidence kinds and contributors fail instead of being silently rec
   const mutated = loadAtlas(atlas);
   mutated.rooms[1].stages[0].evidence = 'vidio';
   assert.throws(() => renderCoverageMarkdown(mutated), /unknown evidence kind: vidio/);
+  // A duplicated stage id inside one room is likewise refused, instead of
+  // rendering two indistinguishable rows for one requirement.
+  const duplicated = loadAtlas(atlas);
+  duplicated.rooms[0].stages[1].id = duplicated.rooms[0].stages[0].id;
+  assert.throws(() => renderCoverageMarkdown(duplicated), /duplicate stage id:/);
 });
 
 test('a duplicated room id fails instead of counting one room twice and dropping another', () => {

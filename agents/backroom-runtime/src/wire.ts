@@ -591,6 +591,11 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   requireCondition(['stop', 'length', 'tool_calls'].includes(choice.finish_reason), 'NATIVE_FINISH_REASON_INVALID');
   requireCondition((choice.finish_reason === 'tool_calls') === content.some(part => part.type === 'toolCall'),
     'NATIVE_FINISH_REASON_MISMATCH');
+  // A refusal is the model declining the turn, so it cannot also request a
+  // tool: the provider would emit the call for dispatch beside the refusal
+  // text, executing work the model just refused to do.
+  requireCondition(!(typeof value.refusal === 'string' && value.refusal.length > 0 &&
+    content.some(part => part.type === 'toolCall')), 'NATIVE_FINISH_REASON_MISMATCH');
   requireCondition(raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage) &&
     ['prompt_tokens', 'completion_tokens'].every(key =>
       Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0) &&

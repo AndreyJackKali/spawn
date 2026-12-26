@@ -35,12 +35,15 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
   // and the interlinear annotation anchors U+FFF9-U+FFFB and Egyptian
   // hieroglyph format controls U+13430-U+1343F, none of which trim() removes:
   // a reason made only of them would otherwise pass as "visible text".
+  // Other Cf format controls outside Default_Ignorable (U+0600, U+06DD,
+  // U+070F, U+0890) are the same: \p{Cf} strips them from the copy too,
+  // while one embedded in visible prose still passes.
   // 'stored' re-reads text written before this rule existed (#1048): it
   // applies the old rule unchanged, so an entry the old writer stored, even
   // one of only U+200B, never makes its whole ledger unreadable.
   const zeroWidthOk = typeof value === 'string' && (
     zeroWidth === 'stored' ? true
-      : zeroWidth === 'visible' ? value.replace(/[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0
+      : zeroWidth === 'visible' ? value.replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0
     : !/[\u200b\u2060\ufeff]/u.test(value));
   // U+2028/U+2029 are line/paragraph separators (Zl/Zp), not controls or
   // format characters, so the regex below let them through: a new token
@@ -74,11 +77,15 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
 // backrooms/check.mjs closed for their visible-text rules.
 // Mn/Me combining marks are the same: a lone mark (U+0301, U+20D0) has no
 // base character to render on, so a name, symbol or description made only
-// of marks passed requireVisibleText yet displays blank. Stripping marks
+// of marks passed requireVisibleText yet displays blank. The remaining
+// Cf format controls outside Default_Ignorable (U+0600, U+06DD, U+070F,
+// U+0890) likewise survived: a description of only them passed too, so
+// \p{Cf} joins the strip set (embedded in visible text it still passes).
+// Stripping marks
 // from the validation copy leaves the base letters of real text standing,
 // the lone-mark rule backrooms/check.mjs and the clipper caption guard
 // apply.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu;
 export function requireVisibleText(value: string, code: string): void {
   requireCondition(value.replace(BLANK_RENDERING, '').trim().length > 0, code);
 }

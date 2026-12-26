@@ -83,6 +83,14 @@ const changes: [string, (f: Fixture) => void][] = [
     f.snapshot.plan.edges[0].model = 'vendor/pending'; f.snapshot.qualifications[0].subject.model = 'vendor/pending';
     f.observed = structuredClone(f.snapshot.plan);
   }],
+  ['placeholder destination with a leading hyphen on its segment', f => {
+    f.snapshot.plan.edges[0].destination = 'vendor/-unknown'; f.snapshot.qualifications[0].subject.destination = 'vendor/-unknown';
+    f.observed = structuredClone(f.snapshot.plan);
+  }],
+  ['routing selector with a leading hyphen on its segment', f => {
+    f.snapshot.plan.edges[0].model = 'vendor/-auto'; f.snapshot.qualifications[0].subject.model = 'vendor/-auto';
+    f.observed = structuredClone(f.snapshot.plan);
+  }],
   ['wrong OpenRouter group', f => { f.snapshot.qualifications[0].openrouter!.group = 'google'; }],
   ['extra fallback edge', f => { f.observed.edges.push({ ...f.observed.edges[1], id: 'extra' }); }],
   ['nested reader expands', f => { f.observed.edges[2].readers.push('extra-reader'); }],
@@ -143,6 +151,14 @@ test('an explicitly disabled surface is distinct from an unknown one', () => {
   const f = disclosureFixture();
   f.snapshot.plan.disabled.push(f.snapshot.plan.edges.pop()!.surface);
   f.snapshot.qualifications.pop(); f.observed = structuredClone(f.snapshot.plan);
+  assert.equal(check(f).status, 'match');
+});
+
+test('a hyphen-compound destination stays concrete', () => {
+  const f = disclosureFixture();
+  f.snapshot.plan.edges[0].destination = 'auto-scaling-endpoint';
+  f.snapshot.qualifications[0].subject.destination = 'auto-scaling-endpoint';
+  f.observed = structuredClone(f.snapshot.plan);
   assert.equal(check(f).status, 'match');
 });
 

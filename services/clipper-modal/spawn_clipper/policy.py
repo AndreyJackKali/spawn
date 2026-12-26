@@ -563,7 +563,9 @@ def _split_long_segments(segments: list[dict], duration_ms: int):
             seg_end <= seg_start
             or seg_start < 0
             or seg_end > duration_ms
-            or not segment["text"].strip()
+            or not has_visible_text(segment["text"].strip())
+            or _caption_text_invalid(segment["text"])
+            or not _utf8_text(segment["text"])
         ):
             continue
         if seg_end - seg_start <= MAX_CLIP_MS:
@@ -646,7 +648,14 @@ def windows_from_transcript(
         seg_start = segment["start_ms"]
         seg_end = segment["end_ms"]
         text = segment["text"].strip()
-        if seg_end <= seg_start or seg_start < 0 or seg_end > duration_ms or not text:
+        if (
+            seg_end <= seg_start
+            or seg_start < 0
+            or seg_end > duration_ms
+            or not has_visible_text(text)
+            or _caption_text_invalid(text)
+            or not _utf8_text(text)
+        ):
             continue
         if seg_end <= covered_until:
             # The segment's speech lies entirely inside a clip already
@@ -786,7 +795,7 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
             host = (parsed.hostname or "").lower()
             # Reading .port validates it: urlparse accepts an out-of-range
             # or non-numeric port until the attribute is touched.
-            parsed.port
+            port = parsed.port
         except ValueError:
             return "transcript_windows_no_llm", False
         # The moment picker talks to an OpenAI-compatible server, which
@@ -794,7 +803,7 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         # or host-less value cannot be that picker, so fall back like an
         # unparseable base instead of recording local_llm (and an
         # audio_left_infra verdict) for it.
-        if parsed.scheme not in ("http", "https") or not host or "%" in host or any(
+        if parsed.scheme not in ("http", "https") or not host or port == 0 or "%" in host or any(
             not label for label in host.removesuffix(".").split(".")
         ):
             return "transcript_windows_no_llm", False

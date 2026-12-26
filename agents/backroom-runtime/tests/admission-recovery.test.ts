@@ -99,3 +99,22 @@ test('read-only Flue lookup refuses a canonical-ready time before acceptance', a
     assert.equal((await recoverFlueAdmission(agent, f.sql, intent, f.info))?.acceptedAt, acceptedAt);
   } finally { f.db.close(); }
 });
+
+test('keyed submission id refuses names that shift the frozen key fields', async () => {
+  // "a\nb" + "c" and "a" + "b\nc" join to the same newline-separated
+  // string, so either spelling must refuse instead of hashing to the
+  // other agent's submission id.
+  await assert.rejects(
+    keyedSubmissionId('a\nb', { ...intent, conversation_id: 'c', delivery_key: 'd' }),
+    /NATIVE_ADMISSION_RECOVERY_MISMATCH/);
+  await assert.rejects(
+    keyedSubmissionId('a', { ...intent, conversation_id: 'b\nc', delivery_key: 'd' }),
+    /NATIVE_ADMISSION_RECOVERY_MISMATCH/);
+  await assert.rejects(
+    keyedSubmissionId(agent, { ...intent, delivery_key: 'd\ne' }),
+    /NATIVE_ADMISSION_RECOVERY_MISMATCH/);
+  // A research conversation joins its parts with "~" and still hashes.
+  assert.match(
+    await keyedSubmissionId(agent, { ...intent, conversation_id: 'spawn-research-v2~a~b~c' }),
+    /^sub_ik_[0-9a-f]{32}$/);
+});
