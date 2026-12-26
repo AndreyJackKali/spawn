@@ -46,7 +46,7 @@ test('a connected agent completes its stage, and the recorded exchange is what t
   assert.deepEqual(data(await step({ action: 'list' })).runs, [{ operation_ref: started.operation_ref, option_id: RUN.routeId, status: 'in-review' }]);
   await step({ ...RUN_COMMAND, workflow_revision: D('9') });
   assert.equal(starts(h), 1);
-  h.evidence.review(h.w.principal, { evidenceId: read.result.evidence_ref, subjectDigest: read.result.subject_digest, decision: 'accepted', meetsAcceptance: true, reasons: 'Sources named.' });
+  h.evidence.review({ ...h.w.principal, actorId: 'reviewer-01' }, { evidenceId: read.result.evidence_ref, subjectDigest: read.result.subject_digest, decision: 'accepted', meetsAcceptance: true, reasons: 'Sources named.' });
   assert.deepEqual([h.advanced, data(await ask({ action: 'read', operation_ref: started.operation_ref })).status], [['step-01'], 'accepted']);
   const text = JSON.stringify(exchange);
   const { scope } = h.w.originals.get(started.operation_ref);
