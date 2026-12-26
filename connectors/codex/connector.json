@@ -8,7 +8,7 @@
   "client_id": "codex",
   "loopback_port_mode": "rfc8252_ephemeral",
   "redirect_uris": [
-    "http://127.0.0.1:27901/callback/replace-with-observed-callback-id"
+    "http://127.0.0.1:27901/callback"
   ],
   "requested_scopes": [
     "rooms:read_selected",

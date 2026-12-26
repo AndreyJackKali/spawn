@@ -5,6 +5,8 @@ import { monidPriceDigest } from '../src/monid-cost-bound.ts';
 import { createAllowlistReviewVerifier, MonidEndpointRegistry } from '../src/monid-endpoint-registry.ts';
 import { MONID_ADAPTER_REVISION, MonidHttpAdapter } from '../src/monid-http-adapter.ts';
 import { MonidResourceDesk, MonidResourceError, monidResourceContractSchema, type MonidResourceAction } from '../src/monid-resources.ts';
+import { MonidOperations } from '../src/monid-operations.ts';
+import { MonidStartControls } from '../src/monid-start-queue.ts';
 import { MonidSettlementDesk } from '../src/monid-settlement.ts';
 import * as v from 'valibot';
 import { D, DAY, recorded, RUN, world, type World } from './fixtures/monid-room-world.ts';
@@ -431,4 +433,46 @@ test('only an exact time from the provider sets how long is paid for', async () 
     await b.poll();
     assert.deepEqual([only(b).paidThroughMs, only(b).state], [expected, expected === null ? 'unidentified' : 'active'], String(value));
   }
+});
+
+test('a drain stops everything about a resource except giving it back', async () => {
+  const b = await bench();
+  const ref = await b.provision();
+  grant(b, ref);
+  const controls = b.w.controls = new MonidStartControls(b.w.sql, { now: () => b.w.now });
+  controls.set({ kind: 'everything' }, 'draining', 'operator-01', 'Leaving this provider.');
+  const sent = b.w.sent.filter((item) => item.path === '/v1/run').length;
+  for (const role of ['use', 'renew', 'provision'] as const) await assert.rejects(b.call(role, role === 'use' ? { from: NUMBER } : { id: NUMBER }), code('MONID_STARTS_PAUSED'));
+  assert.equal(b.w.sent.filter((item) => item.path === '/v1/run').length, sent);
+  await b.call('release', { id: NUMBER }, { released: true });
+  await b.poll();
+  assert.equal(only(b).state, 'released');
+});
+
+test('an account, credential or route cannot go while a resource needs it, due or not', async () => {
+  const b = await bench();
+  const routes: Record<string, string> = { 'route-numbers': '/numbers', 'route-numbers-release': '/numbers-release', 'route-messages': '/messages', 'route-search': '/search' };
+  const parts = { get store() { return b.w.store; }, get runs() { return b.w.runs; }, settlement: b.bills, evidence: { load: () => null }, resources: b.desk,
+    endpointOf: (routeId: string) => routes[routeId] === undefined ? null : { providerId: 'exa', endpointId: routes[routeId] } };
+  const ops = new MonidOperations(b.w.sql, parts as never, { roles: {}, dueWithinMs: {}, escalateEveryMs: 1 } as never, { now: () => b.w.now });
+  const held = (on: Parameters<typeof ops.dependsOn>[0]) => ops.dependsOn(on).filter((item) => item.resourceRef !== undefined).map((item) => [item.originalId, item.roomId, ...item.needs]);
+  const original = await b.call('provision', { area: '415' }, { number: { id: NUMBER } });
+  assert.deepEqual(held({ accountRef: 'account-01' }), [[original, 'room-01', 'find-out-if-created']]);
+  await b.poll();
+  assert.deepEqual(duties(b), [], 'nothing is due');
+  const { credentialRef } = b.w.originals.get(original).scope;
+  const line = [[original, 'room-01', 'release-the-resource']];
+  // The route that releases it has never run, and is needed all the same. One nobody can name is treated as needed.
+  for (const on of [{ accountRef: 'account-01' }, { credentialRef }, { routeId: 'route-numbers' }, { routeId: 'route-numbers-release' }, { routeId: 'route-messages' }, { routeId: 'route-unknown' }]) assert.deepEqual(held(on), line, JSON.stringify(on));
+  for (const on of [{ accountRef: 'account-02' }, { credentialRef: 'credential-ref:other' }, { routeId: 'route-search' }]) assert.deepEqual(held(on), [], JSON.stringify(on));
+  // Paid time that ran out does not prove that it is gone.
+  b.w.now += PERIOD;
+  assert.deepEqual(held({ accountRef: 'account-01' }), [[original, 'room-01', 'confirm-gone']]);
+  b.w.now -= PERIOD;
+  await b.call('release', { id: NUMBER });
+  await b.poll();
+  assert.deepEqual(held({ accountRef: 'account-01' }), [[original, 'room-01', 'confirm-release']]);
+  b.disposition = present(b, { state: 'absent' });
+  await b.desk.verify(b.operator, only(b).resourceRef);
+  assert.deepEqual(held({ accountRef: 'account-01' }), []);
 });
