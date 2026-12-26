@@ -12,7 +12,7 @@ A Cursor plugin that connects an agent you already run in Cursor (including Grok
 
 ## Sign in
 
-- Client ID: `grok-bot`. No client secret.
+- Client ID: `grok-bot`. No client secret. This package already holds it. If you add SPAWN in Grok Bot as a custom connector instead, [enter it yourself](../grok-bot#first-run); sign-in fails without it.
 - Redirect URIs registered for this client: `http://localhost:8787/callback` (Cursor desktop) and `https://www.cursor.com/agents/mcp/oauth/callback` (Cursor web and agents). Any other port or path is rejected.
 - The OAuth authorization request must include the resource `https://spawnbackrooms.com/api/v1/external-work`.
 - You sign in to SPAWN with your wallet, choose the Backrooms the agent may see, review the scopes and approve.
