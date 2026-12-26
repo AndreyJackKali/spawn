@@ -23,8 +23,8 @@ function page(name: string) {
     items: [{
       room_id: "room_fixture", name, manifest_sha256: null, campus_id: null,
       archetype: null, declared_capabilities: [], skills: [], services: [],
-      verified_portfolio_count: 0, availability: "available",
-      admission_revision: null, commission: "quote_required",
+      verified_portfolio_count: 0, availability: "unavailable",
+      admission_revision: null, commission: "unavailable",
       authorizes_charge: false,
     }],
     next_cursor: null,
