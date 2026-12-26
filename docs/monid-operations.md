@@ -8,6 +8,12 @@ Nothing here is connected to a live host, and no limit has a default. Set limits
 
 Owners take turns, then each owner's rooms, then first come first served. Limits apply per account, provider, owner and room. A start that crashes is asked for again and finds the same paid run.
 
+An entry belongs to one stage revision, so the next revision of a stage can ask for the same thing again. If the stage moves on before an entry starts, it is refused with `ROOM_STAGE_CHANGED`.
+
+How a failed start ends depends on what the store shows, not on the error. With a stored original, it is `started`. Without one, nothing was sent, so it is `refused` with its reason, or tried again when only the host was unavailable. `stuck` is left for a worker that never answered.
+
+A lost start keeps its place while it can still be repeated safely. After that it becomes `lost`: the place is free, the money stays held, and it stays in the register below.
+
 When the provider says "slow down", that account pauses for as long as it asked, up to one hour. Retries spread out and stop after a set number of tries.
 
 **Checking existing runs does not go through this queue.** It goes on during an outage or a stop. Set `startsPerWindow` below the provider's quota to leave room for it.
@@ -21,10 +27,12 @@ Measured on fixtures with a made-up clock: one room queued 1,000 starts, then 20
 | State | New starts | Runs already started |
 | --- | --- | --- |
 | `open` | yes | go on |
-| `draining` | no | can still be checked, read, stopped and settled |
-| `retired` | no, for good | the same |
+| `draining` | only to release a lasting resource | can still be checked, read, stopped and settled |
+| `retired` | none at all, for good | the same |
 
 The original store asks this inside the claim, so no way in can miss it. A lost start is not repeated either, because a repeat might be the first real start.
+
+A release goes through a drain because it ends a cost. The claim checks that it really is a release. Queue it with `release: true`. Release everything before retiring its route or account: `dependsOn` shows what is left.
 
 ## The recovery register
 
@@ -37,19 +45,19 @@ The original store asks this inside the claim, so no way in can miss it. A lost 
 | `run-overdue` | Call `runs.recheck(originalId)`, then let the driver check it |
 | `unsettled-cost` | Call `settlement.reconcile`. Only the provider's bill can settle it |
 | `lost-file` | The reviewer judges the result without the file, or rejects it |
-| `output-changed` | The provider's output no longer fits our contract. Drain the route, then review the contract |
+| `output-changed` | The provider's output no longer fits our contract, or no contract could take it (`RESULT_NOT_TAKEN`). Drain the route and review the contract. Then call `tools.collectAgain(originalId)` for a result that was not taken |
 | `resource` | See [resources](monid-persistent-resources.md) |
 | `start-stuck` | Look for its original in the stage. If there is none, nothing was sent |
 
 ## Change a credential
 
 1. Drain the account.
-2. Call `dependsOn({ credentialRef })`. It lists what still needs the old key, and why.
+2. Call `dependsOn({ credentialRef })`. It lists what still needs the old key, and why. A phone number or other lasting resource is listed until it is released, even when nothing about it is due.
 3. Finish those items, or point the same reference at the new key in the host's store.
 4. When the list is empty, remove the old key.
 5. Open the account.
 
-Use the same list with `routeId` before retiring a route.
+Use the same list with `routeId` before retiring a route. A route that releases a resource is needed even if it has never run, so the host supplies `endpointOf(routeId)`. A route it cannot name counts as needed by every resource.
 
 ## What a room cost
 
