@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { MonidAdmissionError } from '../src/monid-admission.ts';
-import { MonidEvidenceDesk, MonidEvidenceError, type MonidEvidence, type MonidEvidencePorts, type MonidFetchedFile, type MonidOutputReading } from '../src/monid-evidence.ts';
+import { monidFileHeaders, MonidEvidenceDesk, MonidEvidenceError, type MonidEvidence, type MonidEvidencePorts, type MonidFetchedFile, type MonidOutputReading } from '../src/monid-evidence.ts';
 import { D, RUN, world, type World } from './fixtures/monid-room-world.ts';
 
 const RUN_ID = '01JGX222222222222222222222';
@@ -332,6 +332,27 @@ test('erasing removes the content everywhere here and keeps the history', async 
   await unread.desk.erase(unread.id);
   assert.throws(() => judge(unread), code('MONID_CONTENT_ERASED'));
   await assert.rejects(unread.desk.importArtifacts(unread.w.principal, unread.id), code('MONID_CONTENT_ERASED'));
+});
+
+test('an SVG is kept only as a still picture', async () => {
+  const open = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">';
+  const importing = async (text: string | Uint8Array) => {
+    const b = await bench({ change: (it) => { it.claim = { types: ['image/svg+xml'], maxBytes: 5000 }; } });
+    b.files[URL_1] = () => file(typeof text === 'string' ? new TextEncoder().encode(text) : text, 'image/svg+xml');
+    const [artifact] = (await b.desk.importArtifacts(b.w.principal, b.id)).artifacts;
+    return artifact!.problem ?? artifact!.state;
+  };
+  for (const text of [`${open}<rect width="1"/></svg>`, `<?xml version="1.0"?>\n<!-- made by a tool -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">${open}<g/></svg>`,
+    `${open}<style>.a{fill:url(#g)}</style><use xlink:href="#a"/><image href="data:image/png;base64,iVBO"/><text>Based on a map</text></svg>`]) assert.equal(await importing(text), 'stored', text);
+  for (const inner of ['<script>x()</script>', '<s:script/>', '<ScRiPt/>', '<foreignObject><body/></foreignObject>', '<rect onload="x()"/>', '<rect/onclick=x()>', '<a href="javascript:x()"/>', '<a xlink:href="&#106;avascript:x()"/>',
+    '<image href="https://example.com/pixel.png"/>', "<use href='https://example.com/a.svg#b'/>", '<image href="data:image/svg+xml;base64,PHN2Zz4="/>', '<style>@import "https://example.com/a.css";</style>', '<rect style="fill:url(https://example.com/a)"/>',
+    '<style>a{b:\\75rl(https://example.com)}</style>', '<set attributeName="href" to="javascript:x()"/>', '<set attributeName="onclick" to="x()"/>']) assert.equal(await importing(`${open}${inner}</svg>`), 'ACTIVE_CONTENT', inner);
+  assert.equal(await importing(`<!DOCTYPE svg [<!ENTITY x "y">]>${open}</svg>`), 'CONTENT_MISMATCH');
+  assert.equal(await importing(`<?xml-stylesheet href="#a"?>${open}</svg>`), 'ACTIVE_CONTENT');
+  for (const text of ['<html><svg/></html>', 'plain', Uint8Array.from([0xff, 0xfe, 0x3c, 0x00])]) assert.equal(await importing(text), 'CONTENT_MISMATCH');
+  const headers = monidFileHeaders('image/svg+xml');
+  assert.deepEqual([headers['content-disposition'], monidFileHeaders('image/png')['content-disposition'], headers['x-content-type-options']], ['attachment', 'inline', 'nosniff']);
+  assert.match(headers['content-security-policy']!, /default-src 'none'.*sandbox/);
 });
 
 test('whoever ran the tool cannot judge it, unless the host says this is a person working alone', async () => {

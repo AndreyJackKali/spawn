@@ -105,6 +105,31 @@ const MAGIC: Record<string, readonly number[][]> = {
   'application/pdf': [[0x25, 0x50, 0x44, 0x46]], 'application/zip': [[0x50, 0x4b, 0x03, 0x04]],
 };
 
+/**
+ * An SVG is kept only as a still picture: no script, event handler, embedded page,
+ * entity or outside address. A doubtful file is refused, not cleaned, so that the
+ * bytes a reviewer accepts are the bytes the provider made.
+ */
+function stillPicture(bytes: Uint8Array): 'ok' | 'CONTENT_MISMATCH' | 'ACTIVE_CONTENT' {
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes); } catch { return 'CONTENT_MISMATCH'; }
+  if (!/^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>[]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s/>]/i.test(text)) return 'CONTENT_MISMATCH';
+  if (/<!ENTITY|<!DOCTYPE[^>]*\[|<\?xml-stylesheet/i.test(text)) return 'ACTIVE_CONTENT';
+  if (/<\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|object|embed|audio|video|handler|listener)\b/i.test(text)) return 'ACTIVE_CONTENT';
+  if (/[\s/"']on[a-z]+\s*=/i.test(text) || /attributeName\s*=\s*["']?\s*(?:on|(?:[\w.-]+:)?href)/i.test(text)) return 'ACTIVE_CONTENT';
+  const inside = /^(?:#|data:image\/(?:png|jpeg|gif|webp);base64,)/i;
+  for (const [, double, single, bare] of text.matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) if (!inside.test((double ?? single ?? bare ?? '').trim())) return 'ACTIVE_CONTENT';
+  for (const [, address] of text.matchAll(/url\(\s*(?:["']|&quot;|&apos;)?([^)]*)/gi)) if (!inside.test(address!.trim())) return 'ACTIVE_CONTENT';
+  // An escape inside a style could spell any of the above.
+  return /@import|<style[^>]*>[^<]*\\|style\s*=\s*(?:"[^"]*\\|'[^']*\\)/i.test(text) ? 'ACTIVE_CONTENT' : 'ok';
+}
+
+/** The headers a host must send with a stored file. An SVG opened by itself is a page, so it may load and run nothing. */
+export const monidFileHeaders = (contentType: string): Record<string, string> => ({
+  'content-type': contentType, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+  'content-disposition': /^image\/(?:png|jpeg|gif|webp)$/.test(contentType) ? 'inline' : 'attachment',
+});
+
 /** How long one file may take, from the request to its last byte. */
 export const MONID_FILE_TIMEOUT_MS = 60_000;
 
@@ -271,6 +296,7 @@ export class MonidEvidenceDesk {
       for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
       const magic = MAGIC[contentType];
       if (magic !== undefined && !magic.some((start) => start.every((byte, index) => bytes[index] === byte))) return { problem: 'CONTENT_MISMATCH' };
+      if (contentType === 'image/svg+xml') { const found = stillPicture(bytes); if (found !== 'ok') return { problem: found }; }
       return { problem: null, bytes, digest: await digestOf(bytes), contentType, origin: originOf(claim.url) };
     } catch (error) {
       // The gate's refusal is about permission or a bad address, not about the file.

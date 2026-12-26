@@ -28,6 +28,8 @@ If a link has expired, the same run is read once more for a fresh one. That read
 
 The host's `fetchFile` must refuse redirects and private addresses. One file has 60 seconds from the request to its last byte (`fileTimeoutMs`), then counts as `FETCH_FAILED`.
 
+An SVG can hold a program, so it is kept only as a still picture. One with a script, an event handler, an embedded page or an outside address is refused as `ACTIVE_CONTENT`. Show it only in an `<img>`, never inline in a page, and serve every stored file with `monidFileHeaders(contentType)`.
+
 ## Review
 
 The reviewer names the `subjectDigest`, which covers the original, the contract, the acceptance text, the stage and workflow revisions and every file. If any of them changed, the review is refused. After a review no file can be added or replaced, and each read of a file checks its digest.

@@ -28,6 +28,8 @@ jobs:
       - run: node --test backrooms/check.test.mjs
       - run: node backrooms/stage-capabilities.mjs
       - run: node --test backrooms/stage-capabilities.test.mjs
+      - run: node backrooms/tool-profiles.mjs
+      - run: node --test backrooms/tool-profiles.test.mjs
 
   workbench-export:
     runs-on: ubuntu-latest

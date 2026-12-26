@@ -12,6 +12,7 @@ import {
   type MonidRetainedScope,
 } from '../../src/monid-admission.ts';
 import { MonidBudgetLedger, type MonidSql } from '../../src/monid-budget-ledger.ts';
+import type { MonidEffectClass } from '../../src/monid-contracts.ts';
 import { monidPriceDigest } from '../../src/monid-cost-bound.ts';
 import { MonidOriginalStore, type MonidOriginal } from '../../src/monid-original-store.ts';
 import type { MonidStartControls } from '../../src/monid-start-queue.ts';
@@ -98,12 +99,12 @@ export const DISCOVER = { operation: 'discover', ...TARGET, query: { q: 'search 
 export const INSPECT = { operation: 'inspect', ...TARGET, providerId: 'exa', endpointId: '/search' } satisfies MonidOperationRequest;
 
 export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKind: 'independent' | 'fixture' = 'independent',
-  routeBound = '10000', sql: MonidSql = memorySql()): Promise<World> {
+  routeBound = '10000', sql: MonidSql = memorySql(), effect: MonidEffectClass = 'read'): Promise<World> {
   const now = Date.now();
   const inspected = await new MonidHttpAdapter(async () => recorded('inspect-exa-search')).inspect('exa', '/search');
   const route = {
     version: 'spawn.monid-qualified-route.v1', routeId: 'route-exa-search-01', endpointId: '/search', providerId: 'exa',
-    adapterRevision: MONID_ADAPTER_REVISION, inspectedMetadataDigest: inspected.metadataDigest, effectClasses: ['read'],
+    adapterRevision: MONID_ADAPTER_REVISION, inspectedMetadataDigest: inspected.metadataDigest, effectClasses: [effect],
     outputSemantics: 'Web search results.', priceBound: { pricing: 'fixed', maxCostMinor: routeBound, currency: 'USD' },
     idempotency: { keyScope: 'route-exa-search-01', windowMs: 7 * DAY }, cancelBehavior: 'supported',
     artifactRules: ['artifact:findings'], qualificationOwner: 'qualifier-01',
@@ -113,7 +114,7 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
     endpointId: '/search', schemaDigest: inspected.schemaDigest, inspectedMetadataDigest: inspected.metadataDigest, maxCostMinor: routeBound };
   const registry = new MonidEndpointRegistry(MONID_ADAPTER_REVISION, [], { reviewVerifier: createAllowlistReviewVerifier([bound]) });
   const record = registry.qualify(inspected, {
-    route: route as never, effectClass: 'read', outputContract: 'spawn.findings.v1',
+    route: route as never, effectClass: effect, outputContract: 'spawn.findings.v1',
     billingBounds: { maxCostMinor: routeBound, currency: 'USD' }, retryBehavior: { maxAttempts: 2, baseBackoffMs: 500 },
     reviewReceipt: { version: 'spawn.monid-qualification.v1', ...bound, reviewedAt: '2026-12-11T00:00:00.000Z', kind: receiptKind },
   });
@@ -133,7 +134,7 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
       version: 'spawn.monid-room-authority.v1', authorityRef: 'authority-01', state: 'active', ...principal,
       roomId: 'room-01', stageId: 'step-01', assignmentRef: 'assignment-01', assignmentRevision: D('1'),
       roomRevision: D('c'), workflowRevision: D('d'), stageRevision: D('e'),
-      operations: ['discover', 'inspect', 'run'], effects: ['read'], dataClasses: ['public', 'private_work'], expiresAtMs: now + DAY,
+      operations: ['discover', 'inspect', 'run'], effects: [effect], dataClasses: ['public', 'private_work'], expiresAtMs: now + DAY,
       provider: { workspaceRef: 'workspace-01', accountRef: 'account-01', payerRef: 'payer-01', credentialRef: CREDENTIAL },
       budget: { scopeRef: 'room-01', maxAttempts: 1, onUnresolved: 'hold' },
       disclosure: { binding_hash: D('a'), policy_revision: D('b'), mode: 'spawn_production' },
@@ -144,10 +145,10 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
       stageRequirements: [{
         version: 'spawn.monid-tool-requirement.v1', stageId: 'step-01', workflowRevision: D('d'), stageRevision: D('e'),
         inputSelectors: ['source:brief'], exportSelectors: ['source:brief'], acceptedArtifactSchema: 'spawn.findings.v1',
-        semanticAcceptance: 'Every finding names its source.', allowedEffects: ['read'], deadlineMs: 3_600_000,
+        semanticAcceptance: 'Every finding names its source.', allowedEffects: [effect], deadlineMs: 3_600_000,
         budgetPolicy: { kind: 'bounded', maxCostMinor: routeBound }, reviewer: 'reviewer-01', continuationPoint: 'step-02', contribution: 'required',
       }],
-      allowedEffects: ['read'], outputContract: 'spawn.findings.v1', acceptanceContract: 'spawn.findings-acceptance.v1',
+      allowedEffects: [effect], outputContract: 'spawn.findings.v1', acceptanceContract: 'spawn.findings-acceptance.v1',
       permittedAlternatives: [], actorAssignment: { actorId: 'agent-01', role: 'researcher' },
       exportPolicy: { allowedDestinations: [MONID_RECIPIENT, 'exa', 'files.example.com'], scope: 'room' },
       payerReference: 'payer-01', reviewer: 'reviewer-01', continuationPoint: 'step-02',

@@ -1,0 +1,30 @@
+{
+  "version": "spawn.tool-results.v1",
+  "note": "What each kind of tool must give back, and the rules a stage can add. Read by agents/backroom-runtime/src/monid-family-profiles.ts.",
+  "capabilities": {
+    "audio.analyze": "marks",
+    "image.inspect": "seen",
+    "image.create": "made",
+    "image.edit": "made",
+    "video.assemble": "made",
+    "map.render": "made"
+  },
+  "results": {
+    "marks": { "label": "Moments in a supplied recording, each at its time.", "rules": {} },
+    "seen": {
+      "label": "What supplied images show, with how sure the tool is.",
+      "rules": { "compares": "Speaks about at least two of the supplied images." }
+    },
+    "made": {
+      "label": "New files, and which supplied files they came from.",
+      "rules": {
+        "from-source": "Names the supplied file it was made from.",
+        "several": "Gives at least two files to choose between.",
+        "lossless": "Gives only lossless images.",
+        "mask": "Gives the mask of what it changed as its own file.",
+        "scale": "States the scale of each file.",
+        "attribution": "Names who must be credited for the data used."
+      }
+    }
+  }
+}

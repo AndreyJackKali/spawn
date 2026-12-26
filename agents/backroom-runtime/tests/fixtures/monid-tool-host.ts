@@ -1,5 +1,6 @@
 import { MONID_RECIPIENT, type MonidPrincipal } from '../../src/monid-admission.ts';
-import { MonidEvidenceDesk, type MonidArtifactClaim } from '../../src/monid-evidence.ts';
+import { MonidEvidenceDesk, type MonidArtifactClaim, type MonidOutputContract } from '../../src/monid-evidence.ts';
+import type { MonidEffectClass } from '../../src/monid-contracts.ts';
 import { MONID_ADAPTER_REVISION } from '../../src/monid-http-adapter.ts';
 import { MonidRoomTools, type RoomToolPlace, type RoomToolStage } from '../../src/monid-room-tools.ts';
 import { MonidSettlementDesk } from '../../src/monid-settlement.ts';
@@ -17,15 +18,17 @@ export interface ToolHost {
   files: Map<string, { type: string; bytes: Uint8Array }>; blobs: Map<string, Uint8Array>;
   /** Files the output is read as naming. */
   artifacts: MonidArtifactClaim[];
+  /** Replaces the search contract of this fixture. */
+  contract?: MonidOutputContract; capability: string;
   onRateLimited?: (accountRef: string, retryAfterMs: number | null) => void;
   restart(): void;
 }
 export const PLACE: RoomToolPlace = { roomId: 'room-01', stageId: 'step-01', workflowRevision: D('d') };
 export const INPUT = RUN.input;
 
-export async function toolHost(sql?: MonidSql, entry: MonidPrincipal['entry'] = 'native'): Promise<ToolHost> {
-  const w = await world(entry, 'independent', '10000', sql);
-  const host: ToolHost = { w, advanced: [], stage: (stage) => stage, mayReview: true, files: new Map(), blobs: new Map(), artifacts: [], tools: undefined as never, evidence: undefined as never, settlement: undefined as never, restart: undefined as never };
+export async function toolHost(sql?: MonidSql, entry: MonidPrincipal['entry'] = 'native', effect: MonidEffectClass = 'read'): Promise<ToolHost> {
+  const w = await world(entry, 'independent', '10000', sql, effect);
+  const host: ToolHost = { w, advanced: [], stage: (stage) => stage, mayReview: true, capability: 'web.search', files: new Map(), blobs: new Map(), artifacts: [], tools: undefined as never, evidence: undefined as never, settlement: undefined as never, restart: undefined as never };
   const holds = (principal: MonidPrincipal, place: RoomToolPlace) => w.authority !== null && w.authority.state === 'active' && w.authority.ownerId === principal.ownerId &&
     w.authority.actorId === principal.actorId && w.authority.entry === principal.entry && w.authority.roomId === place.roomId && w.authority.stageId === place.stageId;
   host.restart = () => {
@@ -33,7 +36,7 @@ export async function toolHost(sql?: MonidSql, entry: MonidPrincipal['entry'] = 
     host.evidence = new MonidEvidenceDesk(w.sql, {
       gate: w.gate, runs: w.runs, fetchFile: async (url) => { const found = host.files.get(url); if (found === undefined) throw new Error('no such file'); return { status: 200, contentType: found.type, body: (async function* () { yield found.bytes; })() }; },
       blobs: { put: async (key, bytes) => { host.blobs.set(key, bytes); }, get: async (key) => host.blobs.get(key) ?? null, delete: async (key) => { host.blobs.delete(key); } },
-      contractFor: () => ({ contractId: 'spawn.findings.v1', acceptance: 'Every finding names its source.', read: (output) => {
+      contractFor: () => host.contract ?? ({ contractId: 'spawn.findings.v1', acceptance: 'Every finding names its source.', read: (output) => {
         const results = (output as { results?: unknown } | null)?.results;
         return Array.isArray(results) ? { valid: true, normalized: { results }, empty: results.length === 0, limitations: [], artifacts: host.artifacts } : { valid: false, problem: 'RESULTS_MISSING' };
       } }),
@@ -53,11 +56,11 @@ export async function toolHost(sql?: MonidSql, entry: MonidPrincipal['entry'] = 
         return host.stage({
           contribution: requirement.contribution, inputSchemas: { [RUN.routeId]: { type: 'object', properties: { body: { type: 'object' } } } },
           need: { version: 'spawn.monid-tool-need.v1', roomId: w.authority.roomId, stageId: w.authority.stageId, workflowRevision: w.authority.workflowRevision, stageRevision: w.authority.stageRevision,
-            capabilities: ['web.search'], outputContract: 'spawn.findings.v1', semanticAcceptance: requirement.semanticAcceptance, missingInputs: [], allowedEffects: requirement.allowedEffects,
+            capabilities: [host.capability], outputContract: 'spawn.findings.v1', semanticAcceptance: requirement.semanticAcceptance, missingInputs: [], allowedEffects: requirement.allowedEffects,
             allowedDestinations: w.profile.exportPolicy.allowedDestinations, permittedAlternatives: [], toolBudgetMinor: requirement.budgetPolicy.maxCostMinor, commissionBudgetMinor: null,
             dueAtMs: w.now + 3_600_000, maxEvidenceAgeMs: 60_000, continuationPoint: requirement.continuationPoint },
           options: [monidRouteOption({ profile: w.profile, stageId: 'step-01', route: w.route, binding: w.binding, record: w.ports.registry.get('exa', '/search')!, costBound: w.bound, runInput: INPUT,
-            maxAttempts: w.authority.budget.maxAttempts, capabilities: ['web.search'], completesInMs: 60_000, evidence: 'secondary', outcomes: host.evidence.outcomes('owner-01', 'room-01', RUN.routeId),
+            maxAttempts: w.authority.budget.maxAttempts, capabilities: [host.capability], completesInMs: 60_000, evidence: 'secondary', outcomes: host.evidence.outcomes('owner-01', 'room-01', RUN.routeId),
             observedAtMs: w.now, validUntilMs: w.now + 60_000, monidHost: MONID_RECIPIENT }, w.now)],
         });
       } }, { now: () => w.now });
