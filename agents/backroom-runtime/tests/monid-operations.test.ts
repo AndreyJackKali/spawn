@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MonidAdmissionError } from '../src/monid-admission.ts';
 import { MONID_MAX_ESCALATION, MonidOperations, MonidOperationsError, type MonidRecoveryPolicy } from '../src/monid-operations.ts';
-import { MonidStartControls, MonidStartQueue, startRoomTool } from '../src/monid-start-queue.ts';
-import { RUN, SECRET } from './fixtures/monid-room-world.ts';
+import { MonidStartControls, MonidStartQueue, placeOf, startRoomTool } from '../src/monid-start-queue.ts';
+import { D, RUN, SECRET } from './fixtures/monid-room-world.ts';
 import { INPUT, PLACE, toolHost, type ToolHost } from './fixtures/monid-tool-host.ts';
 
 const HOUR = 3_600_000;
@@ -20,14 +20,14 @@ async function bench(): Promise<Bench> {
   const b = { h, overheads: [], mayReport: true } as unknown as Bench;
   b.open = () => {
     h.restart();
-    b.queue = new MonidStartQueue(h.w.sql, { controls: new MonidStartControls(h.w.sql), hasEnded: () => false, start: startRoomTool(h.tools) },
+    b.queue = new MonidStartQueue(h.w.sql, { controls: new MonidStartControls(h.w.sql), placeOf: placeOf(h.w.store, h.w.runs), start: startRoomTool(h.tools) },
       { running: { account: 9, provider: 9, owner: 9, room: 9 }, startsPerWindow: 9, windowMs: 1000, waitingPerRoom: 9, maxTries: 1, firstBackoffMs: 10, maxBackoffMs: 10, leaseMs: 5000 }, { now: () => h.w.now });
-    b.ops = new MonidOperations(h.w.sql, { gate: h.w.gate, store: h.w.store, runs: h.w.runs, evidence: h.evidence, settlement: h.settlement, tools: h.tools, queue: b.queue,
+    b.ops = new MonidOperations(h.w.sql, { gate: h.w.gate, store: h.w.store, runs: h.w.runs, evidence: h.evidence, settlement: h.settlement, tools: h.tools, queue: b.queue, endpointOf: (routeId) => routeId === RUN.routeId ? { providerId: 'exa', endpointId: '/search' } : null,
       mayReport: (_who, room) => b.mayReport && room.ownerId === 'owner-01', overheads: () => b.overheads }, POLICY, { now: () => h.w.now });
   };
   b.open();
   b.run = async (body = INPUT.body) => {
-    const entry = b.queue.enqueue({ principal: h.w.principal, place: PLACE, optionId: RUN.routeId, input: { body }, rationale: 'Needed.' }, { providerId: 'exa', accountRef: 'account-01', deadlineMs: h.w.now + HOUR });
+    const entry = b.queue.enqueue({ principal: h.w.principal, place: PLACE, stageRevision: D('e'), optionId: RUN.routeId, input: { body }, rationale: 'Needed.' }, { providerId: 'exa', accountRef: 'account-01', deadlineMs: h.w.now + HOUR });
     h.w.now += 500;
     await b.queue.work();
     return b.queue.find(entry.entryRef)!.originalId!;
@@ -83,8 +83,8 @@ test('every kind of unresolved work is listed with an action, and escalates a bo
   assert.deepEqual(items(file), [['lost-file', 'NOT_RETAINABLE', 'judge-without-the-file', 0]]);
 
   const stuck = await bench();
-  stuck.queue.enqueue({ principal: stuck.h.w.principal, place: PLACE, optionId: RUN.routeId, input: INPUT, rationale: 'x' }, { providerId: 'exa', accountRef: 'account-01', deadlineMs: stuck.h.w.now + HOUR });
-  stuck.h.stage = () => { throw new Error('host down'); };
+  stuck.queue.enqueue({ principal: stuck.h.w.principal, place: PLACE, stageRevision: D('e'), optionId: RUN.routeId, input: INPUT, rationale: 'x' }, { providerId: 'exa', accountRef: 'account-01', deadlineMs: stuck.h.w.now + HOUR });
+  stuck.h.tools.start = () => { throw new Error('host down'); };
   await stuck.queue.work();
   stuck.h.w.now += 5000;
   await stuck.queue.work();
@@ -95,6 +95,20 @@ test('every kind of unresolved work is listed with an action, and escalates a bo
   await held.run();
   held.h.w.now += 8 * 24 * HOUR;
   assert.deepEqual(items(held), [['lost-start', 'REPLAY_WINDOW_CLOSED', 'look-in-provider-records', 0]]);
+});
+
+test('a result nobody could take is listed once the tries are used up, and closes when it is taken', async () => {
+  const b = await bench();
+  const ports = (b.h.evidence as any).ports, { contractFor } = ports;
+  ports.contractFor = () => undefined;
+  b.h.w.response = reply('COMPLETED', DONE);
+  const id = await b.run();
+  for (let next = (await b.h.tools.tick()).nextWakeMs; next !== null; next = (await b.h.tools.tick()).nextWakeMs) { assert.deepEqual(items(b), []); b.h.w.now = next; }
+  assert.deepEqual(items(b), [['output-changed', 'RESULT_NOT_TAKEN', 'review-the-output-contract', 0]]);
+  ports.contractFor = contractFor;
+  b.h.tools.collectAgain(id);
+  await b.h.tools.tick();
+  assert.deepEqual([items(b), b.h.evidence.load(id)!.reading.valid], [[], true]);
 });
 
 test('a resolved item closes, and starts a new date if it comes back', async () => {
@@ -119,7 +133,7 @@ test('an outage keeps the backlog, checking and next actions', async () => {
   const b = await bench();
   b.h.w.response = reply('RUNNING');
   const id = await b.run();
-  const waiting = b.queue.enqueue({ principal: b.h.w.principal, place: PLACE, optionId: RUN.routeId, input: { body: { query: 'later' } }, rationale: 'x' }, { providerId: 'exa', accountRef: 'account-01', deadlineMs: b.h.w.now + 9 * HOUR });
+  const waiting = b.queue.enqueue({ principal: b.h.w.principal, place: PLACE, stageRevision: D('e'), optionId: RUN.routeId, input: { body: { query: 'later' } }, rationale: 'x' }, { providerId: 'exa', accountRef: 'account-01', deadlineMs: b.h.w.now + 9 * HOUR });
   new MonidStartControls(b.h.w.sql).set({ kind: 'everything' }, 'draining', 'operator-01', 'Provider outage.');
   b.h.w.response = () => ({ status: 503, headers: {}, text: '{}' });
   for (let i = 0; i < 8; i++) { b.h.w.now += 600_000; await b.queue.work(); await b.h.tools.tick(); }
@@ -165,7 +179,7 @@ test('a room report agrees with the ledger and never calls a part the whole', as
   assert.deepEqual([before.work.chargedWithoutAcceptanceMinor, before.waiting.middleWaitMs, before.middleTimeToAcceptanceMs], ['10000', 500, null]);
   const evidence = b.h.evidence.load(id)!;
   b.h.w.now += 1000;
-  b.h.evidence.review(b.h.w.principal, { evidenceId: id, subjectDigest: evidence.subjectDigest, decision: 'accepted', meetsAcceptance: true, reasons: 'Named.' });
+  b.h.evidence.review({ ...b.h.w.principal, actorId: 'reviewer-01' }, { evidenceId: id, subjectDigest: evidence.subjectDigest, decision: 'accepted', meetsAcceptance: true, reasons: 'Named.' });
   b.overheads = ['model', 'compute', 'storage', 'egress', 'review'].map((kind) => ({ kind, minor: '100', basis: 'final' }));
   const after = b.ops.report(b.h.w.principal, room);
   assert.deepEqual([after.totalMinor, after.work.accepted, after.work.chargedWithoutAcceptanceMinor, after.middleTimeToAcceptanceMs], ['10500', 1, '0', 1500]);

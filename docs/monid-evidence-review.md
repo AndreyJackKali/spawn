@@ -26,7 +26,7 @@ Each file needs an allowed address (checked by M03), an allowed type, matching f
 
 If a link has expired, the same run is read once more for a fresh one. That read is a GET and buys nothing. A file that still cannot be had is `missing` with a reason, and a missing required file blocks acceptance. Files whose terms forbid a copy are `NOT_RETAINABLE` and are never fetched.
 
-The host's `fetchFile` must refuse redirects and private addresses and set a time limit.
+The host's `fetchFile` must refuse redirects and private addresses. One file has 60 seconds from the request to its last byte (`fileTimeoutMs`), then counts as `FETCH_FAILED`.
 
 ## Review
 
@@ -36,14 +36,14 @@ The reviewer names the `subjectDigest`, which covers the original, the contract,
 
 `revision-needed` and `rejected` are history. They start nothing: another try needs its own admission and budget. Provider billing does not depend on the review.
 
-Whether the agent that ran the tool may also review it is the host's rule, through `mayReview`.
+The actor that ran the tool cannot review the result or turn it into room knowledge (`MONID_REVIEW_OWN_WORK`). A host may allow it with `mayReviewOwn`, for a person working alone.
 
 ## Reuse and deletion
 
 - `acceptKnowledge` limits a statement to `this-stage` or `this-room`. It never reaches another room or a model's training.
 - `share` gives another room only the chosen files of accepted work, with the room, contributor and reviewer named. No account, tenant, credential, request or raw output.
 - `withdrawKnowledge` stops use and keeps the reason.
-- `erase` removes the output, statements and files. Digests, hosts, the review and the fact of removal stay.
+- `erase` removes the output, its stated limitations, statements and files. Digests, hosts, the review and the fact of removal stay.
 - `outcomes` counts reviewed and accepted uses of a route in one room, for the choice in [M04](monid-tool-selection.md).
 
 Provider text is data at every step. Nothing here reads it for instructions, permissions or identities.
