@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, bytes, hash, hasVisibleLabel } from "../common";
+import { assert, bytes, hash, hasVisibleLabel, parseCommissioningJson } from "../common";
 export const childResultContractSchema = z.enum(["text_v1","pixel_grid_v1"]);
 
 /** A text generation result, not an image-provider claim. New services must
@@ -49,7 +49,7 @@ export function parsePixelGridResult(source: string, maximumSerializedBytes = 65
   assert(typeof source === "string" && bytes(JSON.stringify(source)) <= maximumSerializedBytes,
     "PIXEL_GRID_OUTPUT_TOO_LARGE", 422);
   let raw: unknown;
-  try { raw = JSON.parse(source); } catch { assert(false,"PIXEL_GRID_JSON_REQUIRED",422); }
+  try { raw = parseCommissioningJson(source, maximumSerializedBytes); } catch { assert(false,"PIXEL_GRID_JSON_REQUIRED",422); }
   const parsed = pixelGridResultSchema.safeParse(raw);
   assert(parsed.success,"PIXEL_GRID_CONTRACT_INVALID",422);
   return {
