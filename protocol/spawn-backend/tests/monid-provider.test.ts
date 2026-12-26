@@ -225,6 +225,55 @@ it("limits undecided requests, and lets an unanswered one end", async () => {
   expect((await at(4)).status).toBe(200);
 });
 
+it("counts requests that were taken back or declined, and keeps no brief of them", async () => {
+  const revision = await list(), at = (n: number) => monid("/commissions", request(revision, { request_key: String(n).repeat(32) })), ids: string[] = [];
+  const bodies = () => [...sql.exec<{ id: string; body: string }>("SELECT id,body FROM monid_commissions")].map((item) => [item.id, JSON.parse(item.body).input !== null || item.body.includes(brief.brief)]);
+  for (const n of [1, 2]) {
+    ids.push((await at(n)).data.commission_id);
+    await monid(`/commissions/${ids.at(-1)}/cancel`, { request_key: String(n).repeat(32) });
+  }
+  ids.push((await at(3)).data.commission_id);
+  await monid(`/commissions/${ids[2]}/cancel`, { request_key: "3".repeat(32) });
+  expect(await at(4)).toMatchObject({ status: 429, code: "TOO_MANY_WAITING" });
+  expect(bodies()).toEqual(ids.map((id) => [id, false]));
+  expect((await at(1)).data, "the digest still finds the same request").toMatchObject({ commission_id: ids[0], status: "cancelled" });
+  expect((await decide(`/monid-approvals/${ids[0]}/request`)).data).toMatchObject({ status: "cancelled", input: null });
+
+  now += 86_400_000;
+  const next = (await at(4)).data.commission_id;
+  await decide(`/monid-approvals/${next}/decline`, {});
+  await at(5); await at(6);
+  expect((await at(7)).code, "a declined one counts too").toBe("TOO_MANY_WAITING");
+  expect(bodies().find(([id]) => id === next)).toEqual([next, false]);
+});
+
+it("deletes the brief of a request that ran out unanswered, with or without another request", async () => {
+  const id = await ask(), kept = () => JSON.parse([...sql.exec<{ body: string }>("SELECT body FROM monid_commissions WHERE id=?", id)][0]!.body).input;
+  expect(service.nextWakeMs()).toBe(START + 86_400_000);
+  now += 86_399_999;
+  service.tick();
+  expect(kept()).toEqual(brief);
+  now += 1;
+  service.tick();
+  expect([kept(), service.nextWakeMs()]).toEqual([null, null]);
+  expect(await status(id)).toMatchObject({ status: "expired", final: true });
+  expect((await approve(id)).code).toBe("REQUEST_NOT_WAITING");
+
+  const revision = (await decide(LISTING)).data.service_revision, make = async (key: string) => (await monid("/commissions", request(revision, { request_key: key }))).data.commission_id;
+  const stored = (which: string) => JSON.parse([...sql.exec<{ body: string }>("SELECT body FROM monid_commissions WHERE id=?", which)][0]!.body).input;
+  const second = await make("s".repeat(32));
+  now += 86_400_000;
+  const third = await make("t".repeat(32));
+  expect([stored(second), stored(third)]).toEqual([null, brief]);
+  now += 86_400_000;
+  expect((await decide(`/monid-approvals/${third}/request`)).data).toMatchObject({ status: "expired", input: null });
+  const bought = await make("u".repeat(32));
+  await approve(bought);
+  now += 86_400_000;
+  service.tick();
+  expect([stored(bought), (await status(bought, "u".repeat(32))).status], "an approved request keeps its brief").toEqual([brief, "awaiting_payment"]);
+});
+
 it("lets only the holder of the key read, and tells others nothing", async () => {
   const id = await ask();
   for (const [path, key] of [[id, "z".repeat(32)], ["monid_ask_unknown", KEY], [id, ""], [id, "monid"]] as const)
@@ -304,6 +353,23 @@ it("reads every step from SPAWN's order, and calls only an accepted delivery acc
     expect((await at({ status: "reviewed", delivery, review: review(order, "accept"), ...change }))[2], "a review of something else").toBe(false);
   expect(await at({ status: "settlement_intent", delivery, review: review(order, "accept"), settlement_intent: intent("release") })).toEqual(["accepted", true, true]);
   expect(await at({ status: "released", delivery, review: review(order, "accept") })).toEqual(["accepted", true, true]);
+
+  // Money that moved from outside SPAWN: nothing was planned here, and only the chain shows it.
+  const shown = (kind: "release" | "refund", review_chronology: "prior" | "unproven" | "refund") => ({ status: "settlement_intent", settlement_intent: null,
+    observed_settlement: { receipt: { kind }, review_chronology }, deferred_credit: { type: "credit", receipt: { kind } } }) as unknown as Partial<BullOrder>;
+  const accepted = { delivery, review: review(order, "accept") };
+  given = files();
+  for (const [label, change] of Object.entries({ nothing: {}, delivered: { delivery }, rejected: { delivery, review: review(order, "reject") }, accepted }))
+    for (const from of [shown("refund", "refund"), { ...shown("refund", "refund"), deferred_credit: null }, { ...shown("refund", "refund"), observed_settlement: null }, { ...shown("refund", "refund"), settlement_intent: intent("release") }]) {
+      expect(await at({ ...from, ...change }), label).toEqual(["refund_due", false, false]);
+      expect((await monid(`/commissions/${id}/result`, { request_key: KEY })).code, label).toBe("RESULT_NOT_ACCEPTED");
+    }
+  for (const change of [{}, { delivery }, { delivery, review: review(order, "reject") }])
+    for (const from of [shown("release", "unproven"), { ...shown("release", "unproven"), observed_settlement: null }])
+      expect(await at({ ...from, ...change })).toEqual(["paid_unreviewed", true, false]);
+  expect(await at({ ...shown("release", "prior"), observed_settlement: null, settlement_intent: intent("release"), ...accepted }), "SPAWN's own release, seen as a credit").toEqual(["accepted", true, true]);
+  expect(await at({ ...shown("release", "unproven"), ...accepted }), "paid before the review could be shown").toEqual(["paid_unreviewed", true, false]);
+  expect(await at({ ...shown("release", "prior"), ...accepted })).toEqual(["accepted", true, true]);
 
   later = { terms: { ...order.terms, amount_micro: "1" } };
   expect((await monid(`/commissions/${id}/status`, { request_key: KEY })).code, "an order at another price").toBe("ORDER_UNAVAILABLE");

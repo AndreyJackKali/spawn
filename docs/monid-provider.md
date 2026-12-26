@@ -55,6 +55,8 @@ A Monid run that "completed" means only that the call worked. Read `reviewed_and
 | `rejected`, `refund_due`, `refunded` | The review refused it, or the time ran out |
 | `paid_unreviewed` | The money was released without an accepted review |
 
+The chain outranks SPAWN's own plan. If the money was refunded or released from outside SPAWN, the status says so, and a refunded delivery is never handed over. A release that cannot be shown to follow the review is `paid_unreviewed`.
+
 SPAWN works the status out from the hire, order and review each time, so there is no second copy to go stale.
 
 **Questions.** If the seller waits for the buyer, `needs_answer_in_spawn` is true. The question and the answer stay in SPAWN. A changed brief is a new request with its own price.
@@ -72,6 +74,7 @@ SPAWN works the status out from the hire, order and review each time, so there i
 
 - **Monid sees the brief, the `request_key` and the file links**, because they pass through it. Its keeping of run records applies to them. The approval page must say this.
 - **Whoever holds the key can read the request.** The buyer decides on sharing, and can change it later. That stops new reads, not copies already taken.
+- **A brief is deleted when its request is cancelled, declined or runs out.** SPAWN keeps only its digest, so that the same key still finds the request. An approved brief stays.
 - A brief that looks as if it holds a password or key is refused.
 
 ## Refusals
@@ -103,8 +106,8 @@ This was done at Monid commit `604aed90`. SPAWN's own checks do not run it, beca
 1. Give `MonidProviderService` the production registry, orders, work orders and selected files, and mount the two routes.
 2. Keep the Monid credential as a secret, compare it in constant time, and limit the rate.
 3. Build the approval page and the owner's listing switch. The page shows the exact brief, and says that Monid carries it and that the agent may read a shared result.
-4. Choose how many requests may wait per service, and for how long. There are no defaults.
-5. Decide how long an unanswered request keeps its brief. Nothing deletes it yet.
+4. Choose how many requests a service takes, and how long each waits. There are no defaults. A cancelled or declined request counts until its time would have run out.
+5. Call `tick()` from an alarm at `nextWakeMs()`. It deletes the briefs of requests that ran out.
 
 **With Monid**
 

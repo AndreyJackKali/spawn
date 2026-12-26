@@ -62,8 +62,10 @@ const quote = z.strictObject({
   turnaround_ms: z.number().int().positive(), cancellation_terms_hash: digest,
 });
 const stored = z.strictObject({
-  commission_id: idSchema, service, name: z.string(), quote, quote_digest: digest, input, input_digest: digest,
-  state: z.enum(["asked", "declined", "cancelled", "approved"]),
+  commission_id: idSchema, service, name: z.string(), quote, quote_digest: digest, input_digest: digest,
+  /** The brief. Null once the request ended without an approval: only its digest is kept. */
+  input: input.nullable(),
+  state: z.enum(["asked", "expired", "declined", "cancelled", "approved"]),
   buyer: z.strictObject({ owner_id: idSchema, project_id: idSchema }).nullable(),
   origin_room_id: identifier.nullable(), hire_id: idSchema.nullable(), share_result: z.boolean(),
 });
@@ -100,7 +102,8 @@ export interface MonidProviderPorts {
   approvalUrl(commissionId: string): string;
 }
 export interface MonidProviderLimits {
-  /** Undecided requests per service. More are refused, so nobody can bury an owner or fill storage. */
+  /** Requests per service that were not approved and whose time has not run out. A cancelled or declined one counts
+   * until then, so asking and cancelling in turn cannot bury an owner or fill storage. */
   waitingPerService: number;
   /** How long the buyer has to decide. */
   decisionMs: number;
@@ -130,6 +133,7 @@ export class MonidProviderService {
     sql.exec("CREATE TABLE IF NOT EXISTS monid_service_listings(room TEXT, service TEXT, generation INTEGER NOT NULL, revision TEXT, owner TEXT NOT NULL, project TEXT NOT NULL, PRIMARY KEY(room,service))");
     sql.exec("CREATE TABLE IF NOT EXISTS monid_commissions(id TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, room TEXT NOT NULL, service TEXT NOT NULL, state TEXT NOT NULL, expires_ms INTEGER NOT NULL, body TEXT NOT NULL)");
     sql.exec("CREATE INDEX IF NOT EXISTS monid_commissions_waiting ON monid_commissions(room,service,state,expires_ms)");
+    sql.exec("CREATE INDEX IF NOT EXISTS monid_commissions_ending ON monid_commissions(state,expires_ms)");
   }
 
   // --- The service owner -------------------------------------------------
@@ -218,8 +222,8 @@ export class MonidProviderService {
       assert(bytes(JSON.stringify(asked.input)) <= offer.card.max_request_bytes, "REQUEST_TOO_LARGE", 413);
       assert([asked.input.brief, ...asked.input.references].every(noSecrets), "SECRET_IN_REQUEST", 422);
       const now = this.clock();
-      // An undecided request that ran out no longer counts.
-      const waiting = rows<{ n: number }>(this.sql, "SELECT COUNT(*) n FROM monid_commissions WHERE room=? AND service=? AND state='asked' AND expires_ms>?",
+      this.forgetExpired(now);
+      const waiting = rows<{ n: number }>(this.sql, "SELECT COUNT(*) n FROM monid_commissions WHERE room=? AND service=? AND state<>'approved' AND expires_ms>?",
         asked.room_id, asked.service_id, now)[0]!.n;
       assert(waiting < this.limits.waitingPerService, "TOO_MANY_WAITING", 429);
       const at = {
@@ -251,7 +255,7 @@ export class MonidProviderService {
         assert(found.is.state !== "approved", "CANCEL_IN_SPAWN", 409);
         return this.view(found);
       }
-      return this.view(this.save(found, { state: "cancelled" }));
+      return this.view(this.save(found, { state: "cancelled", input: null }));
     });
   }
   /** Files only from a delivery that SPAWN's own review accepted, and only if the buyer agreed to share them. */
@@ -272,8 +276,9 @@ export class MonidProviderService {
 
   // --- The buyer, signed in to SPAWN -------------------------------------
 
-  /** Exactly what is being asked, for the page where the buyer decides. */
+  /** Exactly what is being asked, for the page where the buyer decides. The brief is null once the request ended without an approval. */
   forApproval(buyer: BullBuyer, commissionId: string) {
+    this.forgetExpired(this.clock());
     const found = this.forBuyer(buyer, commissionId), { is } = found;
     return { ...this.view(found), quote_digest: is.quote_digest, input: is.input, turnaround_ms: is.quote.turnaround_ms,
       cancellation_terms_hash: is.quote.cancellation_terms_hash, share_result: is.share_result };
@@ -289,6 +294,7 @@ export class MonidProviderService {
       }
       assert(this.progress(found).status === "awaiting_approval", "REQUEST_NOT_WAITING", 409);
       assert(this.listed(is.service.room_id, is.service.service_id)?.service_revision === is.service.service_revision, "BULL_SERVICE_CHANGED", 409);
+      assert(is.input !== null, "MONID_COMMISSION_CORRUPT", 500);
       const work = this.ports.workOrder(buyer, {
         commission_id: is.commission_id, origin_room_id: decision.origin_room_id,
         brief: is.input.brief, references: is.input.references, input_digest: is.input_digest,
@@ -309,11 +315,26 @@ export class MonidProviderService {
       const found = this.forBuyer(buyer, commissionId);
       if (found.is.state === "declined") return this.view(found);
       assert(this.progress(found).status === "awaiting_approval", "REQUEST_NOT_WAITING", 409);
-      return this.view(this.save(found, { state: "declined" }));
+      return this.view(this.save(found, { state: "declined", input: null }));
     });
   }
 
+  // --- The host's alarm --------------------------------------------------
+
+  /** Delete the briefs of requests that ran out unanswered. New requests do this too, but may never come. */
+  tick() {
+    this.forgetExpired(this.clock());
+  }
+  /** When `tick` next has something to do. Null when nothing waits. */
+  nextWakeMs(): number | null {
+    return rows<{ at: number | null }>(this.sql, "SELECT MIN(expires_ms) at FROM monid_commissions WHERE state='asked'")[0]!.at;
+  }
+
   // --- Shared ------------------------------------------------------------
+
+  private forgetExpired(now: number) {
+    this.sql.exec("UPDATE monid_commissions SET state='expired',body=json_set(body,'$.state','expired','$.input',NULL) WHERE state='asked' AND expires_ms<=?", now);
+  }
 
   private clock() {
     const now = this.now();
@@ -347,7 +368,7 @@ export class MonidProviderService {
   /** Read from SPAWN's own hire, order and review every time. Nothing here keeps a second copy of them. */
   private progress({ is, expires_ms }: { is: Stored; expires_ms: number }): { status: MonidCommissionStatus; order: BullOrder | null } {
     const only = (status: MonidCommissionStatus) => ({ status, order: null });
-    if (is.state === "declined" || is.state === "cancelled") return only(is.state);
+    if (is.state === "declined" || is.state === "cancelled" || is.state === "expired") return only(is.state);
     if (is.state === "asked") return only(expires_ms > this.clock() ? "awaiting_approval" : "expired");
     assert(is.buyer && is.hire_id, "MONID_COMMISSION_CORRUPT", 500);
     // This also refuses once the buyer lost the room or project the work belongs to.
@@ -361,9 +382,14 @@ export class MonidProviderService {
     const accepted = order.review?.decision === "accept" && order.delivery !== null &&
       hash(order.review.delivery) === hash(order.delivery) && order.review.order_digest === order.order_digest;
     const reviewed = accepted ? "accepted" : order.review ? "rejected" : "delivered_unreviewed";
+    // What the chain shows outranks what SPAWN planned: the money may have been moved from outside. A release that
+    // cannot be shown to follow the review does not count as accepted, as in the order's own `released_unreviewed`.
+    const seen = order.deferred_credit?.receipt.kind ?? order.observed_settlement?.receipt.kind;
+    const settling = (seen ?? order.settlement_intent?.kind) === "refund" ? "refund_due"
+      : seen === "release" && (!accepted || order.observed_settlement?.review_chronology === "unproven") ? "paid_unreviewed" : reviewed;
     const status: MonidCommissionStatus = {
       funding_intent: "payment_pending", funding_submitted: "payment_pending", funded: "in_progress", funded_expired: "refund_due",
-      delivered: "delivered_unreviewed", reviewed, settlement_intent: order.settlement_intent?.kind === "refund" ? "refund_due" : reviewed,
+      delivered: "delivered_unreviewed", reviewed, settlement_intent: settling,
       released: accepted ? "accepted" : "paid_unreviewed", released_unreviewed: "paid_unreviewed", refunded: "refunded",
     }[order.status] as MonidCommissionStatus;
     return { status, order };
