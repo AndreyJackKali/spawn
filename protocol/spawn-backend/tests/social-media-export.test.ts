@@ -138,7 +138,8 @@ function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE, trackId
     "mvhd",
     u32(0, 0, 0, movieTimescale, movieDuration, 0x10000, 0x01000000, 0, 0),
     u32(...MATRIX),
-    u32(0, 0, 0, 0, 0, 0, 2),
+    // next_track_ID past every track_ID in use, as ffmpeg writes it.
+    u32(0, 0, 0, 0, 0, 0, Math.max(trackId, audio ? (audio.trackId ?? 2) : 0) + 1),
   );
   const tkhd = box(
     "tkhd",

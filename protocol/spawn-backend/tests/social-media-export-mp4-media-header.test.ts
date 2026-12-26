@@ -66,7 +66,7 @@ function mp4(videoHeaders: Buffer[] = [], audioHeaders?: Buffer[]): Uint8Array {
     "mvhd",
     u32(0, 0, 0, TIMESCALE, duration, 0x10000, 0x01000000, 0, 0),
     u32(...MATRIX),
-    u32(0, 0, 0, 0, 0, 0, 2),
+    u32(0, 0, 0, 0, 0, 0, 3),
   );
   const dinf = box("dinf", box("dref", u32(0, 1), box("url ", u32(1))));
   const tables = (entry: Buffer, chunkOffsets: number[], sampleSizes: number[]) =>

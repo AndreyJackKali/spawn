@@ -1567,6 +1567,35 @@ class Mp4Inspection {
     requireValue(timescale > 0 && ticks > 0 && ticks !== 0xffffffff);
     return { timescale, ticks };
   }
+  /** The mvhd record past its timescale and duration (ISO/IEC 14496-12):
+   * flags, the reserved fields and the six pre_defined words are defined
+   * as 0, the record is exactly 100 bytes (112 in version 1), the
+   * preferred rate plays the movie so it is positive, the preferred
+   * volume is not negative, and the matrix transforms the whole movie,
+   * so only identity measures. next_track_ID is returned for the caller
+   * to check against the track_IDs in use. */
+  private movieHeader(box: Box) {
+    const { timescale, ticks } = this.time(box, true);
+    const version = this.bytes[box.data];
+    const at = box.data + (version === 0 ? 20 : 32);
+    const identityMatrix = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
+    requireValue(
+      box.end - box.data === (version === 0 ? 100 : 112) &&
+        (this.u32(box.data) & 0xffffff) === 0 &&
+        this.view.getInt32(at) > 0 &&
+        this.view.getInt16(at + 4) >= 0 &&
+        this.view.getUint16(at + 6) === 0 &&
+        this.u32(at + 8) === 0 &&
+        this.u32(at + 12) === 0 &&
+        [0, 1, 2, 3, 4, 5].every((i) => this.u32(at + 52 + i * 4) === 0),
+    );
+    requireValue(
+      identityMatrix.every((value, i) => this.u32(at + 16 + i * 4) === value),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+    return { timescale, ticks, nextTrackId: this.u32(at + 76) };
+  }
   private table(box: Box, entrySize: number) {
     this.full(box, 8);
     // ISO/IEC 14496-12 defines no flags for the sample tables (stts,
@@ -2778,7 +2807,7 @@ class Mp4Inspection {
       }
     }
     this.meta(movie);
-    const movieTime = this.time(this.one(movie, "mvhd"), true);
+    const movieTime = this.movieHeader(this.one(movie, "mvhd"));
     const tracks = movie.filter((box) => box.type === "trak");
     requireValue(tracks.length > 0 && tracks.length <= 16);
     let video: { width: number; height: number } | undefined;
@@ -3468,6 +3497,12 @@ class Mp4Inspection {
         entry.type,
       );
     }
+    // next_track_ID (ISO/IEC 14496-12) is never zero and is larger than
+    // every track_ID in use, unless it is all ones for unknown.
+    requireValue(
+      movieTime.nextTrackId === 0xffffffff ||
+        [...trackIds].every((trackId) => movieTime.nextTrackId > trackId),
+    );
     requireValue(video && longestTrack === movieTime.ticks);
     this.occupied.sort((a, b) => a.start - b.start);
     requireValue(
