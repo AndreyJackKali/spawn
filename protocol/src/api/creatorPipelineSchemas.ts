@@ -163,17 +163,10 @@ export const creatorGenerationNode = z
   .object({
     node_id: id,
     kind: z.literal("generate_video"),
-    // A generation with no visible prompt cannot be quoted faithfully:
-    // the review request prompt must contain visible text, so a blank
-    // definition prompt would be replaced, not reviewed. The stored
-    // value is unchanged (no trim), so definition hashes are stable.
-    prompt: z
-      .string()
-      .max(4000)
-      .refine(
-        hasVisibleText,
-        "Generation prompt must contain visible text",
-      ),
+    // A definition may keep a blank prompt: the video presets start blank
+    // and a saved draft is filled in later. The review request prompt
+    // must contain visible text, so a blank prompt cannot reach generation.
+    prompt: z.string().max(4000),
     recipe_id: externalId.nullable(),
     role_id: externalId.nullable(),
     reference_artifact_id: externalId.nullable(),
