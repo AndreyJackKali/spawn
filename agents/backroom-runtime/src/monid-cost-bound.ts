@@ -63,19 +63,39 @@ export type MonidLiabilityCheck = { bounded: true; liability: MonidLiability } |
 export const monidPriceDigest = (record: Pick<MonidQualifiedEndpointRecord, 'priceInterpretation'>): string =>
   sha256Digest(canonicalJson(record.priceInterpretation));
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Count every own key matching `targetLower` (case-insensitively) anywhere inside `value`. */
+function countFieldOccurrences(value: unknown, targetLower: string, seen = new Set<object>()): number {
+  if (value === null || typeof value !== 'object') return 0;
+  if (seen.has(value)) return 0;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    let total = 0;
+    for (const item of value) total += countFieldOccurrences(item, targetLower, seen);
+    return total;
+  }
+  let total = 0;
+  for (const key of Object.keys(value)) {
+    if (key.toLowerCase() === targetLower) total += 1;
+    total += countFieldOccurrences((value as Record<string, unknown>)[key], targetLower, seen);
+  }
+  return total;
+}
+
 const PRICE_KEYS = new Set(['amount', 'default', 'per', 'type', 'unit']);
 /** A price with tiers, conditions or a differing default is not one number. */
 function flatPrice(raw: unknown): boolean {
-  if (raw === null || typeof raw !== 'object') return false;
-  const price = raw as Record<string, unknown>;
-  if (!Object.keys(price).every((key) => PRICE_KEYS.has(key))) return false;
-  const fallback = price['default'];
+  if (!isPlainObject(raw)) return false;
+  if (!Object.keys(raw).every((key) => PRICE_KEYS.has(key))) return false;
+  const fallback = raw['default'];
   if (fallback === undefined) return true;
-  if (fallback === null || typeof fallback !== 'object') return false;
-  const inner = fallback as Record<string, unknown>;
-  return Object.keys(inner).every((key) => PRICE_KEYS.has(key) && key !== 'default') &&
-    canonicalJson(inner['amount'] ?? null) === canonicalJson(price['amount'] ?? null) &&
-    canonicalJson(inner['per'] ?? null) === canonicalJson(price['per'] ?? null);
+  if (!isPlainObject(fallback)) return false;
+  return Object.keys(fallback).every((key) => PRICE_KEYS.has(key) && key !== 'default') &&
+    canonicalJson(fallback['amount'] ?? null) === canonicalJson(raw['amount'] ?? null) &&
+    canonicalJson(fallback['per'] ?? null) === canonicalJson(raw['per'] ?? null);
 }
 
 /** Worst authorized cost of this exact input, or the precise missing qualification. */
@@ -106,14 +126,17 @@ export function monidWorstCaseLiability(
   if (bound.units.limitedBy === 'endpoint') units = bound.units.maxUnits;
   if (bound.units.limitedBy === 'input') {
     const { part, field, maxUnits } = bound.units;
-    const values = input?.[part];
-    const asked = values !== undefined && Object.hasOwn(values, field) ? values[field] : undefined;
+    const values = isPlainObject(input) ? input[part] : undefined;
+    const asked = isPlainObject(values) && Object.hasOwn(values, field) ? values[field] : undefined;
     // Leaving the field out means the provider's own default, which is not bounded here.
     if (typeof asked !== 'number' || !Number.isSafeInteger(asked) || asked < 1) return no('MONID_UNIT_LIMIT_REQUIRED');
-    // The same field anywhere else could be the one the endpoint obeys.
-    const named = Object.values(input ?? {}).flatMap((item) => item !== null && typeof item === 'object' ? Object.keys(item) : [])
-      .filter((key) => key.toLowerCase() === field.toLowerCase());
-    if (named.length !== 1) return no('MONID_UNIT_LIMIT_AMBIGUOUS');
+    // The same field anywhere else (including nested objects or arrays) could be the one the endpoint obeys.
+    let matches = 0;
+    const targetLower = field.toLowerCase();
+    for (const partValue of Object.values(input as Record<string, unknown>)) {
+      matches += countFieldOccurrences(partValue, targetLower);
+    }
+    if (matches !== 1) return no('MONID_UNIT_LIMIT_AMBIGUOUS');
     if (asked > maxUnits) return no('MONID_UNIT_LIMIT_EXCEEDED');
     units = asked;
   }
