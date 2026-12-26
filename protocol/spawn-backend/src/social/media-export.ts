@@ -1867,6 +1867,54 @@ class Mp4Inspection {
     }
     requireValue(offset === length);
   }
+  /** An Opus sample entry (Opus in ISOBMFF) carries exactly one `dOps`
+   * box, the decoder's whole initialization: version, output channels,
+   * pre-skip, input rate, gain and the channel mapping family, with a
+   * stream/coupled count and one mapping byte per output channel for a
+   * nonzero family. ffmpeg writes it beside a `btrt` in every Opus track
+   * it muxes. The entry record itself is fixed too: 16-bit samples at
+   * 48000<<16, and a channel count naming the decoded channels (the
+   * streams plus the coupled ones, which for the mono/stereo family 0
+   * is the output count). A record that does not read leaves a player
+   * with audio it cannot open, however well the sample tables tile. */
+  private opus(entry: Box, children: Box[]) {
+    requireValue(
+      this.view.getUint16(entry.data + 18) === 16 &&
+        this.u32(entry.data + 24) === 48000 * 65536,
+    );
+    const config = this.one(children, "dOps");
+    requireValue(config.end - config.data >= 11);
+    const channels = this.bytes[config.data + 1];
+    const family = this.bytes[config.data + 10];
+    requireValue(this.bytes[config.data] === 0 && channels > 0);
+    let decoded = channels;
+    if (family === 0) {
+      // Family 0 is the mono/stereo layout and carries no mapping table.
+      requireValue(channels <= 2 && config.end - config.data === 11);
+    } else {
+      // Families 1 (Vorbis layout) and 255 (no layout implied) carry the
+      // table; every other family is reserved.
+      requireValue(
+        (family === 1 || family === 255) &&
+          config.end - config.data === 13 + channels,
+      );
+      // The Vorbis layout family 1 names is defined for at most 8 output
+      // channels; more have no layout a decoder can open.
+      requireValue(family !== 1 || channels <= 8);
+      const streams = this.bytes[config.data + 11];
+      const coupled = this.bytes[config.data + 12];
+      requireValue(streams > 0 && coupled <= streams);
+      // A mapping byte names a decoded channel and 255 names silence, so
+      // the streams plus the coupled ones cannot pass 255.
+      requireValue(streams + coupled <= 255);
+      decoded = streams + coupled;
+      for (let i = 0; i < channels; i++) {
+        const mapped = this.bytes[config.data + 13 + i];
+        requireValue(mapped < decoded || mapped === 255);
+      }
+    }
+    requireValue(this.view.getUint16(entry.data + 16) === decoded);
+  }
   private samples(
     stbl: Box[],
     mdhdTicks: number,
@@ -3289,6 +3337,7 @@ class Mp4Inspection {
         if (entry.type === "fLaC") this.flacConfig(details);
         if (entry.type === "ac-3" || entry.type === "ec-3")
           this.ac3Config(entry, details);
+        if (entry.type === "Opus") this.opus(entry, details);
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
