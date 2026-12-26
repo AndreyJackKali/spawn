@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "test": "node --experimental-strip-types --test tests/synthetic-service.node.test.mjs tests/synthetic-service-guards.node.test.mjs tests/preview-lifecycle.node.test.mjs"
+    "test": "node --experimental-strip-types --test tests/synthetic-service.node.test.mjs tests/synthetic-service-guards.node.test.mjs",
+    "test:ui": "node --experimental-strip-types --test tests/preview-lifecycle.node.test.mjs"
   },
   "dependencies": {
     "react": "19.3.0",
