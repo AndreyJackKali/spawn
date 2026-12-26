@@ -21,7 +21,7 @@ export const MONID_OAUTH_RESOURCE = 'https://api.monid.ai/v1' as const;
 export const MONID_WORKSPACE_HEADER = 'x-workspace-id' as const;
 /** Never a name or an email address: nothing here needs them. */
 export const MONID_OAUTH_SCOPES = ['openid', 'offline_access', 'user:org:read'] as const;
-const STATE_LASTS_MS = 600_000, REFRESH_EARLY_MS = 60_000;
+const STATE_LASTS_MS = 600_000, REFRESH_EARLY_MS = 60_000, CHECK_EVERY_MS = 300_000, LONGEST_RETRY_MS = 3_600_000;
 const NEW_WORK: readonly MonidCredentialPurpose[] = ['discover', 'inspect', 'run'], FOLLOW_UP: readonly MonidCredentialPurpose[] = ['read-run', 'stop'];
 
 export class MonidOwnerAccountError extends Error {
@@ -46,7 +46,7 @@ export interface MonidOwnerAccountPorts {
   refresh(credentialRef: string): Promise<unknown | 'revoked'>;
   /** `GET /v1/auth/workspaces` with this credential. */
   workspaces(credentialRef: string): Promise<unknown>;
-  /** Delete the stored tokens, and tell Monid when it can be told. */
+  /** Delete the stored tokens, and tell Monid when it can be told. Asked again until it succeeds, so an absent one is a success. */
   forget(credentialRef: string): Promise<void>;
   /** Send with `Authorization` added from the store. */
   send(credentialRef: string): MonidTransport;
@@ -63,7 +63,8 @@ export interface OwnerAccountView {
   /** Said in full, because Monid has no smaller OAuth permission. */
   granted: { scopes: string[]; unattended: boolean };
 }
-interface Account { ref: string; ownerId: string; subject: string; state: OwnerAccountState; workspace: { id: string; slug: string | null } | null; credentialRef: string | null; scopes: string[]; expiresAtMs: number; canRefresh: boolean }
+interface Account { ref: string; ownerId: string; subject: string; state: OwnerAccountState; workspace: { id: string; slug: string | null } | null; credentialRef: string | null; scopes: string[]; expiresAtMs: number; canRefresh: boolean;
+  /** While disconnecting: when to look again whether the paid runs are finished. */ checkAtMs?: number }
 
 export class MonidOwnerAccounts implements MonidCredentialPort {
   private readonly sql: MonidSql;
@@ -80,10 +81,29 @@ export class MonidOwnerAccounts implements MonidCredentialPort {
     sql.exec('CREATE TABLE IF NOT EXISTS monid_owner_accounts (account_ref TEXT PRIMARY KEY, owner_id TEXT NOT NULL, body TEXT NOT NULL)');
     // A removed room keeps its row: its earlier runs are still this account's.
     sql.exec('CREATE TABLE IF NOT EXISTS monid_owner_rooms (account_ref TEXT NOT NULL, room_id TEXT NOT NULL, tenant_ref TEXT NOT NULL, on_now INTEGER NOT NULL, PRIMARY KEY (account_ref, room_id))');
+    // Tokens nobody uses any more. A row goes only once the host has said that its token is deleted.
+    sql.exec('CREATE TABLE IF NOT EXISTS monid_owner_deletions (credential_ref TEXT PRIMARY KEY, tries INTEGER NOT NULL, next_ms INTEGER NOT NULL)');
   }
   private rows(query: string, ...values: Array<string | number | null>) { return Array.from(this.sql.exec(query, ...values)); }
   private find(accountRef: string): Account | undefined { const [row] = this.rows('SELECT body FROM monid_owner_accounts WHERE account_ref = ?', accountRef); return row === undefined ? undefined : JSON.parse(row['body'] as string) as Account; }
   private save(account: Account): void { this.sql.exec('INSERT INTO monid_owner_accounts VALUES (?, ?, ?) ON CONFLICT (account_ref) DO UPDATE SET body = excluded.body', account.ref, account.ownerId, JSON.stringify(account)); }
+  private using(credentialRef: string): boolean { return this.rows(`SELECT 1 FROM monid_owner_accounts WHERE json_extract(body, '$.credentialRef') = ? LIMIT 1`, credentialRef).length > 0; }
+  /** Write down that a token must go, in the same transaction that stops using it. A crash or a failed deletion then loses nothing. */
+  private retire(credentialRef: string | null): void {
+    if (credentialRef !== null) this.sql.exec('INSERT INTO monid_owner_deletions VALUES (?, 0, ?) ON CONFLICT (credential_ref) DO NOTHING', credentialRef, this.now());
+  }
+  /** Try the deletions that are due, or this one now. */
+  private async erase(only?: string | null): Promise<void> {
+    if (only === null) return;
+    const due = only === undefined ? this.rows('SELECT * FROM monid_owner_deletions WHERE next_ms <= ? ORDER BY next_ms LIMIT 100', this.now()) : this.rows('SELECT * FROM monid_owner_deletions WHERE credential_ref = ?', only);
+    for (const row of due) {
+      const credentialRef = row['credential_ref'] as string, tries = (row['tries'] as number) + 1;
+      // The host may have given the same name to a newer token.
+      const gone = this.using(credentialRef) || await this.ports.forget(credentialRef).then(() => true, () => false);
+      if (gone) this.sql.exec('DELETE FROM monid_owner_deletions WHERE credential_ref = ?', credentialRef);
+      else this.sql.exec('UPDATE monid_owner_deletions SET tries = ?, next_ms = ? WHERE credential_ref = ?', tries, this.now() + Math.min(60_000 * 2 ** Math.min(tries - 1, 10), LONGEST_RETRY_MS), credentialRef);
+    }
+  }
   /** Someone else's account reads as no account. */
   private own(principal: MonidPrincipal, accountRef: string): Account {
     const account = this.find(accountRef);
@@ -104,8 +124,8 @@ export class MonidOwnerAccounts implements MonidCredentialPort {
     for (const row of this.rows('SELECT body FROM monid_owner_accounts WHERE owner_id = ?', principal.ownerId)) {
       const left = JSON.parse(row['body'] as string) as Account;
       if (left.state !== 'choose-workspace') continue;
-      this.sql.exec('DELETE FROM monid_owner_accounts WHERE account_ref = ?', left.ref);
-      if (left.credentialRef !== null) await this.ports.forget(left.credentialRef).catch(() => {});
+      this.sql.transaction(() => { this.sql.exec('DELETE FROM monid_owner_accounts WHERE account_ref = ?', left.ref); this.retire(left.credentialRef); });
+      await this.erase(left.credentialRef);
     }
     this.sql.exec('INSERT INTO monid_owner_logins VALUES (?, ?, ?, ?, ?, ?, ?)', sha256Digest(state), principal.ownerId, principal.actorId, principal.installationId, verifier, options.reconnect ?? null, this.now() + STATE_LASTS_MS);
     const url = new URL(this.ports.client.authorizationEndpoint);
@@ -146,12 +166,14 @@ export class MonidOwnerAccounts implements MonidCredentialPort {
         if (account.subject !== grant.subject || !listed.output.some((item) => item.workspaceId === account.workspace!.id)) return refuse('MONID_OWNER_WRONG_ACCOUNT');
         old = account.credentialRef;
         this.save({ ...account, ...token, state: 'connected' });
+        this.retire(old);
         return account.ref;
       });
-      if (old !== null && old !== grant.credentialRef) await this.ports.forget(old).catch(() => {});
+      await this.erase(old);
       return { accountRef, workspaces: again === null ? listed.output : [] };
     } catch (error) {
-      await this.ports.forget(grant.credentialRef).catch(() => {});
+      this.retire(grant.credentialRef);
+      await this.erase(grant.credentialRef);
       throw error;
     }
   }
@@ -165,12 +187,13 @@ export class MonidOwnerAccounts implements MonidCredentialPort {
     if (workspace === undefined) return refuse('MONID_OWNER_WORKSPACE_UNKNOWN');
     const accountRef = `owner-acct-${sha256Digest(canonicalJson(['spawn.monid-owner-account.v1', principal.ownerId, login.subject, workspaceId])).slice(7, 47)}`;
     return this.sql.transaction(() => {
-      // Gone if two windows chose at once.
-      this.own(principal, loginRef);
+      // Read again: another window may have chosen, disconnected or signed in anew while Monid answered.
+      const current = this.own(principal, loginRef);
+      if (current.state !== 'choose-workspace' || current.credentialRef !== login.credentialRef) return refuse('MONID_OWNER_ACCOUNT_CLOSED');
       const before = this.find(accountRef);
       if (before !== undefined && before.state !== 'disconnected') return refuse('MONID_OWNER_ALREADY_CONNECTED');
       this.sql.exec('DELETE FROM monid_owner_accounts WHERE account_ref = ?', loginRef);
-      this.save({ ...login, ref: accountRef, state: 'connected', workspace: { id: workspace.workspaceId, slug: workspace.slug } });
+      this.save({ ...current, ref: accountRef, state: 'connected', workspace: { id: workspace.workspaceId, slug: workspace.slug } });
       // Coming back after a disconnect brings back no room.
       this.sql.exec('UPDATE monid_owner_rooms SET on_now = 0 WHERE account_ref = ?', accountRef);
       return this.view(principal, accountRef);
@@ -212,7 +235,12 @@ export class MonidOwnerAccounts implements MonidCredentialPort {
     if (room === undefined) return refuse('MONID_OWNER_ROOM_DENIED');
     const purposes = account.state === 'connected' && room['on_now'] === 1 ? [...NEW_WORK, ...FOLLOW_UP] : account.state === 'connected' || account.state === 'disconnecting' ? [...FOLLOW_UP] : [];
     if (!purposes.includes(request.purpose) || account.credentialRef === null) return refuse(account.state === 'connected' ? 'MONID_OWNER_ROOM_DENIED' : 'MONID_OWNER_RECONNECT_NEEDED');
-    const send = this.ports.send(account.credentialRef), workspaceId = account.workspace.id;
+    const workspaceId = account.workspace.id;
+    // Looked up when it is used: a renewal in between has deleted the token that was current here.
+    const send: MonidTransport = async (outgoing) => {
+      const credentialRef = this.find(request.accountRef)?.credentialRef ?? null;
+      return credentialRef === null ? refuse('MONID_OWNER_RECONNECT_NEEDED') : this.ports.send(credentialRef)(outgoing);
+    };
     return {
       // Rooms name the account, not the token behind it, so renewing a token changes no approval.
       credentialRef: request.credentialRef, workspaceRef: workspaceId, accountRef: account.ref, tenantRef: null, purposes,
@@ -233,15 +261,17 @@ export class MonidOwnerAccounts implements MonidCredentialPort {
       const parsed = raw === 'revoked' ? null : v.safeParse(grantSchema, raw);
       if (parsed !== null && !parsed.success) return refuse('MONID_OWNER_REFRESH_FAILED');
       const grant = parsed?.output, good = grant !== undefined && grant.subject === account.subject && !wider(grant.scopes);
-      const kept = this.sql.transaction(() => {
+      this.sql.transaction(() => {
         const current = this.find(accountRef);
+        const open = current !== undefined && current.credentialRef === used && ['connected', 'disconnecting'].includes(current.state);
         // Reconnected or disconnected meanwhile: that decision stands.
-        if (current === undefined || current.credentialRef !== used || !['connected', 'disconnecting'].includes(current.state)) return false;
-        if (!good) { this.save({ ...current, state: 'reconnect-needed' }); return false; }
-        this.save({ ...current, credentialRef: grant.credentialRef, scopes: grant.scopes, expiresAtMs: grant.expiresAtMs, canRefresh: grant.canRefresh });
-        return true;
+        if (open) this.save(good ? { ...current, credentialRef: grant.credentialRef, scopes: grant.scopes, expiresAtMs: grant.expiresAtMs, canRefresh: grant.canRefresh } : { ...current, state: 'reconnect-needed', credentialRef: null });
+        // Whichever of the two the account does not hold now is of no more use.
+        this.retire(used);
+        if (grant !== undefined) this.retire(grant.credentialRef);
       });
-      if (grant !== undefined && !kept) await this.ports.forget(grant.credentialRef).catch(() => {});
+      await this.erase(used);
+      if (grant !== undefined) await this.erase(grant.credentialRef);
     })().finally(() => { this.refreshing.delete(accountRef); });
     this.refreshing.set(accountRef, renew);
     return renew;
@@ -252,19 +282,41 @@ export class MonidOwnerAccounts implements MonidCredentialPort {
   /**
    * Stop new runs at once. The tokens stay until every paid run is finished, because
    * only they can read those runs. `now` deletes them anyway and returns what is then
-   * left open: it keeps its money held until the owner reconnects.
+   * left open: it keeps its money held until the owner reconnects. `tokenDeleted` is
+   * false while a token still exists, also when its deletion failed: `tick` tries again.
    */
-  async disconnect(principal: MonidPrincipal, accountRef: string, how: 'when-finished' | 'now'): Promise<{ state: OwnerAccountState; stillOpen: string[] }> {
+  async disconnect(principal: MonidPrincipal, accountRef: string, how: 'when-finished' | 'now'): Promise<{ state: OwnerAccountState; stillOpen: string[]; tokenDeleted: boolean }> {
     const account = this.own(principal, accountRef);
     const stillOpen = this.ports.operations.dependsOn({ accountRef }).map((item) => item.originalId), wait = how === 'when-finished' && stillOpen.length > 0 && account.credentialRef !== null;
     // With runs left open, only this same account can ever read them, so it stays reconnectable.
     const state: OwnerAccountState = wait ? 'disconnecting' : stillOpen.length > 0 ? 'reconnect-needed' : 'disconnected';
     this.sql.transaction(() => {
-      this.save({ ...account, state, ...(wait ? {} : { credentialRef: null }) });
+      this.save({ ...account, state, ...(wait ? { checkAtMs: this.now() + CHECK_EVERY_MS } : { credentialRef: null }) });
       this.sql.exec('UPDATE monid_owner_rooms SET on_now = 0 WHERE account_ref = ?', accountRef);
+      if (!wait) this.retire(account.credentialRef);
     });
-    if (!wait && account.credentialRef !== null) await this.ports.forget(account.credentialRef);
-    return { state, stillOpen };
+    if (wait) return { state, stillOpen, tokenDeleted: false };
+    await this.erase(account.credentialRef);
+    return { state, stillOpen, tokenDeleted: account.credentialRef === null || this.rows('SELECT 1 FROM monid_owner_deletions WHERE credential_ref = ?', account.credentialRef).length === 0 };
+  }
+
+  /** For the host's alarm: close accounts whose paid runs are finished, and try again to delete tokens. */
+  async tick(): Promise<void> {
+    for (const row of this.rows(`SELECT body FROM monid_owner_accounts WHERE json_extract(body, '$.state') = 'disconnecting'`)) {
+      const account = JSON.parse(row['body'] as string) as Account;
+      if (this.now() < (account.checkAtMs ?? 0)) continue;
+      this.sql.transaction(() => {
+        const done = this.ports.operations.dependsOn({ accountRef: account.ref }).length === 0;
+        this.save({ ...account, ...(done ? { state: 'disconnected', credentialRef: null } : { checkAtMs: this.now() + CHECK_EVERY_MS }) });
+        if (done) this.retire(account.credentialRef);
+      });
+    }
+    await this.erase();
+  }
+  /** When `tick` next has something to do. Null when nothing is left. */
+  nextWakeMs(): number | null {
+    const [row] = this.rows(`SELECT MIN(at) AS at FROM (SELECT next_ms AS at FROM monid_owner_deletions UNION ALL SELECT COALESCE(json_extract(body, '$.checkAtMs'), 0) FROM monid_owner_accounts WHERE json_extract(body, '$.state') = 'disconnecting')`);
+    return row!['at'] as number | null;
   }
 }
 
