@@ -374,13 +374,49 @@ export class BullServiceRegistry {
     return hire.data;
   }
 
+  // The indexed columns are the selection slot and the address save()
+  // upserts by: a retained body naming a different hire, buyer, or work
+  // order than its row is corrupt, however well-shaped, and must never
+  // be read or saved over the other hire's row. The one legitimate
+  // divergence is the cancelled slot rewrite in select(), which moves
+  // only the work_order column to "cancelled/<hire_id>" and only for a
+  // cancelled, unfunded hire: a live or funded body in that freed slot
+  // is the same disagreement, not the retained hire select() rewrote.
+  private decodeRow(row: {
+    id: string;
+    owner: string;
+    project: string;
+    work_order: string;
+    body: string;
+  }) {
+    const hire = this.decode(row.body);
+    assert(
+      hire.hire_id === row.id &&
+        hire.buyer_owner === row.owner &&
+        hire.buyer_project === row.project &&
+        (hire.work_order_id === row.work_order ||
+          (row.work_order === "cancelled/" + hire.hire_id &&
+            hire.cancelled &&
+            !hire.funded_order_id)),
+      "BULL_HIRE_CORRUPT",
+      500,
+    );
+    return hire;
+  }
+
   private lookup(id: string) {
-    const row = rows<{ body: string }>(
+    const row = rows<{
+      id: string;
+      owner: string;
+      project: string;
+      work_order: string;
+      body: string;
+    }>(
       this.sql,
-      "SELECT body FROM bull_service_hires WHERE id=?",
+      "SELECT id,owner,project,work_order,body FROM bull_service_hires WHERE id=?",
       id,
     )[0];
-    return row ? this.decode(row.body) : null;
+    return row ? this.decodeRow(row) : null;
   }
   private save(hire: Hire) {
     this.sql.exec(
@@ -395,15 +431,21 @@ export class BullServiceRegistry {
   select(buyer: BullBuyer, selection: Selection) {
     return this.tx(() => {
       const requested = this.authorizeOrigin(buyer, selection);
-      const prior = rows<{ body: string }>(
+      const prior = rows<{
+        id: string;
+        owner: string;
+        project: string;
+        work_order: string;
+        body: string;
+      }>(
         this.sql,
-        "SELECT body FROM bull_service_hires WHERE owner=? AND project=? AND work_order=?",
+        "SELECT id,owner,project,work_order,body FROM bull_service_hires WHERE owner=? AND project=? AND work_order=?",
         buyer.owner_id,
         buyer.project_id,
         selection.work_order_id,
       )[0];
       if (prior) {
-        const hire = this.decode(prior.body);
+        const hire = this.decodeRow(prior);
         assert(
           hire.origin_room_id === selection.origin_room_id,
           "BULL_HIRE_SELECTION_CONFLICT",
