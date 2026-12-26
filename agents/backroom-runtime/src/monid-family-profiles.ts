@@ -1,5 +1,6 @@
 import * as v from 'valibot';
 import resultsJson from '../../../backrooms/catalogue/tool-profiles/results.v1.json' with { type: 'json' };
+import stage from '../../../backrooms/catalogue/tool-profiles/stage.v1.json' with { type: 'json' };
 import visual from '../../../backrooms/catalogue/tool-profiles/visual.v1.json' with { type: 'json' };
 import type { MonidArtifactClaim, MonidOutputContract, MonidOutputReading } from './monid-evidence.ts';
 import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts';
@@ -16,7 +17,7 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
  */
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
-const FAMILIES = [visual] as unknown as readonly FamilyFile[];
+const FAMILIES = [visual, stage] as unknown as readonly FamilyFile[];
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));
@@ -25,6 +26,8 @@ const link = v.pipe(v.string(), v.maxLength(8192), v.regex(/^https:\/\//));
 const name = v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9-]{0,63}$/));
 const many = <T extends v.GenericSchema>(item: T, most = 500) => v.pipe(v.array(item), v.maxLength(most));
 const whole = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const instant = v.pipe(v.string(), v.isoTimestamp());
+const day = v.pipe(v.string(), v.isoDate());
 const sure = v.picklist(['seen', 'estimated', 'unclear']);
 
 /** What the host knows about the request. The answer is checked against it, not trusted about it. */
@@ -33,6 +36,7 @@ export interface StageToolContext {
   given: readonly string[];
   /** Largest file this stage keeps. */
   maxFileBytes: number;
+  nowMs: number;
 }
 interface Read { value: unknown; empty: boolean; limitations: string[]; files: MonidArtifactClaim[] }
 type Reader = (output: any, rules: ReadonlySet<string>, context: StageToolContext, capability: string) => Read | string;
@@ -41,8 +45,17 @@ const plain = (value: unknown, empty: boolean, limitations: string[] = []): Read
 const FILE_TYPES: Record<string, readonly string[]> = {
   'image.create': ['image/png', 'image/jpeg', 'image/webp', 'image/tiff', 'image/svg+xml'], 'image.edit': ['image/png', 'image/jpeg', 'image/webp', 'image/tiff', 'image/svg+xml'],
   'video.assemble': ['video/mp4', 'video/webm'], 'map.render': ['image/png', 'image/svg+xml', 'application/pdf'],
+  'audio.produce': ['audio/wav', 'audio/flac', 'audio/mpeg', 'audio/midi'],
 };
 const LOSSLESS = ['image/png', 'image/tiff'];
+
+const DAY_MS = 86_400_000;
+/** A page cannot have been seen in the future, and an old look must not pass for a new one. */
+function seenProblem(times: readonly string[], rules: ReadonlySet<string>, nowMs: number): string | null {
+  const at = times.map((time) => Date.parse(time));
+  if (at.some((time) => time > nowMs + 60_000)) return 'SEEN_IN_THE_FUTURE';
+  return rules.has('seen-today') && at.some((time) => time < nowMs - DAY_MS) ? 'SEEN_TOO_LONG_AGO' : null;
+}
 
 const RESULTS: Record<string, { schema: v.GenericSchema; read: Reader }> = {
   marks: {
@@ -60,6 +73,53 @@ const RESULTS: Record<string, { schema: v.GenericSchema; read: Reader }> = {
       if ([...assets].some((asset) => !given.includes(asset))) return 'NOT_ABOUT_OUR_FILE';
       if (rules.has('compares') && assets.size < 2) return 'COMPARES_FEWER_THAN_TWO';
       return plain(output, output.observations.length === 0, unsure(output.observations, 'observation'));
+    },
+  },
+  transcript: {
+    schema: v.strictObject({ asset: digest, lines: many(v.strictObject({ where: line, says: v.pipe(v.string(), v.maxLength(2000)), certainty: sure }), 5000) }),
+    read(output, _rules, { given }) {
+      if (!given.includes(output.asset)) return 'NOT_ABOUT_OUR_FILE';
+      return plain(output, output.lines.length === 0, unsure(output.lines, 'line'));
+    },
+  },
+  matches: {
+    schema: v.strictObject({ asset: digest, candidates: many(v.strictObject({ id: line, catalogue: line, title: line, clue: line }), 50) }),
+    read(output, _rules, { given }) {
+      if (!given.includes(output.asset)) return 'NOT_ABOUT_OUR_FILE';
+      if (new Set(output.candidates.map((item: { id: string; catalogue: string }) => `${item.catalogue}\n${item.id}`)).size !== output.candidates.length) return 'CANDIDATE_LISTED_TWICE';
+      return plain(output, output.candidates.length === 0, output.candidates.length > 1 ? [`${output.candidates.length} candidates remain. None is confirmed.`] : ['The candidate is not confirmed.']);
+    },
+  },
+  sources: {
+    schema: v.strictObject({ items: many(v.strictObject({
+      url: link, title: line, publisher: line, published_on: v.nullable(day), about_on: v.nullable(day), seen_at: instant, quote: line, stands: v.picklist(['supports', 'disputes', 'context']),
+      price: v.nullable(v.strictObject({ minor: v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]{0,14})$/)), currency: v.pipe(v.string(), v.regex(/^[A-Z]{3}$/)), unit: line, on: day })),
+    }), 200) }),
+    read(output, rules, { nowMs }) {
+      const items = output.items as Array<{ url: string; publisher: string; published_on: string | null; seen_at: string; stands: string; price: unknown }>;
+      const late = seenProblem(items.map((item) => item.seen_at), rules, nowMs);
+      if (late !== null) return late;
+      if (new Set(items.map((item) => item.url)).size !== items.length) return 'SOURCE_LISTED_TWICE';
+      if (rules.has('dated') && items.some((item) => item.published_on === null)) return 'SOURCE_NOT_DATED';
+      if (rules.has('two-publishers') && items.length > 0 && new Set(items.map((item) => item.publisher.toLowerCase())).size < 2) return 'ONLY_ONE_PUBLISHER';
+      if (rules.has('priced') && items.some((item) => item.price === null)) return 'PRICE_MISSING';
+      const undated = items.filter((item) => item.published_on === null).length, against = items.filter((item) => item.stands === 'disputes').length;
+      return plain(output, items.length === 0, [...(undated > 0 ? [`${undated} of ${items.length} sources have no date.`] : []), ...(against > 0 ? [`${against} of ${items.length} sources disagree.`] : [])]);
+    },
+  },
+  record: {
+    schema: v.strictObject({
+      records: many(v.strictObject({ url: link, title: line, issuer: line, issued_on: v.nullable(day), version: v.nullable(line), fetched_at: instant, passages: v.pipe(many(v.strictObject({ where: line, quote: line }), 200), v.minLength(1)) }), 100),
+      not_found: many(line, 100),
+    }),
+    read(output, rules, { nowMs }) {
+      const records = output.records as Array<{ url: string; issued_on: string | null; version: string | null; fetched_at: string }>;
+      const late = seenProblem(records.map((item) => item.fetched_at), rules, nowMs);
+      if (late !== null) return late;
+      if (rules.has('dated') && records.some((item) => item.issued_on === null)) return 'RECORD_NOT_DATED';
+      if (rules.has('versioned') && records.some((item) => item.version === null)) return 'VERSION_MISSING';
+      // Looking for something and not finding it is part of the answer.
+      return plain(output, records.length === 0, output.not_found.map((item: string) => `Not found: ${item}`));
     },
   },
   made: {

@@ -18,12 +18,15 @@ Stages for a person, for the room's own agent or for another Backroom are in the
 | Family | Issue | Tool stages |
 | --- | --- | ---: |
 | Film and visual art | [#1139](https://github.com/Spawn-Backrooms/spawn/issues/1139) | 24 |
+| Writing and music | [#1140](https://github.com/Spawn-Backrooms/spawn/issues/1140) | 13 |
 
 ## What the readers enforce
 
 - The answer is about files this stage sent, matched by exact bytes.
 - Estimates and unclear parts are counted and shown with the result.
 - A file whose terms forbid a copy is a stated gap.
+- A page has a publisher, a quote and the time it was seen. It cannot have been seen in the future.
+- Sources that disagree, records that were not found and several possible matches are shown with the result.
 - "I could not do it" is an answer, not a result. It cannot be accepted.
 - Each stage's own rules, such as two versions to choose from, a mask, a scale or a credit.
 

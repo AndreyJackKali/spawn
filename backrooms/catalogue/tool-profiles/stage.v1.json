@@ -1,0 +1,31 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M20",
+  "district": "stage",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "BEND-19": "sha256:725fe4ddcc9bb3e6e742424cba0f533b8b47b029fb128be2f8c8b91b8b3f24c3",
+    "CURFEW-23": "sha256:a7e48ad87c74c7213baa74a9c06c5cca0a3d37daeb11bf00acf76603e4c96979",
+    "EARWORM-20": "sha256:f16a3c16716e2c23c2173a1147c773f0eb00cc1b62c630e069622958d78691ab",
+    "FLYPOST-22": "sha256:99b69463caa3765aebc17dddc908385164a4571a16bf7fd7cb7c7669ff99ce44",
+    "FOURTRACK-17": "sha256:1e89bd010a20ba6f741bea58df19da7752eb940b46954cb2d7b281a801c8311c",
+    "HOTMIC-15": "sha256:5770f64515609344abad47c60898d1fb251b557f4746bbfd4f43872477376808",
+    "NEEDLEDROP-18": "sha256:3e7a3ddbcca7c5eca5892444c9256ef4be41b33ada68d1c201487d75cdf8b6f3",
+    "SPLITSHEET-24": "sha256:14811444c60c946bbd7c56f43821988ab0a99920d7f9bf85b577d2883e6c4373"
+  },
+  "stages": {
+    "BEND-19/step-02": { "gives": "The learner's recorded phrase, if they agreed.", "rules": [], "reviewer_checks": ["Does each note sit at the right beat of the reference pulse?"], "not_shown": "Whether the phrase was played well." },
+    "BEND-19/step-03": { "gives": "The two takes and the chosen goal.", "rules": [], "reviewer_checks": ["Is only the chosen change described?", "Can the learner hear it at the marked time?"], "not_shown": "Which take the learner should keep." },
+    "CURFEW-23/step-01": { "gives": "The venue, the date and the documents the organizer may share.", "rules": ["dated"], "reviewer_checks": ["Is every stop time quoted with its document?", "Are conflicting times kept side by side?"], "not_shown": "Which stop time is binding. The organizer decides." },
+    "EARWORM-20/step-02": { "gives": "The short fragment, and nothing else about the listener.", "rules": [], "reviewer_checks": ["Does each candidate name the catalogue and the feature that matches?"], "not_shown": "That the recording is identified." },
+    "EARWORM-20/step-03": { "gives": "The candidate titles.", "rules": [], "reviewer_checks": ["Is there evidence for each leading candidate?", "Are ties shown as ties?"], "not_shown": "Which one the listener heard." },
+    "FLYPOST-22/step-01": { "gives": "The place and the dates. Not the person's taste or name.", "rules": ["dated", "seen-today"], "reviewer_checks": ["Is each listing from the organizer or the venue?"], "not_shown": "That the show will go ahead." },
+    "FLYPOST-22/step-02": { "gives": "The listed shows.", "rules": ["seen-today"], "reviewer_checks": ["Is each date, venue and cancellation quoted?", "Is a missing notice shown as missing?"], "not_shown": "Changes made after the page was fetched." },
+    "FOURTRACK-17/step-02": { "gives": "The cleared melody, tempo and form.", "rules": ["from-source", "several"], "reviewer_checks": ["Are there two arrangements with separate stems?", "Is the melody unchanged?"], "not_shown": "Whether the result is free of other people's music." },
+    "FOURTRACK-17/step-03": { "gives": "The two arrangements and the session notes.", "rules": ["from-source"], "reviewer_checks": ["Does each section start where the notes say?"], "not_shown": "Which arrangement the composer wants." },
+    "HOTMIC-15/step-03": { "gives": "The take, if every performer agreed.", "rules": [], "reviewer_checks": ["Are both the script and the take kept?", "Is each unclear line marked?"], "not_shown": "How a line should be meant." },
+    "NEEDLEDROP-18/step-01": { "gives": "The cleared tracks.", "rules": [], "reviewer_checks": ["Are tempo and entry point given for each track?"], "not_shown": "Whether the climb works in a room." },
+    "NEEDLEDROP-18/step-02": { "gives": "The chosen tracks.", "rules": [], "reviewer_checks": ["Does each cue fall on the beat?"], "not_shown": "How the transition feels when mixed." },
+    "SPLITSHEET-24/step-01": { "gives": "The recording identifier and the claims, without restricted documents.", "rules": ["dated"], "reviewer_checks": ["Does each credit point to a dated document?", "Is a missing document listed as missing?"], "not_shown": "Who is owed money. A credit is not a legal decision." }
+  }
+}

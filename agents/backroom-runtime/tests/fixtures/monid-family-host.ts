@@ -6,6 +6,7 @@ import { INPUT, PLACE, toolHost, type ToolHost } from './monid-tool-host.ts';
 
 export const GIVEN = [D('1'), D('2')];
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), MP4 = Uint8Array.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
+const now = () => new Date().toISOString(), ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 export const RUN_ID = '01JGX222222222222222222222';
 const file = (name: string, type: string, over: Record<string, unknown> = {}) => ({ name, url: `https://files.example.com/${name}?signature=x`, type, scale: '1:10', licence: 'Ours to use', may_keep: true, ...over });
 
@@ -15,8 +16,13 @@ export function goodAnswer(key: string): any {
   switch (result) {
     case 'marks': return { asset: GIVEN[0], duration_ms: 180_000, marks: [{ at_ms: 12_400, says: 'Snare enters', certainty: 'seen' }, { at_ms: 61_000, says: 'Chorus', certainty: 'estimated' }] };
     case 'seen': return { observations: GIVEN.map((asset) => ({ asset, where: 'upper left', says: 'A printed mark, partly worn', certainty: 'unclear' })) };
+    case 'transcript': return { asset: GIVEN[0], lines: [{ where: '0:12', says: 'I said I was sorry.', certainty: 'seen' }, { where: '0:15', says: '', certainty: 'unclear' }] };
+    case 'matches': return { asset: GIVEN[0], candidates: [{ id: 'INV-1', catalogue: 'Invented catalogue', title: 'Low Tide', clue: 'Same falling third' }, { id: 'INV-2', catalogue: 'Invented catalogue', title: 'High Tide', clue: 'Same rhythm' }] };
+    case 'sources': return { items: ['Harbour Gazette', 'City archive'].map((publisher, index) => ({ url: `https://example.com/${index}`, title: 'The crane', publisher, published_on: '2026-01-05', about_on: null, seen_at: now(), quote: 'The crane moved in March.', stands: index === 0 ? 'supports' : 'disputes',
+      price: rules.includes('priced') ? { minor: '1250', currency: 'EUR', unit: 'each', on: '2026-01-05' } : null })) };
+    case 'record': return { records: [{ url: 'https://example.com/notice', title: 'Notice 12', issuer: 'Harbour office', issued_on: '2026-01-05', version: 'Edition 2', fetched_at: now(), passages: [{ where: 'Section 3', quote: 'Works end at 22:30.' }] }], not_found: ['Notice 11'] };
     case 'made': {
-      const type = stage.capability === 'video.assemble' ? 'video/mp4' : 'image/png';
+      const type = stage.capability === 'video.assemble' ? 'video/mp4' : stage.capability === 'audio.produce' ? 'audio/wav' : 'image/png';
       return { made_from: [GIVEN[0]], settings: { strength: '40%' }, credit: ['Terrain: invented survey, CC-BY 4.0'], changed: ['Marked area only'], files: [file('first', type), file(rules.includes('mask') ? 'mask' : 'second', type)] };
     }
     default: throw new Error(`no sample for ${result}`);
@@ -28,12 +34,21 @@ export function badAnswers(key: string): Array<[string, any]> {
   const rows: Array<[string, any]> = [['TOOL_COULD_NOT_DO_IT', { could_not: 'The model refused the input.' }], ['RESULT_HAS_ANOTHER_SHAPE', { error: 'upstream' }], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.approved = true; })]];
   if (result === 'marks') rows.push(['NOT_ABOUT_OUR_FILE', change((a) => { a.asset = D('9'); })], ['MARKS_OUT_OF_ORDER', change((a) => { a.marks.reverse(); })], ['MARKS_OUT_OF_ORDER', change((a) => { a.duration_ms = 1000; })]);
   if (result === 'seen') rows.push(['NOT_ABOUT_OUR_FILE', change((a) => { a.observations[0].asset = D('9'); })]);
+  if (result === 'transcript' || result === 'matches') rows.push(['NOT_ABOUT_OUR_FILE', change((a) => { a.asset = D('9'); })]);
+  if (result === 'matches') rows.push(['CANDIDATE_LISTED_TWICE', change((a) => { a.candidates[1] = a.candidates[0]; })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.candidates[0].confirmed = true; })]);
+  if (result === 'sources') rows.push(['SEEN_IN_THE_FUTURE', change((a) => { a.items[0].seen_at = ago(-2); })], ['SOURCE_LISTED_TWICE', change((a) => { a.items[1].url = a.items[0].url; })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.items[0].quote = ''; })]);
+  if (result === 'record') rows.push(['SEEN_IN_THE_FUTURE', change((a) => { a.records[0].fetched_at = ago(-2); })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.records[0].passages = []; })]);
   if (result === 'made') rows.push(['NOT_MADE_FROM_OUR_FILE', change((a) => { a.made_from.push(D('9')); })], ['FILE_NAMED_TWICE', change((a) => { a.files[1].name = a.files[0].name; })], ['WRONG_FILE_TYPE', change((a) => { a.files[0].type = 'text/html'; })],
     ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.files = []; })], ['RESULT_HAS_ANOTHER_SHAPE', change((a) => { a.files[0].url = 'http://files.example.com/a'; })]);
   const byRule: Record<string, [string, (answer: any) => void]> = {
     compares: ['COMPARES_FEWER_THAN_TWO', (a) => { a.observations.pop(); }], 'from-source': ['SOURCE_NOT_NAMED', (a) => { a.made_from = []; }], several: ['ONLY_ONE_FILE', (a) => { a.files.pop(); }],
     lossless: ['WRONG_FILE_TYPE', (a) => { a.files[0].type = 'image/jpeg'; }], mask: ['MASK_MISSING', (a) => { a.files[1].name = 'second'; }], scale: ['SCALE_MISSING', (a) => { a.files[1].scale = null; }], attribution: ['CREDIT_MISSING', (a) => { a.credit = []; }],
   };
+  const dated = (a: any) => { if (a.items) a.items[0].published_on = null; else a.records[0].issued_on = null; };
+  Object.assign(byRule, {
+    dated: [result === 'record' ? 'RECORD_NOT_DATED' : 'SOURCE_NOT_DATED', dated], 'seen-today': ['SEEN_TOO_LONG_AGO', (a: any) => { if (a.items) a.items[0].seen_at = ago(25); else a.records[0].fetched_at = ago(25); }],
+    'two-publishers': ['ONLY_ONE_PUBLISHER', (a: any) => { a.items[1].publisher = a.items[0].publisher.toUpperCase(); }], priced: ['PRICE_MISSING', (a: any) => { a.items[1].price = null; }], versioned: ['VERSION_MISSING', (a: any) => { a.records[0].version = null; }],
+  });
   for (const rule of rules) { const [problem, edit] = byRule[rule] ?? (() => { throw new Error(`no way to break ${rule}`); })(); rows.push([problem, change(edit)]); }
   return rows;
 }
@@ -45,7 +60,7 @@ export const answering = (output: unknown, status = 'COMPLETED') => () => ({ sta
 export async function onStage(key: string, output: any = goodAnswer(key), change: (h: ToolHost) => void = () => {}): Promise<FamilyBench> {
   const { stage } = stageToolWork.get(key)!;
   const h = await toolHost(undefined, 'native', stage.effects.at(-1) as MonidEffectClass);
-  h.contract = stageOutputContract(key, { given: GIVEN, maxFileBytes: 1000 })!;
+  h.contract = stageOutputContract(key, { given: GIVEN, maxFileBytes: 1000, nowMs: h.w.now })!;
   h.capability = stage.capability!;
   for (const item of output?.files ?? []) h.files.set(item.url, { type: item.type, bytes: item.type === 'video/mp4' ? MP4 : PNG });
   h.w.response = answering(output);

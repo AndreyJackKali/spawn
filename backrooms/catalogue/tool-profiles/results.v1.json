@@ -7,13 +7,23 @@
     "image.create": "made",
     "image.edit": "made",
     "video.assemble": "made",
-    "map.render": "made"
+    "map.render": "made",
+    "audio.produce": "made",
+    "audio.transcribe": "transcript",
+    "music.identify": "matches",
+    "evidence.search": "sources",
+    "evidence.retrieve": "record"
   },
   "results": {
-    "marks": { "label": "Moments in a supplied recording, each at its time.", "rules": {} },
+    "marks": {
+      "label": "Moments in a supplied recording, each at its time.",
+      "rules": {}
+    },
     "seen": {
       "label": "What supplied images show, with how sure the tool is.",
-      "rules": { "compares": "Speaks about at least two of the supplied images." }
+      "rules": {
+        "compares": "Speaks about at least two of the supplied images."
+      }
     },
     "made": {
       "label": "New files, and which supplied files they came from.",
@@ -24,6 +34,31 @@
         "mask": "Gives the mask of what it changed as its own file.",
         "scale": "States the scale of each file.",
         "attribution": "Names who must be credited for the data used."
+      }
+    },
+    "transcript": {
+      "label": "The words or notes in a supplied file, each at its place.",
+      "rules": {}
+    },
+    "matches": {
+      "label": "Candidates for a supplied fragment. Never a confirmed answer.",
+      "rules": {}
+    },
+    "sources": {
+      "label": "Public pages, each with its publisher, a quote and when it was seen.",
+      "rules": {
+        "dated": "Every page says when it was published.",
+        "two-publishers": "Comes from at least two publishers.",
+        "seen-today": "Every page was seen in the last 24 hours.",
+        "priced": "Every page gives a price with its currency, unit and date."
+      }
+    },
+    "record": {
+      "label": "Named documents, each with its issuer and the exact passages.",
+      "rules": {
+        "dated": "Every document says when it was issued.",
+        "seen-today": "Every document was fetched in the last 24 hours.",
+        "versioned": "Every document names its version or edition."
       }
     }
   }

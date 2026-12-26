@@ -13,10 +13,10 @@ test('every written result and rule has a reader, and every profile a live stage
   assert.deepEqual([...READER_RESULTS].sort(), Object.keys(toolResults.results).sort());
   for (const [key, work] of stageToolWork) {
     assert.ok(work.stage.provided_by === 'tool' && work.result in toolResults.results, key);
-    const { acceptance } = stageOutputContract(key, { given: GIVEN, maxFileBytes: 1 })!;
+    const { acceptance } = stageOutputContract(key, { given: GIVEN, maxFileBytes: 1, nowMs: 0 })!;
     assert.ok(acceptance.startsWith(work.acceptance) && acceptance.includes(work.reviewer_checks[0]!) && acceptance.endsWith(work.not_shown), key);
   }
-  assert.equal(stageOutputContract('ATLAS-00/step-09', { given: [], maxFileBytes: 1 }), undefined);
+  assert.equal(stageOutputContract('ATLAS-00/step-09', { given: [], maxFileBytes: 1, nowMs: 0 }), undefined);
 });
 
 for (const packet of packets) {
@@ -77,6 +77,15 @@ test('M19: guesses about a picture are counted as guesses', async () => {
   assert.deepEqual(b.h.evidence.load(b.id)!.reading.limitations, ['2 of 2 observations are estimated or unclear.']);
   const none = await onStage('GHOSTBOX-67/step-02', { observations: [] });
   assert.equal(none.h.evidence.load(none.id)!.reading.empty, true);
+});
+
+test('M20: conflicting stop times, ties and missing papers stay visible', async () => {
+  const limits = async (key: string, change: (answer: any) => void = () => {}) => { const answer = goodAnswer(key); change(answer); const b = await onStage(key, answer); return b.h.evidence.load(b.id)!.reading; };
+  assert.deepEqual((await limits('SPLITSHEET-24/step-01')).limitations, ['Not found: Notice 11']);
+  assert.deepEqual((await limits('EARWORM-20/step-02')).limitations, ['2 candidates remain. None is confirmed.']);
+  assert.deepEqual((await limits('EARWORM-20/step-02', (answer) => { answer.candidates.pop(); })).limitations, ['The candidate is not confirmed.'], 'one match is still a guess');
+  assert.deepEqual((await limits('FLYPOST-22/step-01')).limitations, ['1 of 2 sources disagree.']);
+  assert.equal((await limits('FLYPOST-22/step-02', (answer) => { answer.records = []; })).empty, true);
 });
 
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
