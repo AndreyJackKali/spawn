@@ -9,6 +9,8 @@ import { realpathSync } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ENVELOPE as ROOM_ENVELOPE, SHAPES } from "../protocol/spawn-backend/src/lattice-build.mjs";
+import { sceneBounds } from "./glb-bounds.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -19,25 +21,9 @@ export const MIN_PREVIEW_WIDTH = 640;
 export const MAX_PART_TRIS = 10_000;
 export const MAX_ROOM_TRIS = 30_000;
 
-export const ENVELOPE = {
-  half_x: 8.64,
-  half_z: 6.54,
-  max_y: 5.7,
-  // Entrance lane, same values and rule as LATTICE_ENVELOPE in
-  // protocol/spawn-backend/src/lattice-bridge.ts.
-  entrance_half_x: 1.58,
-  entrance_front_z: 3.88,
-  entrance_bottom_below: 3.5,
-  entrance_top_above: 0.065,
-  max_dimension: 12,
-};
-
-export const LATTICE_SHAPES = new Set([
-  "box", "metal", "sphere", "cylinder", "ring", "halo", "neon", "orb", "pillar", "lamp",
-  "tree", "planter", "palm", "sofa", "stool", "table", "shelves", "screen", "terminal",
-  "speaker", "rug", "arch", "arcade", "fountain", "sculpture", "aquarium", "console",
-  "bench", "desk", "light", "tile", "cone",
-]);
+// Same envelope and stock pieces as the server. A proposed prop may be at most 12 m long.
+export const ENVELOPE = { ...ROOM_ENVELOPE, max_dimension: 12 };
+export const LATTICE_SHAPES = new Set(SHAPES);
 
 export const ALLOWED_LICENSES = new Set(["CC0-1.0", "MIT", "Apache-2.0", "Original"]);
 export const ALLOWED_TARGET_KINDS = new Set(["platform_room", "community_room", "shared_catalog"]);
@@ -155,6 +141,7 @@ export function inspectGlb(buffer) {
 
   let offset = 12;
   let gltf = null;
+  let bin = new Uint8Array(0);
   while (offset < buffer.byteLength) {
     if (offset + 8 > buffer.byteLength) throw new Error("truncated GLB chunk header");
     const chunkLength = buffer.readUInt32LE(offset);
@@ -165,7 +152,7 @@ export function inspectGlb(buffer) {
       if (gltf !== null) throw new Error("duplicate JSON chunk in GLB");
       const text = utf8.decode(buffer.subarray(offset, offset + chunkLength));
       gltf = parseStrictJson(text);
-    }
+    } else if (chunkType === 0x004e4942) bin = buffer.subarray(offset, offset + chunkLength);
     offset += chunkLength;
   }
   if (!gltf || typeof gltf !== "object") throw new Error("GLB is missing JSON chunk");
@@ -222,9 +209,6 @@ export function inspectGlb(buffer) {
   const accessors = Array.isArray(gltf.accessors) ? gltf.accessors : [];
   const meshes = Array.isArray(gltf.meshes) ? gltf.meshes : [];
   let tris = 0;
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  let hasBounds = false;
 
   for (const mesh of meshes) {
     for (const prim of Array.isArray(mesh?.primitives) ? mesh.primitives : []) {
@@ -236,18 +220,11 @@ export function inspectGlb(buffer) {
         : pos?.count ?? 0;
       if (mode === 4) tris += Math.floor(count / 3);
       else if (mode === 5 || mode === 6) tris += Math.max(0, count - 2);
-      if (pos && Array.isArray(pos.min) && pos.min.length === 3 && Array.isArray(pos.max) && pos.max.length === 3) {
-        hasBounds = true;
-        for (let axis = 0; axis < 3; axis++) {
-          if (pos.min[axis] < min[axis]) min[axis] = pos.min[axis];
-          if (pos.max[axis] > max[axis]) max[axis] = pos.max[axis];
-        }
-      }
     }
   }
 
-  const sizeM = hasBounds ? [max[0] - min[0], max[1] - min[1], max[2] - min[2]] : [0, 0, 0];
-  return { tris, size_m: sizeM, min: hasBounds ? min : [0, 0, 0], max: hasBounds ? max : [0, 0, 0], meshes: meshes.length };
+  const { min, max } = sceneBounds(gltf, bin) ?? { min: [0, 0, 0], max: [0, 0, 0] };
+  return { tris, size_m: max.map((n, axis) => n - min[axis]), min, max, meshes: meshes.length };
 }
 
 /** Pure-Node PNG/JPEG header parser returning { format, width, height }. */
