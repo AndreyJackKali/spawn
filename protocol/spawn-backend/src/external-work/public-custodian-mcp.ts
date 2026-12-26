@@ -1,6 +1,6 @@
 import { OAuthError } from "@cloudflare/workers-oauth-provider";
 import { z } from "zod";
-import { assert, hash } from "../common";
+import { assert, hasVisibleLabel, hash } from "../common";
 import { capabilityQuerySchema } from "../core/capability-directory";
 import { backroomManifestSchema } from "../core/platform-room-seed-manifest";
 import { portfolioLimit } from "../core/portfolio-ledger";
@@ -24,7 +24,9 @@ const publicCapabilityPage = z.strictObject({
     room_id: custodianRoomId,
     // capabilityItem publishes a name of at most 100 characters; 200
     // UTF-16 units is that cap only when every character is astral.
-    name: z.string().min(1).max(200).refine((name) => Array.from(name).length <= 100),
+    name: z.string().min(1).max(200)
+      .refine((name) => Array.from(name).length <= 100)
+      .refine(hasVisibleLabel),
     manifest_sha256: manifest.manifest_sha256.nullable(),
     campus_id: manifest.campus_id.nullable(),
     archetype: manifest.archetype.nullable(),
