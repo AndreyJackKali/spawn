@@ -35,7 +35,7 @@ async function readLobby(rows: { id: string; kind: string; body: object }[]) {
       { id: "backrooms_main" },
       {
         sql,
-        transaction: (fn) => fn(),
+        transaction: <T,>(fn: () => T): T => fn(),
         configuration: undefined,
         readOwned: async () => null,
         readPlatform: async () => [],
