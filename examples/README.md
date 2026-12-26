@@ -27,3 +27,13 @@ The knowledge release preview is a synthetic receiving UI: load fixture options,
 ```
 
 Running the UI itself needs `npm install` first, then `npm run dev`. [Run the preview](knowledge-release-preview/README.md)
+
+## See every room tool state
+
+One page with what a room shows while a tool is suggested, running, reviewed, stopped or lost. All data is invented and nothing is called (Node.js 24 or newer):
+
+```sh
+(cd examples/room-tool-view && npm run build)
+```
+
+Open `examples/room-tool-view/dist/index.html`. [About the example](room-tool-view/README.md)

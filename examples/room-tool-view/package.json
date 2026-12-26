@@ -1,0 +1,13 @@
+{
+  "name": "spawn-room-tool-view",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/render.test.mjs"
+  }
+}
