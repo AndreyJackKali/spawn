@@ -268,7 +268,7 @@ test('the review and the bill do not affect each other', async () => {
       workIsCurrent: () => true, mayReview: () => true, mayShare: () => false, advanceStage: () => {} });
     const opened = evidence.open(b.id);
     assert.ok('subjectDigest' in opened);
-    evidence.review(b.w.principal, { evidenceId: b.id, subjectDigest: opened.subjectDigest, decision, meetsAcceptance: decision === 'accepted', reasons: 'Read it.' });
+    evidence.review({ ...b.w.principal, actorId: 'reviewer-01' }, { evidenceId: b.id, subjectDigest: opened.subjectDigest, decision, meetsAcceptance: decision === 'accepted', reasons: 'Read it.' });
     assert.deepEqual(room(b), ['10000', '0'], 'a review settles nothing');
     assert.deepEqual([(await settle(b)).netMinor, evidence.load(b.id)!.review?.decision], ['10000', decision]);
   }
@@ -293,4 +293,39 @@ test('a failed read changes nothing after the charge', async () => {
   assert.deepEqual([result.state, result.netMinor, result.unsettled, room(b)], ['charged', '10000', 'read-failed', ['0', '10000']]);
   bill(b);
   assert.equal((await settle(b)).unsettled, null);
+});
+
+test('reading a charged bill again after its rule expired changes nothing, unless the bill changed', async () => {
+  const b = await bench();
+  const charged = await settle(b);
+  b.rules.validUntilMs = b.w.now;
+  assert.deepEqual(await settle(b), charged);
+  assert.deepEqual(b.desk.openObligations(), []);
+  // The same after a failed read in between, and under a new rule that waits longer.
+  b.w.response = () => { throw new Error('reset'); };
+  assert.equal((await settle(b)).unsettled, 'read-failed');
+  bill(b);
+  assert.deepEqual(await settle(b), charged);
+  b.rules = { ...b.rules, validUntilMs: b.w.now + DAY, settlesAfterMs: DAY / 2 };
+  assert.deepEqual(await settle(b), charged);
+  b.rules.validUntilMs = b.w.now;
+  bill(b, { cost: { value: 0.02, currency: 'USD' } });
+  const changed = await settle(b);
+  assert.deepEqual([changed.state, changed.netMinor, changed.unsettled, b.desk.openObligations().length], ['charged', '10000', 'billing-not-qualified', 1]);
+  // A cost that is missing now is not the same bill either.
+  bill(b, { cost: undefined });
+  assert.equal((await settle(b)).unsettled, 'billing-not-qualified');
+});
+
+test('a provisional cost says when it may be final', async () => {
+  const b = await bench();
+  b.rules.settlesAfterMs = DAY;
+  assert.equal(b.desk.settlesAtMs(b.id), null);
+  const endedMs = b.w.now;
+  assert.equal((await settle(b)).unsettled, 'provisional');
+  b.w.now += 1000;
+  assert.equal(b.desk.settlesAtMs(b.id), endedMs + DAY);
+  b.w.now = endedMs + DAY;
+  assert.equal((await settle(b)).state, 'charged');
+  assert.equal(b.desk.settlesAtMs(b.id), null);
 });

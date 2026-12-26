@@ -67,6 +67,8 @@ export interface MonidEvidencePorts {
   /** The rest are synchronous reads and writes in the same database, called inside a transaction. */
   workIsCurrent(scope: MonidRetainedScope): boolean;
   mayReview(principal: MonidPrincipal, scope: MonidRetainedScope): boolean;
+  /** May whoever started this run also judge it? For a person working alone, never for an agent. Left out: no. */
+  mayReviewOwn?(principal: MonidPrincipal, scope: MonidRetainedScope): boolean;
   /** Move the originating stage on. Called at most once for each stage revision. */
   advanceStage(scope: MonidRetainedScope, acceptance: { evidenceId: string; subjectDigest: string }): void;
   mayShare(principal: MonidPrincipal, scope: MonidRetainedScope, toRoomId: string): boolean;
@@ -103,6 +105,9 @@ const MAGIC: Record<string, readonly number[][]> = {
   'application/pdf': [[0x25, 0x50, 0x44, 0x46]], 'application/zip': [[0x50, 0x4b, 0x03, 0x04]],
 };
 
+/** How long one file may take, from the request to its last byte. */
+export const MONID_FILE_TIMEOUT_MS = 60_000;
+
 async function digestOf(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>));
   return `sha256:${Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
@@ -112,10 +117,12 @@ export class MonidEvidenceDesk {
   private readonly sql: MonidSql;
   private readonly ports: MonidEvidencePorts;
   private readonly now: () => number;
+  private readonly fileTimeoutMs: number;
 
-  constructor(sql: MonidSql, ports: MonidEvidencePorts, options: { now?: () => number } = {}) {
+  constructor(sql: MonidSql, ports: MonidEvidencePorts, options: { now?: () => number; fileTimeoutMs?: number } = {}) {
     this.sql = sql;
     this.ports = ports;
+    this.fileTimeoutMs = options.fileTimeoutMs ?? MONID_FILE_TIMEOUT_MS;
     this.now = options.now ?? Date.now;
     sql.exec(`CREATE TABLE IF NOT EXISTS monid_evidence (
       evidence_id TEXT PRIMARY KEY, scope_json TEXT NOT NULL, output_contract TEXT NOT NULL, acceptance TEXT NOT NULL, original_digest TEXT NOT NULL,
@@ -198,15 +205,16 @@ export class MonidEvidenceDesk {
   /**
    * Copy the files the output names, before their links expire. A link that has
    * already expired is refreshed once by reading the same run again; the file must
-   * be named the same there. What cannot be fetched is recorded as missing.
+   * be named the same there. What cannot be fetched is recorded as missing. `only`
+   * leaves the other files as they are.
    */
-  async importArtifacts(principal: MonidPrincipal, evidenceId: string): Promise<MonidEvidence> {
+  async importArtifacts(principal: MonidPrincipal, evidenceId: string, only?: readonly string[]): Promise<MonidEvidence> {
     const evidence = this.must(evidenceId);
     need(evidence.review === null, 'MONID_ALREADY_REVIEWED');
     need(!evidence.erased, 'MONID_CONTENT_ERASED');
     for (const row of this.rows(`SELECT name, claim_json FROM monid_artifacts WHERE evidence_id = ? AND state IN ('wanted','missing') ORDER BY name`, evidenceId)) {
       const claim = JSON.parse(row['claim_json'] as string) as MonidArtifactClaim;
-      if (!claim.retainable) continue;
+      if (!claim.retainable || only?.includes(claim.name) === false) continue;
       let result = await this.fetch(principal, evidenceId, claim);
       if (result.problem === 'LINK_EXPIRED') {
         const fresh = await this.refresh(principal, evidence, claim.name);
@@ -236,8 +244,13 @@ export class MonidEvidenceDesk {
 
   private async fetch(principal: MonidPrincipal, evidenceId: string, claim: MonidArtifactClaim): Promise<
     { problem: null; bytes: Uint8Array; digest: string; contentType: string; origin: string; code?: undefined } | { problem: string; code?: string }> {
+    let expire = (): void => {};
+    const late = new Promise<never>((_resolve, reject) => { expire = () => reject(new Error('FILE_TIMEOUT')); });
+    late.catch(() => {});
+    const timer = setTimeout(() => expire(), this.fileTimeoutMs);
+    let body: AsyncIterator<Uint8Array> | undefined;
     try {
-      const file = await this.ports.gate.fetchArtifact(principal, evidenceId, claim.url, (url) => this.ports.fetchFile(url));
+      const file = await Promise.race([this.ports.gate.fetchArtifact(principal, evidenceId, claim.url, (url) => this.ports.fetchFile(url)), late]);
       if ([401, 403, 404, 410].includes(file.status)) return { problem: 'LINK_EXPIRED' };
       if (file.status !== 200) return { problem: 'FETCH_FAILED' };
       const contentType = (file.contentType ?? '').split(';')[0]!.trim().toLowerCase();
@@ -245,7 +258,9 @@ export class MonidEvidenceDesk {
       const chunks: Uint8Array[] = [];
       let size = 0;
       // Counted while reading: a declared length is only a claim.
-      for await (const chunk of file.body) {
+      body = file.body[Symbol.asyncIterator]();
+      for (let next = await Promise.race([body.next(), late]); next.done !== true; next = await Promise.race([body.next(), late])) {
+        const chunk = next.value;
         size += chunk.length;
         if (size > claim.maxBytes) return { problem: 'TOO_LARGE' };
         chunks.push(chunk);
@@ -264,6 +279,10 @@ export class MonidEvidenceDesk {
           ? { problem: 'ADDRESS_NOT_ALLOWED' } : { problem: 'NOT_ALLOWED', code: error.code };
       }
       return { problem: 'FETCH_FAILED' };
+    } finally {
+      clearTimeout(timer);
+      // Close a body we stopped reading. A stalled one may never answer, so nobody waits for it.
+      try { void body?.return?.()?.catch(() => {}); } catch { /* already closed */ }
     }
   }
 
@@ -274,6 +293,12 @@ export class MonidEvidenceDesk {
       const contract = this.ports.contractFor(structuredClone(evidence.scope));
       return contract?.contractId !== evidence.outputContract ? undefined : this.read(contract, again.output).claims.find((item) => item.name === name)?.url;
     } catch { return undefined; }
+  }
+
+  /** The host's own rule, and never the actor that started the run unless the host says that it may. */
+  private judge(principal: MonidPrincipal, scope: MonidRetainedScope): void {
+    need(principal.ownerId === scope.ownerId && this.ports.mayReview(principal, structuredClone(scope)), 'MONID_REVIEW_DENIED');
+    need(principal.actorId !== scope.actorId || this.ports.mayReviewOwn?.(principal, structuredClone(scope)) === true, 'MONID_REVIEW_OWN_WORK');
   }
 
   /** The stored bytes, checked against their digest on every read. */
@@ -298,7 +323,7 @@ export class MonidEvidenceDesk {
     return this.sql.transaction(() => {
       const evidence = this.must(evidenceId);
       const { scope } = evidence;
-      need(principal.ownerId === scope.ownerId && this.ports.mayReview(principal, structuredClone(scope)), 'MONID_REVIEW_DENIED');
+      this.judge(principal, scope);
       if (evidence.review !== null) {
         // The same answer again is harmless; another answer is not a correction.
         need(evidence.review.decision === decision && evidence.review.subjectDigest === subjectDigest, 'MONID_ALREADY_REVIEWED');
@@ -330,7 +355,7 @@ export class MonidEvidenceDesk {
     const { evidenceId, statement, reuse } = parse(v.strictObject({ evidenceId: identifier, statement: prose, reuse: v.picklist(['this-stage', 'this-room']) }), input, 'MONID_KNOWLEDGE_INVALID');
     return this.sql.transaction(() => {
       const evidence = this.must(evidenceId);
-      need(principal.ownerId === evidence.scope.ownerId && this.ports.mayReview(principal, structuredClone(evidence.scope)), 'MONID_REVIEW_DENIED');
+      this.judge(principal, evidence.scope);
       need(evidence.review?.decision === 'accepted', 'MONID_NOT_ACCEPTED');
       need(!evidence.erased, 'MONID_CONTENT_ERASED');
       const statementDigest = sha256Digest(statement);
@@ -389,7 +414,7 @@ export class MonidEvidenceDesk {
   async erase(evidenceId: string): Promise<void> {
     const digests = this.sql.transaction(() => {
       const evidence = this.must(evidenceId);
-      this.sql.exec('UPDATE monid_evidence SET original_json = NULL, normalized_json = NULL WHERE evidence_id = ?', evidenceId);
+      this.sql.exec(`UPDATE monid_evidence SET original_json = NULL, normalized_json = NULL, reading_json = json_set(reading_json, '$.limitations', json('[]')) WHERE evidence_id = ?`, evidenceId);
       this.sql.exec(`UPDATE monid_artifacts SET state = 'erased', claim_json = json_set(claim_json, '$.url', '') WHERE evidence_id = ?`, evidenceId);
       this.sql.exec(`UPDATE monid_knowledge SET statement = NULL, withdrawn = COALESCE(withdrawn, 'Source content erased.') WHERE evidence_id = ?`, evidenceId);
       return evidence.artifacts.flatMap((item) => item.digest === null ? [] : [item.digest]);
