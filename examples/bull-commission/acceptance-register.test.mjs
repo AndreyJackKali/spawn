@@ -139,6 +139,13 @@ assert.match(result.stderr,/duplicate filter/);
   dupNativeRoom.native_targets[1].room_id=dupNativeRoom.native_targets[0].room_id;
   const o2=structuredClone(observation);
   assert.throws(()=>build(o2,repin(o2,dupNativeRoom)),/native target room/);
+  // A room exchanging with itself is not a peer direction: the coverage
+  // schema refuses it, but the register counted it as a peer context.
+  const selfDirection=structuredClone(atlas);
+  const selfRoom=selfDirection.rooms.find(r=>r.exchanges.length>0);
+  selfRoom.exchanges[0].target=selfRoom.id;
+  const o3=structuredClone(observation);
+  assert.throws(()=>build(o3,repin(o3,selfDirection)),/peer direction/);
  });
  test('refuses an atlas peer direction whose request renders blank',async ()=>{
   const {createHash}=await import('node:crypto');
