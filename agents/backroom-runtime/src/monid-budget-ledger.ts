@@ -84,6 +84,8 @@ export class MonidBudgetLedger {
       state TEXT NOT NULL CHECK (state IN ('held','claimed','settled','released')), actual_minor TEXT, evidence_ref TEXT)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS monid_reservation_scopes (
       reservation_ref TEXT NOT NULL, scope_ref TEXT NOT NULL, PRIMARY KEY (scope_ref, reservation_ref))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS monid_adjustments (
+      adjustment_ref TEXT PRIMARY KEY, reservation_ref TEXT NOT NULL, delta_minor TEXT NOT NULL, evidence_ref TEXT NOT NULL)`);
   }
 
   private rows(query: string, ...bindings: Array<string | number | null>) { return Array.from(this.sql.exec(query, ...bindings)); }
@@ -128,6 +130,8 @@ export class MonidBudgetLedger {
       if (row['state'] === 'held' || row['state'] === 'claimed') held += BigInt(row['amount_minor'] as string);
       if (row['state'] === 'settled') spent += BigInt(row['actual_minor'] as string);
     }
+    for (const row of this.rows(`SELECT a.delta_minor FROM monid_reservation_scopes s
+      JOIN monid_adjustments a ON a.reservation_ref = s.reservation_ref WHERE s.scope_ref = ?`, scopeRef)) spent += BigInt(row['delta_minor'] as string);
     const limit = BigInt(scope['limit_minor'] as string);
     return { limitMinor: limit.toString(), heldMinor: held.toString(), spentMinor: spent.toString(), availableMinor: (limit - held - spent).toString() };
   }
@@ -212,6 +216,39 @@ export class MonidBudgetLedger {
       const over = BigInt(actual) - BigInt(row['amount_minor'] as string);
       return { overrunMinor: (over > 0n ? over : 0n).toString() };
     });
+  }
+
+  /**
+   * Add a later correction or refund to a settled cost (M12). The settled amount
+   * is never rewritten, and the total for one reservation never goes below zero.
+   */
+  adjust(reservationRef: string, change: { adjustmentRef: string; deltaMinor: string; evidenceRef: string }): void {
+    const { adjustmentRef, deltaMinor, evidenceRef } = v.parse(v.strictObject({
+      adjustmentRef: identifier, deltaMinor: v.pipe(v.string(), v.regex(/^(?:0|-?[1-9][0-9]{0,15})$/)), evidenceRef: identifier,
+    }), change);
+    this.sql.transaction(() => {
+      const [old] = this.rows('SELECT * FROM monid_adjustments WHERE adjustment_ref = ?', adjustmentRef);
+      if (old !== undefined) {
+        need(old['reservation_ref'] === reservationRef && old['delta_minor'] === deltaMinor && old['evidence_ref'] === evidenceRef, 'MONID_ADJUSTMENT_CONFLICT');
+        return;
+      }
+      need(this.reservation(reservationRef)['state'] === 'settled', 'MONID_RESERVATION_NOT_SETTLED');
+      need(BigInt(this.netCost(reservationRef)) + BigInt(deltaMinor) >= 0n, 'MONID_ADJUSTMENT_TOO_LARGE');
+      this.sql.exec('INSERT INTO monid_adjustments VALUES (?, ?, ?, ?)', adjustmentRef, reservationRef, deltaMinor, evidenceRef);
+    });
+  }
+
+  /** Settled cost with every later adjustment. */
+  netCost(reservationRef: string): string {
+    const row = this.reservation(reservationRef);
+    need(row['state'] === 'settled', 'MONID_RESERVATION_NOT_SETTLED');
+    return this.rows('SELECT delta_minor FROM monid_adjustments WHERE reservation_ref = ?', reservationRef)
+      .reduce((sum, item) => sum + BigInt(item['delta_minor'] as string), BigInt(row['actual_minor'] as string)).toString();
+  }
+
+  /** The scopes one reservation counts against. */
+  chargedScopes(reservationRef: string): string[] {
+    return this.rows('SELECT scope_ref FROM monid_reservation_scopes WHERE reservation_ref = ? ORDER BY rowid', reservationRef).map((row) => row['scope_ref'] as string);
   }
 
   reservation(reservationRef: string): Record<string, unknown> {

@@ -23,6 +23,7 @@ import {
   isValidMonidEndpointPath,
   sha256Digest,
   type MonidDiscoverQuery,
+  dollarsToMinor,
   type MonidHttpRequest,
   type MonidRunInput,
   type MonidRunKind,
@@ -370,6 +371,17 @@ export interface MonidAccountingResult {
   withheld: true;
 }
 
+/** What Monid itself says one run cost, read with the original's own account and tenant (M12). */
+export interface MonidBillReading {
+  originalId: string; runId: string; scope: MonidRetainedScope; status: MonidRunStatus;
+  providerId: string | null; endpointId: string | null;
+  /** `absent` and `unreadable` are not zero. */
+  cost: { kind: 'reported'; minor: string; value: string } | { kind: 'absent' | 'unreadable' };
+  /** Digest of the exact reply. The reply itself may hold output, so it is not passed on. */
+  replyDigest: string;
+  auditRef: string;
+}
+
 export class MonidAdmissionGate {
   private readonly ports: MonidAdmissionPorts;
   private readonly now: () => number;
@@ -546,6 +558,25 @@ export class MonidAdmissionGate {
     const { adapter, sent, runId, scope } = await this.retainedAdapter(principal, originalId, 'read-run');
     const result = await guarded(sent, () => adapter.getRun(runId));
     return this.visible(principal, scope, withoutRaw(result));
+  }
+
+  /**
+   * Read what one retained run cost. Same read and same limits as `readRun`, but
+   * it returns only the bill, for every status, and never the output.
+   */
+  async readBill(rawPrincipal: MonidPrincipal, originalId: string): Promise<MonidBillReading> {
+    const principal = parse(principalSchema, rawPrincipal, 'MONID_PRINCIPAL_INVALID');
+    let text = '';
+    const { adapter, sent, runId, scope, auditRef } = await this.retainedAdapter(principal, originalId, 'read-run', (reply) => { text = reply; });
+    const result = await guarded(sent, () => adapter.getRun(runId));
+    await this.reconciliationAccess(principal, scope);
+    // The adapter has already checked the shape and that this is the run asked for.
+    const body = JSON.parse(text) as Record<string, unknown>;
+    const name = (key: string) => typeof body[key] === 'string' ? body[key] : null;
+    return {
+      originalId, runId, scope: structuredClone(scope), status: result.status, providerId: name('provider'), endpointId: name('endpoint'),
+      cost: billedCost(body['cost']), replyDigest: sha256Digest(text), auditRef,
+    };
   }
 
   /** The provider call took time: what may be shown is decided now, not then. */
@@ -800,7 +831,7 @@ export class MonidAdmissionGate {
       'MONID_STOP_DENIED');
   }
 
-  private async retainedAdapter(principal: MonidPrincipal, originalId: string, purpose: 'read-run' | 'stop') {
+  private async retainedAdapter(principal: MonidPrincipal, originalId: string, purpose: 'read-run' | 'stop', onReply: (text: string) => void = () => {}) {
     const { scope, runId } = await this.retained(principal, originalId, purpose);
     // A lost acknowledgement is not a failed run. It stays unknown (M06).
     if (runId === null) return refuse('MONID_RUN_IDENTITY_UNKNOWN');
@@ -809,7 +840,13 @@ export class MonidAdmissionGate {
     const lease = await this.open(purpose, scope, false);
     await this.retainedAccess(principal, scope, purpose);
     const sent: Sent = { count: 0 };
-    return { scope, runId, sent, adapter: new MonidHttpAdapter(boundTransport(lease, purpose, scope.tenantRef, sent), { timeoutMs: this.timeoutMs }) };
+    const send = boundTransport(lease, purpose, scope.tenantRef, sent);
+    const adapter = new MonidHttpAdapter(async (request) => {
+      const response = await send(request);
+      onReply(response.text);
+      return response;
+    }, { timeoutMs: this.timeoutMs });
+    return { scope, runId, sent, adapter, auditRef: lease.auditRef };
   }
 
   private async open(purpose: MonidCredentialPurpose,
@@ -907,6 +944,14 @@ async function guarded<T>(sent: Sent, call: () => Promise<T>): Promise<T> {
     const provider = error instanceof MonidAdapterError ? error : undefined;
     throw new MonidAdmissionError(provider?.code ?? 'MONID_TRANSPORT_ERROR', sent.count > 0 ? 'unknown' : 'none', provider);
   }
+}
+
+function billedCost(raw: unknown): MonidBillReading['cost'] {
+  if (raw === undefined || raw === null) return { kind: 'absent' };
+  const cost = raw as { value?: unknown; currency?: unknown };
+  if (typeof cost.value !== 'number' || cost.currency !== 'USD') return { kind: 'unreadable' };
+  // Exact to one micro-USD or refused. Never rounded.
+  try { return { kind: 'reported', minor: dollarsToMinor(cost.value), value: String(cost.value) }; } catch { return { kind: 'unreadable' }; }
 }
 
 function artifactHost(url: string): string {
