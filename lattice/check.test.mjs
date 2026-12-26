@@ -157,6 +157,43 @@ test("shared catalog and bundled example proposal pass validation", async () => 
   assert.deepEqual(await validateProposalDir(new URL("./examples/002-bench-example", import.meta.url).pathname), []);
 });
 
+test("rejects URLs with an approved host as a prefix or username", async (t) => {
+  const { dir } = await createTempProposal(t, {
+    proposal: {
+      "https://spawnbackrooms.com.evil.example/x": 1,
+      links: [
+        "https://spawnbackrooms.com@evil.example/a",
+        "https://www.spawn.co@evil.example/",
+        "https://www.spawn.co.evil.example/",
+      ],
+    },
+  });
+  assert.deepEqual(await validateProposalDir(dir), [
+    "test-bench/proposal.json.<key>: contains unapproved external URL",
+    "test-bench/proposal.json.links[0]: contains unapproved external URL",
+    "test-bench/proposal.json.links[1]: contains unapproved external URL",
+    "test-bench/proposal.json.links[2]: contains unapproved external URL",
+  ]);
+});
+
+test("accepts approved URLs in proposal metadata", async (t) => {
+  const { dir } = await createTempProposal(t, {
+    proposal: {
+      links: [
+        "https://github.com/Spawn-Backrooms/spawn",
+        "https://polyhaven.com/a",
+        "https://spawnbackrooms.com",
+        "https://spawnbackrooms.com/path",
+        "https://www.spawn.co/path",
+        "https://www.spawn.co:443?view=1",
+        "See https://spawnbackrooms.com for details",
+        "https://www.spawn.co#about",
+      ],
+    },
+  });
+  assert.deepEqual(await validateProposalDir(dir), []);
+});
+
 test("valid temporary proposal passes all checks", async (t) => {
   const { dir } = await createTempProposal(t);
   assert.deepEqual(await validateProposalDir(dir), []);
@@ -290,6 +327,31 @@ test("inspectGlb and inspectPreviewImage return expected metrics", () => {
   assert.equal(info.tris, 12);
   assert.ok(Math.abs(info.size_m[0] - 1.5) < 1e-5);
   assert.deepEqual(inspectPreviewImage(makePng(640, 360)), { format: "png", width: 640, height: 360 });
+});
+
+const jpegSoi = Buffer.from([0xff, 0xd8]);
+const jpegSof = Buffer.from([
+  0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x68, 0x02, 0x80, 1, 1, 0x11, 0,
+]);
+
+for (const fill of [0, 1, 2, 3]) {
+  test(`reads JPEG dimensions with ${fill} fill bytes before SOF`, () => {
+    const header = Buffer.concat([jpegSoi, Buffer.alloc(fill, 0xff), jpegSof]);
+    assert.deepEqual(inspectPreviewImage(header), { format: "jpeg", width: 640, height: 360 });
+  });
+}
+
+test("rejects JPEG fill bytes without a following marker", () => {
+  const truncated = Buffer.concat([jpegSoi, Buffer.alloc(4, 0xff)]);
+  assert.throws(() => inspectPreviewImage(truncated), /missing SOF/);
+});
+
+test("skips a decoy SOF inside a JPEG comment preceded by a fill byte", () => {
+  const decoy = Buffer.from(jpegSof);
+  decoy.writeUInt16BE(320, 7);
+  const comment = Buffer.from([0xff, 0xff, 0xfe, 0, decoy.length + 2]);
+  const header = Buffer.concat([jpegSoi, comment, decoy, jpegSof]);
+  assert.deepEqual(inspectPreviewImage(header), { format: "jpeg", width: 640, height: 360 });
 });
 
 test("rejects WebP textures and emissive-only dark materials, accepts baseColor+emissive", () => {

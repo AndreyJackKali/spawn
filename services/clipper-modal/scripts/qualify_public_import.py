@@ -5,6 +5,7 @@ The result explicitly excludes signed destination upload and browser authenticat
 """
 import argparse
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -50,17 +51,47 @@ def main():
         fetched = _fetch_direct(args.url, root / "download")
         output = _fit(fetched, root, 134217728, 1800000)
         _assert_mp4_header(output)
-        evidence = {
-            "source_url": _evidence_source_url(args.url),
-            "classification": classification,
-            "bytes": output.stat().st_size,
-            "sha256": _sha256(output),
-            "duration_ms": _duration_ms(_probe(output)),
-            "boundary": "Actual public HTTPS fetch with DNS pinning and production fit/header/digest; signed destination upload and authentication not exercised",
-        }
         args.output.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(output, args.output / "imported.mp4")
-        (args.output / "evidence.json").write_text(json.dumps(evidence, indent=2))
+        # Publish through staging files in the destination directory.
+        # Copying straight over imported.mp4 truncates the previous proof
+        # first, so a copy or evidence write that fails midway (disk full,
+        # interrupted run) leaves a corrupt mp4 beside evidence describing
+        # the old one. Staging plus os.replace keeps the previous pair
+        # intact until both new files are complete, and the evidence digest
+        # is taken from the staged copy about to be delivered rather than
+        # the fitted temp file, so it describes the delivered bytes.
+        staged = []
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=args.output, prefix=".imported-", suffix=".tmp", delete=False
+            ) as handle:
+                staged_mp4 = Path(handle.name)
+            staged.append(staged_mp4)
+            shutil.copyfile(output, staged_mp4)
+            evidence = {
+                "source_url": _evidence_source_url(args.url),
+                "classification": classification,
+                "bytes": staged_mp4.stat().st_size,
+                "sha256": _sha256(staged_mp4),
+                "duration_ms": _duration_ms(_probe(staged_mp4)),
+                "boundary": "Actual public HTTPS fetch with DNS pinning and production fit/header/digest; signed destination upload and authentication not exercised",
+            }
+            with tempfile.NamedTemporaryFile(
+                dir=args.output, prefix=".evidence-", suffix=".tmp",
+                mode="w", encoding="utf-8", delete=False,
+            ) as handle:
+                staged_evidence = Path(handle.name)
+                handle.write(json.dumps(evidence, indent=2))
+            staged.append(staged_evidence)
+            # NamedTemporaryFile creates 0600 files; the proof is meant to be
+            # read back and shared, as the directly copied files were.
+            staged_mp4.chmod(0o644)
+            staged_evidence.chmod(0o644)
+            os.replace(staged_mp4, args.output / "imported.mp4")
+            os.replace(staged_evidence, args.output / "evidence.json")
+        finally:
+            for path in staged:
+                path.unlink(missing_ok=True)
         print(json.dumps(evidence))
 
 
