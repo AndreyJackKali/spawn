@@ -1,0 +1,29 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M25",
+  "district": "places",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "CHALKMARK-65": "sha256:1b12c1aae2057dc677f2856578f78d072b6848173e0e2eb2526063a4362b412e",
+    "CHILANGO-60": "sha256:f89526a70a63493498420e3c7d5acdaadb00d60455118db0ccae977dae552f15",
+    "FALSEWALL-66": "sha256:e845796a01ae95291045078f8228c907a23e675a0cbcc1e608f37cce1619ff83",
+    "FLIGHTCASE-63": "sha256:43f4d72e54663e3cb14e8464ce5c0379ec74400671565d5d0f1add62a4b9ccc3",
+    "GROUNDLEVEL-68": "sha256:d39d203c877ce266cffc8afb96a555163124a0263ea5c918597d81406070b587",
+    "LANDING-62": "sha256:6394eada964a43337cc062d7ea5a08719260133e29b8b2e410d0629e02d9a0d6",
+    "LAYOVER-59": "sha256:58192b4557bf57c090a4b13b2d2610d989f6b213ab43b595223207cefef5b5bf",
+    "RESERVE-64": "sha256:56f070575794607b8b3bbc22d37491187eb4717612c203b017fcafaf39757bb3"
+  },
+  "stages": {
+    "CHALKMARK-65/step-03": { "gives": "The route and the kinds of access to check.", "rules": ["seen-today"], "reviewer_checks": ["Is each access statement from the operator or the owner of the place?", "Is there an alternative for every inaccessible stage?"], "not_shown": "That a lift works today. A person walks the route." },
+    "CHILANGO-60/step-01": { "gives": "The errand and the borough. Not the visitor's name or hotel.", "rules": ["seen-today"], "reviewer_checks": ["Does each lead give its hours and when they were checked?", "Is the question correct Spanish?"], "not_shown": "That the shop is open or has the item." },
+    "CHILANGO-60/step-02": { "gives": "The leads from the last stage.", "rules": ["seen-today"], "reviewer_checks": ["Is each lead that needs a local answer marked?"], "not_shown": "What a local would say." },
+    "FALSEWALL-66/step-02": { "gives": "The room measurements and the fixed furniture.", "rules": ["several"], "reviewer_checks": ["Do both arrangements fit the measured room?", "Does every clearance have a unit?"], "not_shown": "That the layout suits the people. They walk it next." },
+    "FALSEWALL-66/step-03": { "gives": "The materials and sizes. Not the address.", "rules": ["priced", "seen-today"], "reviewer_checks": ["Does each price name the size it covers and its date?"], "not_shown": "That the shop will hold the price or has stock." },
+    "FLIGHTCASE-63/step-02": { "gives": "The carrier, the fare version and the booking date. Not the booking reference.", "rules": ["dated", "versioned"], "reviewer_checks": ["Were these terms in force on the booking date?", "Is the fee quoted with its currency?"], "not_shown": "Whether the carrier will agree." },
+    "GROUNDLEVEL-68/step-01": { "gives": "The names of the grants and the region. Nothing about the household.", "rules": ["dated", "seen-today"], "reviewer_checks": ["Does each offer give its dates and waiting time?", "Is each open eligibility question listed?"], "not_shown": "That this household qualifies." },
+    "LANDING-62/step-01": { "gives": "The station and the date. Not who is travelling or why.", "rules": ["seen-today"], "reviewer_checks": ["Is the time of the operator's notice quoted?", "Is every gap in the notice listed?"], "not_shown": "That the lift works at the moment of travel." },
+    "LANDING-62/step-02": { "gives": "The two alternatives and the dated field report.", "rules": ["attribution"], "reviewer_checks": ["Is every level change on the map?", "Is each unverified part drawn as unverified?"], "not_shown": "That a route is confirmed. A person measures it next." },
+    "LAYOVER-59/step-02": { "gives": "The dates and the price limit. Not the friends' names.", "rules": ["priced", "seen-today"], "reviewer_checks": ["Does each leg give its price, currency and the time it was seen?", "Do both routes fit the agreed dates?"], "not_shown": "A seat or a booking. Looking reserves nothing." },
+    "RESERVE-64/step-02": { "gives": "The charger. Not the vehicle's plate or the driver's trip.", "rules": ["seen-today"], "reviewer_checks": ["Are both statuses kept with their own times?", "Is the newest status shown first?"], "not_shown": "That the charger will be free on arrival." }
+  }
+}

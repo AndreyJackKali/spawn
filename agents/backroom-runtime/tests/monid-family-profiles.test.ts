@@ -161,6 +161,23 @@ test('M24: an unclear amount on a receipt is marked, not guessed', async () => {
   assert.deepEqual(b.h.evidence.load(b.id)!.reading.limitations, ['1 of 2 lines is estimated or unclear.']);
 });
 
+test('M25: looking up a trip books nothing, and the time each fact was seen survives', async () => {
+  for (const key of keysOf('M25')) assert.ok(stageToolWork.get(key)!.stage.effects.every((effect) => effect === 'read' || effect === 'artifact'), key);
+  const b = await onStage('LAYOVER-59/step-02'), kept = b.h.evidence.load(b.id)!.normalized as any;
+  assert.ok(kept.items.every((item: any) => item.seen_at && item.price.currency === 'EUR' && item.price.on === '2026-01-05'));
+  assert.deepEqual((kept.items as any[]).map((item) => 'booked' in item), [false, false]);
+  const claims = goodAnswer('LAYOVER-59/step-02');
+  claims.items[0].booked = true;
+  assert.equal((await onStage('LAYOVER-59/step-02', claims).then((c) => c.h.evidence.load(c.id)!)).reading.problem, 'RESULT_HAS_ANOTHER_SHAPE');
+});
+
+test('M25: two feeds that disagree both stay', async () => {
+  const answer = goodAnswer('RESERVE-64/step-02');
+  answer.records.push({ ...answer.records[0], url: 'https://example.com/other', issuer: 'Another feed', passages: [{ where: 'Status', quote: 'Out of order since 09:10' }] });
+  const b = await onStage('RESERVE-64/step-02', answer);
+  assert.equal((b.h.evidence.load(b.id)!.normalized as any).records.length, 2);
+});
+
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
   for (const packet of packets) for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) for (const stage of blueprint.stages) {
     assert.ok(stage.returns_to && stage.evidence && stage.provided_by, `${blueprint.id}/${stage.id}`);

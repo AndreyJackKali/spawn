@@ -5,6 +5,7 @@ import evidence from '../../../backrooms/catalogue/tool-profiles/evidence.v1.jso
 import learning from '../../../backrooms/catalogue/tool-profiles/learning.v1.json' with { type: 'json' };
 import play from '../../../backrooms/catalogue/tool-profiles/play.v1.json' with { type: 'json' };
 import food from '../../../backrooms/catalogue/tool-profiles/food.v1.json' with { type: 'json' };
+import places from '../../../backrooms/catalogue/tool-profiles/places.v1.json' with { type: 'json' };
 import visual from '../../../backrooms/catalogue/tool-profiles/visual.v1.json' with { type: 'json' };
 import type { MonidArtifactClaim, MonidOutputContract, MonidOutputReading } from './monid-evidence.ts';
 import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts';
@@ -21,7 +22,7 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
  */
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
-const FAMILIES = [visual, stage, evidence, learning, play, food] as unknown as readonly FamilyFile[];
+const FAMILIES = [visual, stage, evidence, learning, play, food, places] as unknown as readonly FamilyFile[];
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));
@@ -52,8 +53,11 @@ const FILE_TYPES: Record<string, readonly string[]> = {
   'audio.produce': ['audio/wav', 'audio/flac', 'audio/mpeg', 'audio/midi'],
 };
 const BUILD_TYPES = ['application/zip', 'application/gzip', 'text/html', 'application/json', 'application/wasm'];
+const MODEL_TYPES = ['model/step', 'model/stl', 'model/3mf', 'image/svg+xml', 'image/vnd.dxf', 'application/pdf', 'text/x-gcode'];
 const LOSSLESS = ['image/png', 'image/tiff'];
 
+/** A number without a unit is refused. */
+const measure = v.strictObject({ of: line, value: v.pipe(v.string(), v.regex(/^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$/)), unit: v.picklist(['mm', 'cm', 'm', 'in', 'deg']) });
 /** One command that ran, and how it ended. */
 const command = v.strictObject({ ran: line, exit_code: v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(255)), said: v.nullable(line) });
 interface GivenFile { name: string; url: string; type: string; licence: string | null; may_keep: boolean }
@@ -154,6 +158,21 @@ const RESULTS: Record<string, { schema: v.GenericSchema; read: Reader }> = {
       if (rules.has('scale') && files.some((file) => file.scale === null)) return 'SCALE_MISSING';
       if (rules.has('attribution') && output.credit.length === 0) return 'CREDIT_MISSING';
       return keep({ ...output, files: files.map(({ url: _, ...file }) => file) }, files, maxFileBytes);
+    },
+  },
+  model: {
+    schema: v.strictObject({
+      from_measures: v.pipe(many(measure), v.minLength(1)), measures: v.pipe(many(measure), v.minLength(1)), print: v.nullable(v.strictObject({ printer: line, material: line, settings: v.record(name, line) })),
+      files: v.pipe(v.array(v.strictObject({ name, url: link, type: line, licence: v.nullable(line), may_keep: v.boolean() })), v.minLength(1), v.maxLength(32)),
+    }),
+    read(output, rules, { maxFileBytes }) {
+      const files = output.files as GivenFile[];
+      if (new Set(files.map((file) => file.name)).size !== files.length) return 'FILE_NAMED_TWICE';
+      if (files.some((file) => !MODEL_TYPES.includes(file.type))) return 'WRONG_FILE_TYPE';
+      if (rules.has('several') && files.length < 2) return 'ONLY_ONE_FILE';
+      if (rules.has('coupon') && !files.some((file) => file.name === 'coupon')) return 'COUPON_MISSING';
+      if (rules.has('print-settings') && output.print === null) return 'PRINT_SETTINGS_MISSING';
+      return keep({ ...output, files: files.map(({ url: _, ...file }) => file) }, files, maxFileBytes, ['A drawing is not a measurement. Nobody has tried it at full size yet.']);
     },
   },
   built: {

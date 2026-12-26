@@ -14,7 +14,8 @@
     "evidence.search": "sources",
     "evidence.retrieve": "record",
     "document.transcribe": "transcript",
-    "code.build": "built"
+    "code.build": "built",
+    "model.draft": "model"
   },
   "results": {
     "marks": {
@@ -67,6 +68,14 @@
       "label": "A build from a named source revision, with the commands that ran and how each ended.",
       "rules": {
         "playtest-copy": "Gives a copy to try, as its own file."
+      }
+    },
+    "model": {
+      "label": "A drawing or model with every measure and its unit.",
+      "rules": {
+        "several": "Gives at least two versions to choose from.",
+        "coupon": "Gives a small test piece as its own file.",
+        "print-settings": "Names the printer, the material and the settings."
       }
     }
   }
