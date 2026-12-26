@@ -24,7 +24,11 @@ An operation is named by its room, stage, revisions, option and exact input. So 
 
 A different input is a different run, inside the same stage budget. While an earlier run may still have been paid for, a different one waits (M06).
 
-A long run does not block the agent. It gets `running`, ends its turn, and reads later. The host's alarm calls `tick()`, which follows runs, moves ended ones into evidence and reads their bills with no agent present.
+A long run does not block the agent. It gets `running`, ends its turn, and reads later. The host's alarm calls `tick()`, which follows runs, moves ended ones into evidence, copies their files and reads their bills with no agent present.
+
+A bill or file that is not there yet is asked for again: after 30 seconds, then twice as long each time up to 6 hours, 14 times over about a day and a half. A cost whose billing rule names a date waits for that date instead. A file that was refused, for example for its type, is not asked for again. `nextWakeMs` covers all of this, so set the alarm to it.
+
+When the tries are used up, `givenUp()` lists the run and what it still owes. The money stays held. After fixing the cause, call `collectAgain(originalId)`.
 
 Reading often does not poll Monid more often.
 
