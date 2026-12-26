@@ -281,7 +281,7 @@ export class MonidRunStore {
       if (run === undefined) return null;
       let state = reduceMonidRun(run.state, event);
       let resultJson = run.resultJson;
-      if (seen.result !== undefined && resultJson === null && state.status === 'COMPLETED' && event.kind === 'observed' && event.status === 'COMPLETED') {
+      if (seen.result !== undefined && resultJson === null && run.taken === null && state.status === 'COMPLETED' && event.kind === 'observed' && event.status === 'COMPLETED') {
         resultJson = storable(seen.result);
         if (resultJson === null) state = reduceMonidRun(state, { kind: 'attention', reason: 'result-too-large' });
       }
@@ -355,7 +355,9 @@ export class MonidRunStore {
       if (disposition === 'ready-for-review' && (run.resultJson === null || state.completion === null || state.attention.includes('conflicting-status'))) {
         return { status: 'result-unavailable' };
       }
-      this.sql.exec('UPDATE monid_runs SET taken = ? WHERE original_id = ?', disposition, originalId);
+      // Handed over: from here the room's own record is the only copy, so a
+      // deletion there leaves none behind.
+      this.sql.exec('UPDATE monid_runs SET taken = ?, result_json = NULL WHERE original_id = ?', disposition, originalId);
       return { status: 'taken', disposition, ...(disposition === 'ready-for-review' ? { result: JSON.parse(run.resultJson!) as unknown } : {}) };
     });
   }
