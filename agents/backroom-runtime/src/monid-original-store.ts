@@ -25,10 +25,10 @@ export const MONID_REPLAY_MARGIN_MS = 3_600_000;
 
 export type MonidClaimResult =
   | { status: 'claimed'; originalId: string; idempotencyKey: string; fence: number; leaseUntilMs: number }
-  | { status: 'duplicate' | 'authority-changed' | 'reservation-lost' | 'operation-reused' | 'attempt-unresolved' | 'resource-changed' };
+  | { status: 'duplicate' | 'authority-changed' | 'reservation-lost' | 'operation-reused' | 'attempt-unresolved' | 'resource-changed' | 'starts-paused' };
 export type MonidReplayResult =
   | { status: 'replay'; idempotencyKey: string; fence: number; leaseUntilMs: number }
-  | { status: 'in-progress' | 'resolved' | 'window-closed' | 'authority-changed' | 'not-found' };
+  | { status: 'starts-paused' | 'in-progress' | 'resolved' | 'window-closed' | 'authority-changed' | 'not-found' };
 export type MonidSendOutcome =
   | { kind: 'acknowledged'; runId: string; runStatus: string }
   | { kind: 'rejected' | 'unknown'; code: string };
@@ -51,6 +51,8 @@ export interface MonidOriginalStoreOptions {
    * same database and return whether it still matches `scope.authorityDigest`.
    */
   authorityIsCurrent: (scope: MonidRetainedScope) => boolean;
+  /** The operator's off switches (M13). A repeat may be the first real start, so it is asked for that too. */
+  startsAllowed?: (scope: MonidRetainedScope) => boolean;
   ledger: MonidBudgetLedger;
   /** Starts following a run in the transaction that stores its id (M07). */
   runs?: { track(originalId: string, runId: string, scope: MonidRetainedScope): void };
@@ -111,11 +113,12 @@ export class MonidOriginalStore {
       .map((row) => row['original_id'] as string);
   }
 
-  /** Where one original stands. `sending` means its first send may still be in progress. */
-  standing(originalId: string): { state: MonidOriginalState; sending: boolean; code: string | null } | null {
+  /** Where one original stands. `sending`: its first send may still be in progress. `lost`: nobody knows its outcome and it can no longer be repeated safely. */
+  standing(originalId: string): { state: MonidOriginalState; sending: boolean; lost: boolean; code: string | null } | null {
     const row = this.row(originalId);
     return row === undefined ? null : { state: row['state'] as MonidOriginalState, code: row['last_code'] as string | null,
-      sending: row['state'] === 'claimed' && this.now() < (row['lease_until_ms'] as number) };
+      sending: row['state'] === 'claimed' && this.now() < (row['lease_until_ms'] as number),
+      lost: (row['state'] === 'claimed' || row['state'] === 'unknown') && this.now() >= (row['lease_until_ms'] as number) && this.now() >= (row['key_expires_ms'] as number) };
   }
 
   /** Store the exact original and take its one permission to send. */
@@ -139,6 +142,7 @@ export class MonidOriginalStore {
         if (scope.onUnresolved === 'hold' && scope.liabilityMinor !== '0' && this.rows(`SELECT 1 FROM monid_originals
           WHERE owner_id = ? AND room_id = ? AND stage_id = ? AND (state = 'unknown' OR (state = 'claimed' AND lease_until_ms <= ?))`,
           scope.ownerId, scope.roomId, scope.stageId, nowMs).length > 0) return { status: 'attempt-unresolved' };
+        if (this.options.startsAllowed?.(scope) === false) return { status: 'starts-paused' };
         if (!this.options.authorityIsCurrent(scope)) return { status: 'authority-changed' };
         const hash = sha256Digest(canonicalJson(['spawn.monid-original.v1', scope.tenantRef, ...identity, scope.attempt])).slice(7);
         const originalId = `original-${hash.slice(0, 40)}`;
@@ -172,6 +176,7 @@ export class MonidOriginalStore {
       if (row['state'] === 'acknowledged' || row['state'] === 'rejected') return { status: 'resolved' };
       if (nowMs < (row['lease_until_ms'] as number)) return { status: 'in-progress' };
       if (!(nowMs < (row['key_expires_ms'] as number))) return { status: 'window-closed' };
+      if (this.options.startsAllowed?.(JSON.parse(row['scope_json'] as string) as MonidRetainedScope) === false) return { status: 'starts-paused' };
       if (!this.options.authorityIsCurrent(JSON.parse(row['scope_json'] as string) as MonidRetainedScope)) return { status: 'authority-changed' };
       const fence = (row['fence'] as number) + 1;
       this.sql.exec(`UPDATE monid_originals SET state = 'unknown', fence = ?, sends = sends + 1, lease_until_ms = ? WHERE original_id = ?`,

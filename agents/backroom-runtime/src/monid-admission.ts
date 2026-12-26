@@ -950,10 +950,11 @@ function runRequest(input: unknown, route: MonidQualifiedRoute, liability: Monid
 }
 
 const CLAIM_REFUSALS: Record<string, string> = {
-  duplicate: 'MONID_ALREADY_CLAIMED', 'resource-changed': 'MONID_RESOURCE_CHANGED', 'authority-changed': 'MONID_AUTHORITY_CHANGED', 'reservation-lost': 'MONID_RESERVATION_LOST',
+  duplicate: 'MONID_ALREADY_CLAIMED', 'resource-changed': 'MONID_RESOURCE_CHANGED', 'starts-paused': 'MONID_STARTS_PAUSED', 'authority-changed': 'MONID_AUTHORITY_CHANGED', 'reservation-lost': 'MONID_RESERVATION_LOST',
   'operation-reused': 'MONID_OPERATION_REUSED', 'attempt-unresolved': 'MONID_ATTEMPT_UNRESOLVED',
 };
 const REPLAY_REFUSALS: Record<string, string> = {
+  'starts-paused': 'MONID_STARTS_PAUSED',
   'in-progress': 'MONID_ATTEMPT_IN_PROGRESS', resolved: 'MONID_ALREADY_RESOLVED', 'window-closed': 'MONID_REPLAY_WINDOW_CLOSED',
   'authority-changed': 'MONID_AUTHORITY_CHANGED', 'not-found': 'MONID_RECONCILIATION_DENIED',
 };

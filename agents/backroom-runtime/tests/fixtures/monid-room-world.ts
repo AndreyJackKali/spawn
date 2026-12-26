@@ -14,6 +14,7 @@ import {
 import { MonidBudgetLedger, type MonidSql } from '../../src/monid-budget-ledger.ts';
 import { monidPriceDigest } from '../../src/monid-cost-bound.ts';
 import { MonidOriginalStore, type MonidOriginal } from '../../src/monid-original-store.ts';
+import type { MonidStartControls } from '../../src/monid-start-queue.ts';
 import type { MonidResourceDesk } from '../../src/monid-resources.ts';
 import { MonidRunDriver, MonidRunStore } from '../../src/monid-run-lifecycle.ts';
 import { memorySql } from './monid-sql.ts';
@@ -74,6 +75,8 @@ export interface World {
   registry: MonidEndpointRegistry;
   /** Who owns lasting resources (M11). Takes effect at the next `restart`. */
   resources?: MonidResourceDesk;
+  /** The operator's off switches (M13). Takes effect at the next `restart`. */
+  controls?: MonidStartControls;
   store: MonidOriginalStore;
   runs: MonidRunStore;
   driver: MonidRunDriver;
@@ -166,7 +169,7 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
   const read = new Map<string, string>();
   let last = '';
   const openStore = () => new MonidOriginalStore(sql, {
-    ledger, runs: w.runs, ...(w.resources === undefined ? {} : { resources: w.resources }), now: () => w.now, leaseMs: 60_000,
+    ledger, runs: w.runs, ...(w.resources === undefined ? {} : { resources: w.resources }), ...(w.controls === undefined ? {} : { startsAllowed: (scope: MonidRetainedScope) => w.controls!.allows(scope) }), now: () => w.now, leaseMs: 60_000,
     authorityIsCurrent: (scope) => w.authority !== null && facts() === (read.get(scope.authorityDigest) ?? last),
   });
   const row = (originalId: string): MonidOriginal => {
