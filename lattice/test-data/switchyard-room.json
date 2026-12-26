@@ -1,0 +1,333 @@
+{
+ "interior": {
+  "version": "spawn.bridge.interior.v1",
+  "interior_rev": 14,
+  "tint": 0,
+  "guide": 0,
+  "bays_csv": "1,4,3,2,8,6,7,5",
+  "parts_json": "[[\"ring\",0,0,0,2.58,1.17,2.58,0,\"#f5a623\",0],[\"rug\",0,0,0,4.8,0.04,4.8,0,\"#1c1f26\",0],[\"neon\",0,0,-2.83,0.1,0.05,3.43,180,\"#f5a623\",0],[\"neon\",-2.74,0,-2.2,0.1,0.05,4.78,231.19,\"#f5a623\",0],[\"neon\",2.74,0,-2.2,0.1,0.05,4.78,128.81,\"#f5a623\",0],[\"neon\",-3.36,0,-0.12,0.1,0.05,4.48,267.96,\"#f5a623\",0],[\"neon\",3.11,0,0,0.1,0.05,3.98,90,\"#f5a623\",0],[\"neon\",-3.38,0,2.1,0.1,0.05,5.71,301.83,\"#f5a623\",0],[\"neon\",4.22,0,1.6,0.1,0.05,6.79,69.27,\"#f5a623\",0],[\"neon\",0,0,3.81,0.1,0.05,5.38,0,\"#f5a623\",0],[\"console\",0,0,-5.3,4.94,1.56,0.94,0,\"#2a2f3a\",1],[\"screen\",0,0,-6.3,6.22,3.52,0.41,0,\"#1e3a5a\",6],[\"desk\",-5.2,0,-4.55,2,3.68,0.8,24,\"#2a2f3a\",5],[\"arch\",5.2,0,-4.85,3.32,2.9,2,336,\"#b3261e\",4],[\"shelves\",-8.1,0,-0.3,1.56,2.4,0.99,90,\"#6b5236\",2],[\"desk\",-6.8,0,-0.2,1.6,1.16,0.8,90,\"#6b5236\",7],[\"stool\",-6.05,0,-0.45,0.4,0.65,0.42,90,\"#6b5236\",0],[\"table\",6.4,0,0,2.22,1.36,1.32,270,\"#1b2a3a\",0],[\"aquarium\",8.06,0,-2.4,0.77,3.34,0.86,270,\"#4aa3ff\",0],[\"shelves\",8.25,0,2.8,1.82,2.23,0.52,270,\"#3a3f4a\",3],[\"terminal\",-7.95,0,2.85,0.63,2.18,1.11,90,\"#2a2f3a\",0],[\"terminal\",-7.95,0,4.05,0.63,2.18,1.11,90,\"#2a2f3a\",0],[\"tile\",-5.6,0,4.6,2.4,0.01,1.6,90,\"#2e5c8a\",0],[\"sofa\",5,0,3.7,2.1,0.92,0.92,348,\"#8b4a2b\",0],[\"planter\",7.8,0,5.75,1.59,1.34,1.46,0,\"#3f6b3a\",0],[\"pillar\",-1.95,0,6.1,0.6,2,0.38,0,\"#f5a623\",0],[\"pillar\",1.95,0,6.1,0.6,2,0.38,180,\"#f5a623\",0],[\"terminal\",2.6,0,3.6,0.52,1.35,0.42,330,\"#8a96a3\",0],[\"lamp\",-4.6,3.67,0.6,0.56,0.83,0.56,0,\"#f2c27a\",0],[\"lamp\",4.6,3.67,0.6,0.56,0.83,0.56,0,\"#f2c27a\",0],[\"lamp\",-2.8,3.67,-3.2,0.56,0.83,0.56,0,\"#f2c27a\",0],[\"lamp\",2.8,3.67,-3.2,0.56,0.83,0.56,0,\"#f2c27a\",0]]",
+  "assets_json": "[[0,\"sw_amber_ring\",\"f465f62ad8b19a6b950e41b99162bf0150e7009379861fa83c1471bf373a41e3\",67032,1.2],[1,\"sw_octagon_rug\",\"6883926ae69c6686f9c5e8d35f246e67c24a0d63b8ecdb6b678244e251170744\",22500,1],[10,\"sw_dispatch_console\",\"930acccfd033cdb30fe3f75600c2a8d0d0a38bf19a250191ac93d37d5732da2e\",130616,1],[11,\"sw_dispatch_screen_wall\",\"c483bcc591cedc0fb9e45884bf4620309855b29f13d331834daa77e44158de7e\",196408,1],[12,\"sw_code_forge\",\"10f3478bfbc33f83f4153583bbcb40b0d5bbf49eac4d617e12abea33b773d9bb\",81064,1],[13,\"sw_cutting_bay\",\"997b6938697d865bd2435827e8601b8a07127ac99b1f2bf769280b5202b652e9\",424320,1],[14,\"sw_bookcase\",\"7b0d283db4c82b26f4db3be563224ba3a8d8a4f8f1dc3ebc6e67a8424f5b0a8e\",238668,1],[15,\"sw_writing_desk\",\"5ccee8163c3dc444ca17d5f3e4377b750b127d48d68970d74974dce7cfaf94d8\",156500,1],[16,\"sw_stool\",\"aad0dd2b7b66b1c99fe858fe071e358a5f32608b4c00a6cca6d3ee277b7b47d0\",106172,1],[17,\"sw_terrain_map_table\",\"36a36787aa7efcab7207fcd48f2071234690238e88be9292ad6445bcfb492501\",162820,1],[18,\"sw_glass_data_tank\",\"1ab1a7749560df2ad52a768eb38724970745bf6d4310f89f75277187aaafdc9b\",185832,1],[19,\"sw_print_shelf\",\"e676ed472f3abf4e39ce9f287addcbb8f3ffb136a19cbd9cd0b62128ab5ebc72\",121268,1],[20,\"sw_server_rack\",\"e3c6147d70c167f41f5d439d84806cfa9bf73b2d6276d1eef896ebac408e084c\",76308,1],[21,\"sw_server_rack\",\"e3c6147d70c167f41f5d439d84806cfa9bf73b2d6276d1eef896ebac408e084c\",76308,1],[22,\"sw_blueprint_floor_tile\",\"184906e4b6e1084c4f4012327f600664084a3f06859f8488989d0f4ea42eee9b\",15096,1],[23,\"sw_sofa\",\"fa02a1c98896b9d03e15dc11900111144be6ba20352c25105a348b692a80991d\",36604,1],[24,\"sw_potted_plant\",\"d9f9ede8066ca2f546acf649800a021ece1518feb0420fa0268560672be5e663\",27384,1],[25,\"sw_amber_door_post\",\"6a47ea3ba6780b2d6196c55fd32e703ee427a3c80ab6c8095fb51864c6dfa15f\",41056,1],[26,\"sw_amber_door_post\",\"6a47ea3ba6780b2d6196c55fd32e703ee427a3c80ab6c8095fb51864c6dfa15f\",41056,1],[27,\"sw_request_kiosk\",\"2f0935322daf5aa18002203748670abfb9d414ff90a4fef3d66c77b60459afa7\",73952,1],[28,\"sw_pendant_lamp\",\"b25b5df2b0a06e6c9bb16badb2a37317d7b320bde1198fe4a1c7a54e4396156b\",40472,1],[29,\"sw_pendant_lamp\",\"b25b5df2b0a06e6c9bb16badb2a37317d7b320bde1198fe4a1c7a54e4396156b\",40472,1],[30,\"sw_pendant_lamp\",\"b25b5df2b0a06e6c9bb16badb2a37317d7b320bde1198fe4a1c7a54e4396156b\",40472,1],[31,\"sw_pendant_lamp\",\"b25b5df2b0a06e6c9bb16badb2a37317d7b320bde1198fe4a1c7a54e4396156b\",40472,1]]",
+  "room_assets_json": "[[\"shell\",\"sw_room_shell\",\"acaa258e0438e17d42bb916af02cbb3066844db39fb754c8358511fdbb35ea37\",785756,1],[\"exterior\",\"sw_exterior\",\"48f89a5a7e27962bb2b52d6a04310c563dca859495b6ab66048d35518e186c03\",2753016,1]]",
+  "lights_json": "[[\"point\",0,0.6,0,\"#f59a12\",4,4,0],[\"point\",-5,1.6,-4.4,\"#4dff8c\",8,7,0],[\"point\",-5.6,2.4,-5.9,\"#4dff8c\",5,6,0],[\"point\",4.7,1.2,-3,\"#ff4033\",8,7,0],[\"point\",5.4,2.4,-6,\"#ff4033\",5,6,0],[\"point\",6.6,1.7,-1.4,\"#4aa3ff\",6,5,0],[\"point\",-3.6,5,-1.5,\"#a9bcd8\",5,9,0],[\"point\",3.6,5,-1.5,\"#a9bcd8\",5,9,0],[\"spot\",-4.6,3.4,0.6,\"#ffc58f\",20,9,110],[\"spot\",4.6,3.4,0.6,\"#ffc58f\",20,9,110],[\"spot\",-2.8,3.4,-3.2,\"#ffc58f\",20,9,110],[\"spot\",2.8,3.4,-3.2,\"#ffc58f\",20,9,110]]",
+  "audio_json": "null"
+ },
+ "room_assets": {
+  "assets": [
+   {
+    "id": "sw_room_shell",
+    "role": "shell",
+    "fallback_shape": null,
+    "sha256": "acaa258e0438e17d42bb916af02cbb3066844db39fb754c8358511fdbb35ea37",
+    "bytes": 785756,
+    "tris": 7842,
+    "size_m": [
+     17.73,
+     6.49,
+     13.53
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_exterior",
+    "role": "exterior",
+    "fallback_shape": null,
+    "sha256": "48f89a5a7e27962bb2b52d6a04310c563dca859495b6ab66048d35518e186c03",
+    "bytes": 2753016,
+    "tris": 29208,
+    "size_m": [
+     77.03,
+     21.88,
+     47.69
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_pendant_lamp",
+    "role": "part",
+    "fallback_shape": "lamp",
+    "sha256": "b25b5df2b0a06e6c9bb16badb2a37317d7b320bde1198fe4a1c7a54e4396156b",
+    "bytes": 40472,
+    "tris": 276,
+    "size_m": [
+     0.56,
+     0.83,
+     0.56
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_octagon_rug",
+    "role": "part",
+    "fallback_shape": "rug",
+    "sha256": "6883926ae69c6686f9c5e8d35f246e67c24a0d63b8ecdb6b678244e251170744",
+    "bytes": 22500,
+    "tris": 240,
+    "size_m": [
+     4.8,
+     0.04,
+     4.8
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_amber_ring",
+    "role": "part",
+    "fallback_shape": "ring",
+    "sha256": "f465f62ad8b19a6b950e41b99162bf0150e7009379861fa83c1471bf373a41e3",
+    "bytes": 67032,
+    "tris": 1616,
+    "size_m": [
+     2.58,
+     1.17,
+     2.58
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_dispatch_screen_wall",
+    "role": "part",
+    "fallback_shape": "screen",
+    "sha256": "c483bcc591cedc0fb9e45884bf4620309855b29f13d331834daa77e44158de7e",
+    "bytes": 196408,
+    "tris": 760,
+    "size_m": [
+     6.22,
+     3.52,
+     0.41
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_dispatch_console",
+    "role": "part",
+    "fallback_shape": "console",
+    "sha256": "930acccfd033cdb30fe3f75600c2a8d0d0a38bf19a250191ac93d37d5732da2e",
+    "bytes": 130616,
+    "tris": 368,
+    "size_m": [
+     4.94,
+     1.56,
+     0.94
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_server_rack",
+    "role": "part",
+    "fallback_shape": "terminal",
+    "sha256": "e3c6147d70c167f41f5d439d84806cfa9bf73b2d6276d1eef896ebac408e084c",
+    "bytes": 76308,
+    "tris": 306,
+    "size_m": [
+     0.63,
+     2.18,
+     1.11
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_glass_data_tank",
+    "role": "part",
+    "fallback_shape": "aquarium",
+    "sha256": "1ab1a7749560df2ad52a768eb38724970745bf6d4310f89f75277187aaafdc9b",
+    "bytes": 185832,
+    "tris": 2184,
+    "size_m": [
+     0.77,
+     3.34,
+     0.86
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_terrain_map_table",
+    "role": "part",
+    "fallback_shape": "table",
+    "sha256": "36a36787aa7efcab7207fcd48f2071234690238e88be9292ad6445bcfb492501",
+    "bytes": 162820,
+    "tris": 1272,
+    "size_m": [
+     2.22,
+     1.36,
+     1.32
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_print_shelf",
+    "role": "part",
+    "fallback_shape": "shelves",
+    "sha256": "e676ed472f3abf4e39ce9f287addcbb8f3ffb136a19cbd9cd0b62128ab5ebc72",
+    "bytes": 121268,
+    "tris": 1168,
+    "size_m": [
+     1.82,
+     2.23,
+     0.52
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_blueprint_floor_tile",
+    "role": "part",
+    "fallback_shape": "tile",
+    "sha256": "184906e4b6e1084c4f4012327f600664084a3f06859f8488989d0f4ea42eee9b",
+    "bytes": 15096,
+    "tris": 12,
+    "size_m": [
+     2.4,
+     0.01,
+     1.6
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_amber_door_post",
+    "role": "part",
+    "fallback_shape": "pillar",
+    "sha256": "6a47ea3ba6780b2d6196c55fd32e703ee427a3c80ab6c8095fb51864c6dfa15f",
+    "bytes": 41056,
+    "tris": 216,
+    "size_m": [
+     0.6,
+     2,
+     0.38
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_writing_desk",
+    "role": "part",
+    "fallback_shape": "desk",
+    "sha256": "5ccee8163c3dc444ca17d5f3e4377b750b127d48d68970d74974dce7cfaf94d8",
+    "bytes": 156500,
+    "tris": 748,
+    "size_m": [
+     1.6,
+     1.16,
+     0.8
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_stool",
+    "role": "part",
+    "fallback_shape": "stool",
+    "sha256": "aad0dd2b7b66b1c99fe858fe071e358a5f32608b4c00a6cca6d3ee277b7b47d0",
+    "bytes": 106172,
+    "tris": 272,
+    "size_m": [
+     0.4,
+     0.65,
+     0.42
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_code_forge",
+    "role": "part",
+    "fallback_shape": "desk",
+    "sha256": "10f3478bfbc33f83f4153583bbcb40b0d5bbf49eac4d617e12abea33b773d9bb",
+    "bytes": 81064,
+    "tris": 540,
+    "size_m": [
+     2,
+     3.68,
+     0.8
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_cutting_bay",
+    "role": "part",
+    "fallback_shape": "arch",
+    "sha256": "997b6938697d865bd2435827e8601b8a07127ac99b1f2bf769280b5202b652e9",
+    "bytes": 424320,
+    "tris": 1626,
+    "size_m": [
+     3.32,
+     2.9,
+     2
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1.1 (Blender 4.0 scripts): plain steel desk, PNG textures, screen image on base colour"
+   },
+   {
+    "id": "sw_sofa",
+    "role": "part",
+    "fallback_shape": "sofa",
+    "sha256": "fa02a1c98896b9d03e15dc11900111144be6ba20352c25105a348b692a80991d",
+    "bytes": 36604,
+    "tris": 464,
+    "size_m": [
+     2.1,
+     0.92,
+     0.92
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_potted_plant",
+    "role": "part",
+    "fallback_shape": "planter",
+    "sha256": "d9f9ede8066ca2f546acf649800a021ece1518feb0420fa0268560672be5e663",
+    "bytes": 27384,
+    "tris": 480,
+    "size_m": [
+     1.59,
+     1.34,
+     1.46
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_bookcase",
+    "role": "part",
+    "fallback_shape": "shelves",
+    "sha256": "7b0d283db4c82b26f4db3be563224ba3a8d8a4f8f1dc3ebc6e67a8424f5b0a8e",
+    "bytes": 238668,
+    "tris": 1924,
+    "size_m": [
+     1.56,
+     2.4,
+     0.99
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   },
+   {
+    "id": "sw_request_kiosk",
+    "role": "part",
+    "fallback_shape": "terminal",
+    "sha256": "2f0935322daf5aa18002203748670abfb9d414ff90a4fef3d66c77b60459afa7",
+    "bytes": 73952,
+    "tris": 146,
+    "size_m": [
+     0.52,
+     1.35,
+     0.42
+    ],
+    "license": "Original work for M4J0RD0M0-07; procedural textures, no third-party content",
+    "source": "spawn-asset-packs/switchyard-v1 (Blender 4.0 scripts)"
+   }
+  ]
+ }
+}
