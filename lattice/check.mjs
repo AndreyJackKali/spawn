@@ -50,7 +50,7 @@ const FORBIDDEN_PATTERNS = [
   [/[a-f0-9]{32}\.r2\.cloudflarestorage\.com/i, "R2 endpoint"],
   [/\broom_[0-9a-f]{32}\b/, "private room ID"],
   [/\bowner_[0-9a-f]{16,}\b/, "private owner ID"],
-  [/\bhttps?:\/\/(?!github\.com\/Spawn-Backrooms\/|polyhaven\.com\/|spawnbackrooms\.com\b|www\.spawn\.co\b)/i, "unapproved external URL"],
+  [/\bhttps?:\/\/(?!github\.com\/Spawn-Backrooms\/|polyhaven\.com\/|(?:spawnbackrooms\.com|www\.spawn\.co)(?::\d+)?(?=[/?#\s]|$))/i, "unapproved external URL"],
 ];
 
 /** Strict JSON parser rejecting duplicate object keys at any depth. */

@@ -157,6 +157,43 @@ test("shared catalog and bundled example proposal pass validation", async () => 
   assert.deepEqual(await validateProposalDir(new URL("./examples/002-bench-example", import.meta.url).pathname), []);
 });
 
+test("rejects URLs with an approved host as a prefix or username", async (t) => {
+  const { dir } = await createTempProposal(t, {
+    proposal: {
+      "https://spawnbackrooms.com.evil.example/x": 1,
+      links: [
+        "https://spawnbackrooms.com@evil.example/a",
+        "https://www.spawn.co@evil.example/",
+        "https://www.spawn.co.evil.example/",
+      ],
+    },
+  });
+  assert.deepEqual(await validateProposalDir(dir), [
+    "test-bench/proposal.json.<key>: contains unapproved external URL",
+    "test-bench/proposal.json.links[0]: contains unapproved external URL",
+    "test-bench/proposal.json.links[1]: contains unapproved external URL",
+    "test-bench/proposal.json.links[2]: contains unapproved external URL",
+  ]);
+});
+
+test("accepts approved URLs in proposal metadata", async (t) => {
+  const { dir } = await createTempProposal(t, {
+    proposal: {
+      links: [
+        "https://github.com/Spawn-Backrooms/spawn",
+        "https://polyhaven.com/a",
+        "https://spawnbackrooms.com",
+        "https://spawnbackrooms.com/path",
+        "https://www.spawn.co/path",
+        "https://www.spawn.co:443?view=1",
+        "See https://spawnbackrooms.com for details",
+        "https://www.spawn.co#about",
+      ],
+    },
+  });
+  assert.deepEqual(await validateProposalDir(dir), []);
+});
+
 test("valid temporary proposal passes all checks", async (t) => {
   const { dir } = await createTempProposal(t);
   assert.deepEqual(await validateProposalDir(dir), []);
