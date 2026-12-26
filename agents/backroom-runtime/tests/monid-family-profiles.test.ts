@@ -178,6 +178,22 @@ test('M25: two feeds that disagree both stay', async () => {
   assert.equal((b.h.evidence.load(b.id)!.normalized as any).records.length, 2);
 });
 
+test('M26: training, attendance and results stay with the people who were there', () => {
+  const sport = publicStageMap.blueprints.filter((item) => (item as any).membership.packet === 'M26').flatMap((item) => item.stages.map((stage) => [`${item.id}/${stage.id}`, stage.contributor] as const));
+  assert.deepEqual(sport.filter(([key]) => stageToolWork.has(key)).map(([key]) => key), ['PRESSBOX-74/step-01', 'PRESSBOX-74/step-02', 'SIGHTLINE-73/step-02']);
+  assert.equal(sport.filter(([, by]) => by === 'human').length, 8);
+});
+
+test('M26: later evidence overturns a grade without erasing it', async () => {
+  const b = await onStage('PRESSBOX-74/step-02');
+  b.judge('accepted');
+  const before = b.h.evidence.load(b.id)!;
+  const id = b.h.evidence.acceptKnowledge(b.reviewer, { evidenceId: b.id, statement: 'Graded likely on 5 January.', reuse: 'this-stage' });
+  b.h.evidence.withdrawKnowledge(b.reviewer, id, 'The window closed without the transfer.');
+  const after = b.h.evidence.load(b.id)!;
+  assert.deepEqual([after.review, after.original, after.subjectDigest], [before.review, before.original, before.subjectDigest]);
+});
+
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
   for (const packet of packets) for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) for (const stage of blueprint.stages) {
     assert.ok(stage.returns_to && stage.evidence && stage.provided_by, `${blueprint.id}/${stage.id}`);

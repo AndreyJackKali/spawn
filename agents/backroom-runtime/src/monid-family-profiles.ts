@@ -6,6 +6,7 @@ import learning from '../../../backrooms/catalogue/tool-profiles/learning.v1.jso
 import play from '../../../backrooms/catalogue/tool-profiles/play.v1.json' with { type: 'json' };
 import food from '../../../backrooms/catalogue/tool-profiles/food.v1.json' with { type: 'json' };
 import places from '../../../backrooms/catalogue/tool-profiles/places.v1.json' with { type: 'json' };
+import sport from '../../../backrooms/catalogue/tool-profiles/sport.v1.json' with { type: 'json' };
 import visual from '../../../backrooms/catalogue/tool-profiles/visual.v1.json' with { type: 'json' };
 import type { MonidArtifactClaim, MonidOutputContract, MonidOutputReading } from './monid-evidence.ts';
 import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts';
@@ -22,7 +23,7 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
  */
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
-const FAMILIES = [visual, stage, evidence, learning, play, food, places] as unknown as readonly FamilyFile[];
+const FAMILIES = [visual, stage, evidence, learning, play, food, places, sport] as unknown as readonly FamilyFile[];
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));

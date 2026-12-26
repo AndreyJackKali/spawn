@@ -24,6 +24,7 @@ Stages for a person, for the room's own agent or for another Backroom are in the
 | Games and worlds | [#1143](https://github.com/Spawn-Backrooms/spawn/issues/1143) | 3 |
 | Food and kitchens | [#1144](https://github.com/Spawn-Backrooms/spawn/issues/1144) | 2 |
 | Travel and places | [#1145](https://github.com/Spawn-Backrooms/spawn/issues/1145) | 11 |
+| Sport and clubs | [#1146](https://github.com/Spawn-Backrooms/spawn/issues/1146) | 3 |
 
 ## What the readers enforce
 

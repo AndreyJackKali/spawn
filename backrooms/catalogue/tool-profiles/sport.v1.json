@@ -1,0 +1,15 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M26",
+  "district": "sport",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "PRESSBOX-74": "sha256:d4757b3bcdc1c62a6858a19f823a407089057281f556b6c4d80e9ab56fe19c6c",
+    "SIGHTLINE-73": "sha256:eb7101b09374bba2f7304719cf38f7d206c7a0bb544da9383ea3a57007ae984a"
+  },
+  "stages": {
+    "PRESSBOX-74/step-01": { "gives": "The rumour. Not who sent it to the room.", "rules": ["dated"], "reviewer_checks": ["Which report is earliest, and does it name its own source?", "Are syndicated repeats counted once?"], "not_shown": "That the transfer will happen." },
+    "PRESSBOX-74/step-02": { "gives": "The players' and clubs' public names and the window dates.", "rules": ["dated", "seen-today"], "reviewer_checks": ["Is each registration rule quoted?", "Does the grade follow from the quoted evidence?"], "not_shown": "The outcome. Someone returns after the deadline to record it." },
+    "SIGHTLINE-73/step-02": { "gives": "The seat view with people's faces covered, and the public seating chart.", "rules": ["compares"], "reviewer_checks": ["Is the bay read from something visible in the photo?", "Is the obstruction in the photo and not only in the claim?"], "not_shown": "What the ticket holder is owed." }
+  }
+}
