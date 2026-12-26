@@ -15,7 +15,8 @@
     "evidence.retrieve": "record",
     "document.transcribe": "transcript",
     "code.build": "built",
-    "model.draft": "model"
+    "model.draft": "model",
+    "code.run": "ran"
   },
   "results": {
     "marks": {
@@ -76,6 +77,14 @@
         "several": "Gives at least two versions to choose from.",
         "coupon": "Gives a small test piece as its own file.",
         "print-settings": "Names the printer, the material and the settings."
+      }
+    },
+    "ran": {
+      "label": "What ran, on which machine and versions, and how it ended. A failed run is a result.",
+      "rules": {
+        "clean": "Every run began from a clean checkout.",
+        "two-systems": "Ran on at least two different systems.",
+        "same-input": "Every run used the same input."
       }
     }
   }

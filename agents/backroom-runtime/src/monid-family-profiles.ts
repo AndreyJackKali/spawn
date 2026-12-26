@@ -7,6 +7,7 @@ import play from '../../../backrooms/catalogue/tool-profiles/play.v1.json' with 
 import food from '../../../backrooms/catalogue/tool-profiles/food.v1.json' with { type: 'json' };
 import places from '../../../backrooms/catalogue/tool-profiles/places.v1.json' with { type: 'json' };
 import sport from '../../../backrooms/catalogue/tool-profiles/sport.v1.json' with { type: 'json' };
+import engineering from '../../../backrooms/catalogue/tool-profiles/engineering.v1.json' with { type: 'json' };
 import visual from '../../../backrooms/catalogue/tool-profiles/visual.v1.json' with { type: 'json' };
 import type { MonidArtifactClaim, MonidOutputContract, MonidOutputReading } from './monid-evidence.ts';
 import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts';
@@ -23,7 +24,7 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
  */
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
-const FAMILIES = [visual, stage, evidence, learning, play, food, places, sport] as unknown as readonly FamilyFile[];
+const FAMILIES = [visual, stage, evidence, learning, play, food, places, sport, engineering] as unknown as readonly FamilyFile[];
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));
@@ -174,6 +175,24 @@ const RESULTS: Record<string, { schema: v.GenericSchema; read: Reader }> = {
       if (rules.has('coupon') && !files.some((file) => file.name === 'coupon')) return 'COUPON_MISSING';
       if (rules.has('print-settings') && output.print === null) return 'PRINT_SETTINGS_MISSING';
       return keep({ ...output, files: files.map(({ url: _, ...file }) => file) }, files, maxFileBytes, ['A drawing is not a measurement. Nobody has tried it at full size yet.']);
+    },
+  },
+  ran: {
+    schema: v.strictObject({ runs: v.pipe(many(v.strictObject({
+      label: name, source: digest, input: digest, clean: v.boolean(), rig: v.picklist(['real', 'simulated']), system: line, tools: v.pipe(many(v.strictObject({ name: line, version: line }), 50), v.minLength(1)),
+      started_at: instant, commands: v.pipe(many(command, 100), v.minLength(1)), output: v.nullable(digest),
+    }), 50), v.minLength(1)) }),
+    read(output, rules, { given, nowMs }) {
+      const runs = output.runs as Array<{ label: string; source: string; input: string; clean: boolean; rig: string; system: string; started_at: string; commands: Array<{ exit_code: number }> }>;
+      const late = seenProblem(runs.map((run) => run.started_at), rules, nowMs);
+      if (late !== null) return late;
+      if (runs.some((run) => !given.includes(run.source) || !given.includes(run.input))) return 'NOT_MADE_FROM_OUR_FILE';
+      if (new Set(runs.map((run) => run.label)).size !== runs.length) return 'RUN_NAMED_TWICE';
+      if (rules.has('clean') && runs.some((run) => !run.clean)) return 'CHECKOUT_NOT_CLEAN';
+      if (rules.has('two-systems') && new Set(runs.map((run) => run.system.toLowerCase())).size < 2) return 'ONLY_ONE_SYSTEM';
+      if (rules.has('same-input') && new Set(runs.map((run) => run.input)).size > 1) return 'INPUTS_DIFFER';
+      const failed = runs.filter((run) => run.commands.some((item) => item.exit_code !== 0)).length, simulated = runs.filter((run) => run.rig === 'simulated').length;
+      return plain(output, false, [...(failed > 0 ? [`${failed} of ${runs.length} runs failed.`] : []), ...(simulated > 0 ? [`${simulated} of ${runs.length} runs were simulated.`] : [])]);
     },
   },
   built: {

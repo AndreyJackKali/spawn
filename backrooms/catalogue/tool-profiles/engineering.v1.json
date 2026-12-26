@@ -1,0 +1,28 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M27",
+  "district": "engineering",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "CALIPER-10": "sha256:aa93955b4078a5f4bf56aacc555e1ae00b6e7a385799633c74081e9abaad16e5",
+    "KERF-82": "sha256:0c968c6c6df63be797c8e87ab38ef83dcd51f4ff16b179a25607928b64e9d531",
+    "MAGPIE-77": "sha256:97fc275547d44ce257519056d2b9315bb488b7227f94ec7bdeffdc5d9a876c56",
+    "PORTAGE-79": "sha256:6f2e65dbfc45c63119228dfae303ce8e3c60a1e40642f9f56b51fa03e853b483",
+    "RIGBAY-91": "sha256:0c764a9bb9627a81d0023e4f3587b0c6854bbd508b6c227137d300b83aebb371",
+    "SWITCHYARD-76": "sha256:c6e6ff9c6f899f18f4f3508073bc0f4c92be7db10d57b00a574c717b274a9e05",
+    "THUMBPRINT-81": "sha256:7689bc34c73a2d4a4040167094122f0e63d666d66fba58320fe5c4e356aa628b"
+  },
+  "stages": {
+    "CALIPER-10/step-01": { "gives": "The measured sizes. No photo of the room it is in.", "rules": ["coupon"], "reviewer_checks": ["Is the part free of any load?", "Does every size carry a unit?"], "not_shown": "That it fits. A person prints and measures it." },
+    "CALIPER-10/step-02": { "gives": "The accepted model and the printer in use.", "rules": ["coupon", "print-settings"], "reviewer_checks": ["Are the printer, the material and the settings named?", "Is the coupon small enough to waste?"], "not_shown": "That the print succeeds." },
+    "KERF-82/step-01": { "gives": "The joint's nominal size.", "rules": ["coupon", "print-settings"], "reviewer_checks": ["Does the coupon step through several clearances?", "Is each step labelled on the part?"], "not_shown": "Which clearance fits. Each maker measures their own print." },
+    "MAGPIE-77/step-01": { "gives": "The three library names and the job.", "rules": ["dated", "versioned"], "reviewer_checks": ["Is each licence quoted for that exact release?", "Is the last release date given?"], "not_shown": "That any of them works. The next stage runs them." },
+    "MAGPIE-77/step-02": { "gives": "The shared example and the exact releases.", "rules": ["clean"], "reviewer_checks": ["Did every release run the same example from a clean checkout?", "Are failed installs kept?"], "not_shown": "That the library is safe or maintained." },
+    "PORTAGE-79/step-01": { "gives": "The public contract. Never a key.", "rules": [], "reviewer_checks": ["Is the recorded response kept beside the client?", "Is there no secret in the source or the log?"], "not_shown": "That it works on the second system." },
+    "PORTAGE-79/step-02": { "gives": "The client and the recorded input.", "rules": ["two-systems", "same-input"], "reviewer_checks": ["Are both systems the ones that were named?", "Is the exact version of everything listed?"], "not_shown": "That it works on other versions." },
+    "RIGBAY-91/step-01": { "gives": "The workload and the budget. Not the visitor's name.", "rules": ["priced", "seen-today"], "reviewer_checks": ["Does each price have a date and a currency?", "Is the total within the budget?"], "not_shown": "How fast it will be, or that parts are in stock." },
+    "RIGBAY-91/step-02": { "gives": "The part numbers.", "rules": ["versioned"], "reviewer_checks": ["Is each size, socket and power figure quoted from the manufacturer?"], "not_shown": "Measured results. Only the owner's own test gives those." },
+    "SWITCHYARD-76/step-02": { "gives": "The cleaned logs and the last good configuration.", "rules": [], "reviewer_checks": ["Did the original fault appear before the change?", "Was only one change made, and can it be undone?"], "not_shown": "That the real rig behaves the same." },
+    "THUMBPRINT-81/step-03": { "gives": "The screen, the task and the observed trouble. Not the person or a recording of them.", "rules": ["playtest-copy"], "reviewer_checks": ["Is only one control changed?", "Is the task the same as before?"], "not_shown": "That it is easier. A fresh participant shows that." }
+  }
+}

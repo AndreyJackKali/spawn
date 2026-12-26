@@ -194,6 +194,22 @@ test('M26: later evidence overturns a grade without erasing it', async () => {
   assert.deepEqual([after.review, after.original, after.subjectDigest], [before.review, before.original, before.subjectDigest]);
 });
 
+test('M27: reading about a library never claims that anything ran', async () => {
+  const ran = goodAnswer('MAGPIE-77/step-02'), record = goodAnswer('MAGPIE-77/step-01');
+  for (const answer of [ran, { ...record, runs: ran.runs }]) {
+    const b = await onStage('MAGPIE-77/step-01', answer);
+    assert.equal(b.h.evidence.load(b.id)!.reading.problem, 'RESULT_HAS_ANOTHER_SHAPE');
+  }
+  const b = await onStage('MAGPIE-77/step-02', record);
+  assert.equal(b.h.evidence.load(b.id)!.reading.problem, 'RESULT_HAS_ANOTHER_SHAPE', 'and a page about a test is not a test');
+});
+
+test('M27: failed and simulated runs are results, and are counted', async () => {
+  const b = await onStage('PORTAGE-79/step-02');
+  assert.deepEqual(b.h.evidence.load(b.id)!.reading.limitations, ['1 of 2 runs failed.', '1 of 2 runs were simulated.']);
+  for (const key of ['CALIPER-10/step-03', 'KERF-82/step-02', 'BREADBOARD-78/step-02']) assert.equal(stageOutputContract(key, { given: GIVEN, maxFileBytes: 1, nowMs: 0 }), undefined, `${key} is measured by a person`);
+});
+
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
   for (const packet of packets) for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) for (const stage of blueprint.stages) {
     assert.ok(stage.returns_to && stage.evidence && stage.provided_by, `${blueprint.id}/${stage.id}`);
