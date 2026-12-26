@@ -21,6 +21,13 @@ const AVC_C = Buffer.from(
   "hex",
 );
 
+// An AAC-LC configuration for a 48 kHz stereo track, as ffmpeg lays it out: an
+// untrimmed mp4a entry is measured only with one that reads.
+const MP4A_ESDS = Buffer.from(
+  "00000000038080802200020004808080144015000000000000000000000005808080021190068080800102",
+  "hex",
+);
+
 function u32(...values: number[]): Buffer {
   const bytes: number[] = [];
   for (const value of values)
@@ -143,6 +150,7 @@ function mp4(flagged?: Flagged, flags = 1): Uint8Array {
               u32(0, 0),
               u16(2, 16, 0, 0),
               u32(44100 << 16),
+              box("esds", MP4A_ESDS),
             ),
           ),
           box("stts", u32(0, 1, 4, 1024)),

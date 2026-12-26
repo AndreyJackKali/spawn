@@ -1915,6 +1915,117 @@ class Mp4Inspection {
     }
     requireValue(this.view.getUint16(entry.data + 16) === decoded);
   }
+  /** An `mp4a` entry keeps its decoder configuration in an `esds`
+   * (ISO 14496-14): one ES_Descriptor holding a DecoderConfigDescriptor
+   * for an audio stream, then an optional SLConfigDescriptor. A priming
+   * trim already reads that configuration strictly as AAC-LC above; a
+   * track whose edit delays nothing was measured without reading it at
+   * all, so an entry with no `esds`, a duplicated or unreadable one, or
+   * one describing a visual stream measured as valid audio no decoder
+   * can start. Other audio entries keep their own configuration boxes
+   * and are not read here. */
+  private mp4aConfig(children: Box[]) {
+    const config = this.one(children, "esds");
+    requireValue(config.end - config.data >= 4 && this.u32(config.data) === 0);
+    const stream = this.descriptor(config.data + 4, config.end);
+    requireValue(
+      stream?.tag === 0x03 &&
+        stream.end === config.end &&
+        stream.end - stream.start >= 3,
+    );
+    const flags = this.bytes[stream!.start + 2];
+    // A URL flag would name a stream outside this self-contained file,
+    // with a string of no set length.
+    requireValue((flags & 0x40) === 0);
+    const decoder = this.descriptor(
+      stream!.start + 3 + (flags & 0x80 ? 2 : 0) + (flags & 0x20 ? 2 : 0),
+      stream!.end,
+    );
+    // The object types an `mp4a` entry carries (MP4RA): MPEG-4 and
+    // MPEG-2 AAC, MPEG-1/2 audio, AC-3/E-AC-3/AC-4, DTS, Opus, Vorbis.
+    // Stream type 5 is audio; the byte's last bit is reserved as 1.
+    const objectType = decoder ? this.bytes[decoder.start] : 0;
+    requireValue(
+      decoder?.tag === 0x04 &&
+        decoder.end - decoder.start >= 13 &&
+        [
+          0x40, 0x66, 0x67, 0x68, 0x69, 0x6b, 0xa5, 0xa6, 0xa9, 0xaa, 0xab,
+          0xac, 0xad, 0xae, 0xaf, 0xdd,
+        ].includes(objectType) &&
+        this.bytes[decoder.start + 1] >> 2 === 5 &&
+        (this.bytes[decoder.start + 1] & 0x01) === 1,
+    );
+    let specific: ReturnType<Mp4Inspection["descriptor"]>;
+    if (decoder!.end - decoder!.start > 13) {
+      // The 13 fixed bytes precede the DecoderSpecificInfo. It tiles the
+      // rest of the DecoderConfigDescriptor, apart from an
+      // SLConfigDescriptor some muxers (Android's) nest inside it instead
+      // of beside it in the ES_Descriptor; both placements read the same.
+      const inner = this.descriptor(decoder!.start + 13, decoder!.end);
+      if (inner?.tag === 0x05) {
+        specific = inner;
+        if (specific.end < decoder!.end) {
+          const sync = this.descriptor(specific.end, decoder!.end);
+          requireValue(
+            sync?.tag === 0x06 &&
+              sync.end === decoder!.end &&
+              sync.end - sync.start >= 1,
+          );
+        }
+      } else {
+        requireValue(
+          inner?.tag === 0x06 &&
+            inner.end === decoder!.end &&
+            inner.end - inner.start >= 1,
+        );
+      }
+      if (objectType === 0x40) {
+        requireValue(specific !== undefined);
+        // MPEG-4 Audio starts from its AudioSpecificConfig: a 5-bit audio
+        // object type (never the null type 0), a 6-bit extension when that
+        // type is the 31 escape, then a sampling index that is not
+        // reserved; index 15 spells the rate out in 24 bits. The channel
+        // configuration after the index must fit too, so a plain config
+        // needs two bytes (five with an explicit rate) and an escaped one
+        // three (six). Reading the index at a fixed bit offset would
+        // judge the escape's extension instead and refuse valid configs
+        // or accept reserved indexes hiding behind it.
+        const length = specific!.end - specific!.start;
+        const bits = (at: number, width: number) => {
+          let value = 0;
+          for (let i = 0; i < width; i++) {
+            const bit = at + i;
+            value =
+              (value << 1) |
+              ((this.bytes[specific!.start + (bit >> 3)] >> (7 - (bit & 7))) & 1);
+          }
+          return value;
+        };
+        requireValue(length >= 2 && bits(0, 5) !== 0);
+        const escaped = bits(0, 5) === 31;
+        const indexAt = escaped ? 11 : 5;
+        requireValue(length * 8 >= indexAt + 8);
+        const rateIndex = bits(indexAt, 4);
+        requireValue(
+          rateIndex !== 13 &&
+            rateIndex !== 14 &&
+            length * 8 >= indexAt + 8 + (rateIndex === 15 ? 24 : 0),
+        );
+      }
+    } else {
+      // MPEG-4 Audio without an AudioSpecificConfig names nothing a
+      // decoder can start; MPEG-1/2 audio defines no specific info.
+      requireValue(objectType !== 0x40);
+    }
+    if (decoder!.end < stream!.end) {
+      const sync = this.descriptor(decoder!.end, stream!.end);
+      requireValue(
+        sync?.tag === 0x06 &&
+          sync.end === stream!.end &&
+          sync.end - sync.start >= 1,
+      );
+    }
+  }
   private samples(
     stbl: Box[],
     mdhdTicks: number,
@@ -3338,6 +3449,10 @@ class Mp4Inspection {
         if (entry.type === "ac-3" || entry.type === "ec-3")
           this.ac3Config(entry, details);
         if (entry.type === "Opus") this.opus(entry, details);
+        // A trimmed track's `mp4a` configuration is already read strictly
+        // as AAC-LC for the priming bound; an untrimmed one still has to
+        // carry a configuration that reads as audio.
+        if (entry.type === "mp4a" && !trimmedAudio) this.mp4aConfig(details);
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
