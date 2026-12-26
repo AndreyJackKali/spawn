@@ -35,7 +35,8 @@ export const roomToolRunSchema = v.strictObject({ option_id: identifier, input: 
 export type RoomToolRequest =
   | { action: 'options' }
   | ({ action: 'run' } & v.InferOutput<typeof roomToolRunSchema>)
-  | { action: 'read'; operation_ref: string }
+  /** `observe_only` never sends an uncertain paid request again, even where that is safe. */
+  | { action: 'read'; operation_ref: string; observe_only?: true }
   | { action: 'stop'; operation_ref: string };
 export interface RoomToolPlace { roomId: string; stageId: string; workflowRevision: string }
 
@@ -134,7 +135,7 @@ export class MonidRoomTools {
       const scope = await this.mine(principal, place, ref);
       if (request.action === 'stop') {
         try { await this.ports.driver.stop(principal, ref); } catch (error) { if (codeOf(error, '') !== 'MONID_RUN_IDENTITY_UNKNOWN') throw error; }
-      } else await this.catchUp(principal, ref, scope);
+      } else await this.catchUp(principal, ref, scope, request.observe_only === true);
       return this.view(principal, ref, true);
     }
     let stage: RoomToolStage | null;
@@ -194,6 +195,22 @@ export class MonidRoomTools {
     }
   }
 
+  /** The newest runs of a stage this agent holds, so that a replacement can find them. */
+  async operations(principal: MonidPrincipal, place: RoomToolPlace, limit = 10): Promise<Array<{ operation_ref: string; option_id: string; status: string }>> {
+    let stage: RoomToolStage | null;
+    try { stage = await this.ports.stage(principal, { ...place }); } catch { return refuse('ROOM_STAGE_UNAVAILABLE'); }
+    if (stage === null) return refuse('ROOM_STAGE_NOT_HELD');
+    const found: Array<{ operation_ref: string; option_id: string; status: string }> = [];
+    for (const originalId of this.ports.store.ofStage(principal.ownerId, place.roomId, place.stageId, limit)) {
+      try {
+        const { status } = await this.view(principal, originalId, true);
+        const request = (await this.ports.store.load(originalId))?.request as { operation?: unknown; routeId?: unknown } | undefined;
+        if (request?.operation === 'run') found.push({ operation_ref: originalId, option_id: request.routeId as string, status: status as string });
+      } catch (error) { if (!(error instanceof MonidAdmissionError)) throw error; }
+    }
+    return found;
+  }
+
   /** An operation is reached only from the room and stage it was made for. */
   private async mine(principal: MonidPrincipal, place: RoomToolPlace, originalId: string): Promise<MonidRetainedScope> {
     await this.ports.gate.access(principal, originalId);
@@ -204,9 +221,9 @@ export class MonidRoomTools {
   }
 
   /** Bring one operation up to date without ever starting it again. */
-  private async catchUp(principal: MonidPrincipal, originalId: string, scope: MonidRetainedScope): Promise<void> {
+  private async catchUp(principal: MonidPrincipal, originalId: string, scope: MonidRetainedScope, observeOnly = false): Promise<void> {
     const standing = this.ports.store.standing(originalId);
-    if (standing !== null && !standing.sending && (standing.state === 'unknown' || standing.state === 'claimed')) {
+    if (!observeOnly && standing !== null && !standing.sending && (standing.state === 'unknown' || standing.state === 'claimed')) {
       // The same request under the same key, and only where that is proven safe.
       try { await this.ports.gate.recover(principal, originalId); } catch { return; }
     }
@@ -315,10 +332,11 @@ function resultView(evidence: MonidEvidence) {
   // An invalid output is still shown, as the reviewer needs to see what came back.
   const full = evidence.erased ? '' : canonicalJson(evidence.reading.valid ? evidence.normalized : evidence.original);
   // Never cut between the two halves of one character.
+  const limitations = evidence.reading.limitations.slice(0, 64).map((item) => item.slice(0, 2048));
   const cut = full.slice(0, MAX_ROOM_TOOL_TEXT).replace(/[\ud800-\udbff]$/, '');
   return {
     evidence_ref: evidence.evidenceId, subject_digest: evidence.subjectDigest, valid: evidence.reading.valid, problem: evidence.reading.problem, empty: evidence.reading.empty,
-    limitations: evidence.reading.limitations, untrusted_text: cut, truncated: cut.length < full.length,
+    limitations, untrusted_text: cut, truncated: cut.length < full.length || limitations.length < evidence.reading.limitations.length,
     artifacts: evidence.artifacts.map((item) => ({ name: item.name, state: item.state, digest: item.digest, bytes: item.bytes, content_type: item.contentType, problem: item.problem })),
   };
 }

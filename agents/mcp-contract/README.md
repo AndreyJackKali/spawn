@@ -35,6 +35,10 @@ npx --no-install vitest run spawn-backend/tests/conversation-mcp-profile.test.ts
 
 The main catalogue and its native capture are unchanged by this command. A connection's own `tools/list` remains authoritative for what that host accepts.
 
+## Room tools, not yet offered
+
+[`room-tools.v1.json`](room-tools.v1.json) is the generated contract of five optional tools for running approved provider tools in a Backroom stage. They need a new scope, `rooms:use_tools`, to run or stop anything. The live server does not register them, so they are not in the 85-tool catalogue. See [Room tools for connected agents](../../docs/monid-connected-tools.md).
+
 ## Request size
 
 For HTTP POST, SPAWN limits the entire JSON-RPC body to **65,536 bytes**. A request over that limit receives HTTP 413 with error code `INVALID_MCP_BODY` before the tool handles it. Tool schemas describe their arguments; passing schema validation does not guarantee the serialized request fits over HTTP.

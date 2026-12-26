@@ -3,7 +3,7 @@
 Spawn issue: [#1131](https://github.com/Spawn-Backrooms/spawn/issues/1131). Joins [admission](monid-room-admission.md), [spending](monid-spending-limits.md), [attempts](monid-exact-attempts.md), [runs](monid-run-lifecycle.md), [choice](monid-tool-selection.md), [evidence](monid-evidence-review.md) and [settlement](monid-settlement.md).
 Implementation: `agents/backroom-runtime/src/monid-room-tools.ts`, `native-external-tools.ts` and `agents/backroom.ts`. Tests: `tests/monid-room-tools.test.ts`, `tests/backroom-external-tools.test.ts` and two scenarios in `tests/workerd.mjs`.
 
-`MonidRoomTools` is the one way an agent uses a tool in a room. Native agents use it here; connected agents use the same service in M10. **No production host mounts it, and no room has a tool enabled.**
+`MonidRoomTools` is the one way an agent uses a tool in a room. Native agents use it here; connected agents use the same service in [M10](monid-connected-tools.md). **No production host mounts it, and no room has a tool enabled.**
 
 ## What the agent can ask
 

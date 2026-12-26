@@ -75,6 +75,12 @@ export const EXTERNAL_MCP_TOOL_SCOPES = {
   spawn_propose_outsource: ["commissions:request", "rooms:read_selected"],
   spawn_get_outsource_status: ["commissions:request", "rooms:read_selected"],
   spawn_cancel_outsource: ["commissions:request", "rooms:read_selected"],
+  // Optional room tools. Reading a room never permits spending from its budget.
+  spawn_list_room_tools: ["rooms:read_selected"],
+  spawn_inspect_room_tool: ["rooms:read_selected"],
+  spawn_run_room_tool: ["rooms:use_tools", "rooms:read_selected"],
+  spawn_read_room_tool_run: ["rooms:read_selected"],
+  spawn_stop_room_tool_run: ["rooms:use_tools", "rooms:read_selected"],
   spawn_list_rooms: ["rooms:read_selected"],
   spawn_market_capabilities: ["markets:read", "rooms:read_selected"],
   spawn_list_market_trades: ["markets:read", "rooms:read_selected"],

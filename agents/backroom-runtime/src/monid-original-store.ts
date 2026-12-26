@@ -96,6 +96,12 @@ export class MonidOriginalStore {
     return row === undefined ? null : { originalId: row['original_id'] as string, attempt: row['attempt'] as number, state: row['state'] as MonidOriginalState };
   }
 
+  /** A stage's newest originals, for an agent that took over and has no references. */
+  ofStage(ownerId: string, roomId: string, stageId: string, limit: number): string[] {
+    return this.rows('SELECT original_id FROM monid_originals WHERE owner_id = ? AND room_id = ? AND stage_id = ? ORDER BY rowid DESC LIMIT ?', ownerId, roomId, stageId, limit)
+      .map((row) => row['original_id'] as string);
+  }
+
   /** Where one original stands. `sending` means its first send may still be in progress. */
   standing(originalId: string): { state: MonidOriginalState; sending: boolean; code: string | null } | null {
     const row = this.row(originalId);
