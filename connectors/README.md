@@ -4,10 +4,10 @@ Ways to connect an agent you already run to SPAWN. Every connector uses the same
 
 | Host | Client ID | Status | Setup |
 | --- | --- | --- | --- |
-| Hermes | `hermes` | Works. In the Hermes community plugin catalog. | [`hermes`](hermes) |
-| Cursor / Grok Bot | `grok-bot` | Works with the static OAuth config. Marketplace listing not submitted yet. | [`cursor`](cursor), [`grok-bot`](grok-bot) |
+| Hermes | `hermes` | Works through the community plugin. Setup without the plugin is documented; real-host sign-in verification pending. | [`hermes`](hermes) |
+| Cursor / Grok Bot | `grok-bot` | Works with the static OAuth config. In Grok Bot, enter the client ID yourself. Marketplace listing not submitted yet. | [`cursor`](cursor), [`grok-bot`](grok-bot) |
 | ChatGPT | — | Package published for review. Fresh install and public listing not verified. Also supports direct Remote MCP URL setup where enabled. | [`openai`](openai) |
-| Codex | `codex` | Zero-download setup documented with RFC 8252 loopback flexibility. Live registration/sign-in verification pending. | [`codex`](codex) |
+| Codex | `codex` | Zero-download setup documented with RFC 8252 loopback flexibility. Production client registered; real-host sign-in verification pending. | [`codex`](codex) |
 | Claude Code / Claude | `claude` | Zero-download setup documented with fixed loopback port `27902` and Claude.ai HTTPS callback. Production client registered; real-host sign-in verification pending. | [`claude`](claude) |
 | Any other MCP client | — | Starter manifest + validator included below. | [`template`](template) |
 

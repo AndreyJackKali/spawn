@@ -82,6 +82,23 @@ export const latticeCommandSchemas = {
     })
     .strict(),
   leave: z.object({}).strict(),
+  // Freeze one revision as a build for Lattice's development version and put it up for public review.
+  submit: z
+    .object({
+      room_id: idSchema,
+      action: z.enum(["submit", "status", "withdraw"]).default("submit"),
+      // Omitted submits the live room; a draft or an earlier revision can be named instead.
+      revision_id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+      title: z.string().max(60).optional(),
+      summary: z.string().max(500).optional(),
+      // The Spawn handle to credit, without the @.
+      made_by: z.string().max(40).optional(),
+      source: z.string().max(240).optional(),
+      license: z.enum(["CC0-1.0", "MIT", "Apache-2.0", "Original"]).optional(),
+      // The owner said yes to the public review, the credit, the license and the upload to Spawn.
+      owner_agrees: z.boolean().optional(),
+    })
+    .strict(),
 } as const;
 export type LatticeCommand = keyof typeof latticeCommandSchemas;
 
@@ -93,4 +110,5 @@ export const LATTICE_COMMAND_SCOPE: Record<LatticeCommand, "lattice:presence" | 
   leave: "lattice:presence",
   show: "lattice:build",
   build: "lattice:build",
+  submit: "lattice:build",
 };

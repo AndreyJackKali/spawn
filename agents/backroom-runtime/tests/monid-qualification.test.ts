@@ -222,6 +222,8 @@ test('a receipt cannot claim a level it does not have, or that the runner review
   await assert.rejects(receiptOf(h, id, 'bounded-research', { sourceRevision: 'main' }), code('QUALIFICATION_REQUEST_INVALID'));
   await assert.rejects(receiptOf(h, 'original-x', 'bounded-research'), (error) => error instanceof MonidQualificationError && error.code === 'QUALIFICATION_ORIGINAL_UNKNOWN');
   const own = await toolHost();
+  // A host may let a person working alone judge their own run. That is still not an independent review.
+  (own.evidence as any).ports.mayReviewOwn = () => true;
   own.w.response = reply('COMPLETED', DONE);
   const mine = await start(own);
   decide(own, mine, 'accepted', own.w.principal);

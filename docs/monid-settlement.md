@@ -19,7 +19,7 @@ A finished run is not a receipt. Each route needs a reviewed **billing qualifica
 
 It also says how long after the end a cost may still be provisional. The wait counts from when we first saw the end.
 
-Otherwise the hold stays, with its reason: `billing-not-qualified`, `endpoint-mismatch`, `still-running`, `provisional`, `cost-absent`, `cost-unreadable`, `final-cost-unknown`, `ending-changed` or `read-failed`. `openObligations()` lists all of them, plus overruns, open disputes and starts whose answer was lost.
+Otherwise the hold stays, with its reason: `billing-not-qualified`, `endpoint-mismatch`, `still-running`, `provisional`, `cost-absent`, `cost-unreadable`, `final-cost-unknown`, `ending-changed` or `read-failed`. A charge already made stands when its billing rule expires: reading the same bill again changes nothing, and a different bill opens the item again. `openObligations()` lists all of them, plus overruns, open disputes and starts whose answer was lost.
 
 Costs are exact to one micro-USD. A finer one is refused, never rounded.
 
