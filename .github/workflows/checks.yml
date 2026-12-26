@@ -68,7 +68,8 @@ jobs:
         with:
           node-version: 24
       - run: node lattice/check.mjs
-      - run: node --test lattice/check.test.mjs lattice/prepare.test.mjs
+      - run: node lattice/builds.mjs check
+      - run: node --test lattice/check.test.mjs lattice/prepare.test.mjs lattice/builds.test.mjs
 
   lattice-sync-worker:
     runs-on: ubuntu-latest
