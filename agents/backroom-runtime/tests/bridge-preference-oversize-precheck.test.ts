@@ -65,6 +65,6 @@ test('an ill-formed preference task is refused before preparePreferenceDispatch'
   const { failure, prepareCalls } = await sendWithMessage('pref_ill_formed', '\ud800');
   // The fresh binding schema rejects ill-formed strings before the task
   // preflight is reached; both boundaries precede preference preparation.
-  assert.equal((failure as Error)?.name, 'ValiError');
+  assert.match(String((failure as Error)?.message), /NATIVE_BINDING_INVALID/);
   assert.equal(prepareCalls, 0);
 });

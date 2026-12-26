@@ -90,8 +90,9 @@ test('bridge refuses a blank-rendering preference task before preparing intent, 
     async read() { return 'retained transcript'; },
     async abort() { calls.abort++; },
   }));
-  // The dispatch binding schema refuses the blank command first.
-  await assert.rejects(bridge.send(binding.binding_ref), { name: 'ValiError' });
+  // The dispatch binding schema refuses the blank command first, reported
+  // with the typed binding code like every other parseBinding refusal.
+  await assert.rejects(bridge.send(binding.binding_ref), /^Error: NATIVE_BINDING_INVALID$/);
   assert.deepEqual(
     { preparePreference: calls.preparePreference, prepare: calls.prepare,
       dispatch: calls.dispatch, admission: calls.admission },

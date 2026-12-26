@@ -503,7 +503,11 @@ function parseBindingWithSchema(
     ownPref.recipient = snapshotOwnDataObject(ownPref.recipient);
     ownBinding.work_preference = ownPref;
   }
-  const binding = v.parse(schema, ownBinding);
+  // A schema-invalid binding is the same failure class as the snapshot
+  // refusals above: report the typed code, not a raw ValibotError.
+  const parsed = v.safeParse(schema, ownBinding);
+  requireCondition(parsed.success, 'NATIVE_BINDING_INVALID');
+  const binding = parsed.output;
   requireCondition(bindingRef === undefined || binding.binding_ref === bindingRef, 'NATIVE_BINDING_MISMATCH');
   return binding;
 }
