@@ -142,8 +142,13 @@ const retainedScopeSchema = v.strictObject({
   cancelBehavior: v.picklist(['supported', 'unsupported']), resultDueMs: instant,
   /** The lasting resource this run creates or acts on, if any (M11). */
   resource: v.optional(monidResourceUseSchema),
+  /** The exact route this run used, see `monidRouteRevision`. Absent only on originals from before it was kept. */
+  routeRevision: v.optional(digest),
 });
 export type MonidRetainedScope = v.InferOutput<typeof retainedScopeSchema>;
+
+/** One name for one exact reviewed route. Any change to the route, also a new review, is another revision. */
+export const monidRouteRevision = (route: MonidQualifiedRoute): string => sha256Digest(canonicalJson(['spawn.monid-route-revision.v1', route]));
 
 export interface MonidAdmission {
   readonly version: typeof MONID_ADMISSION_VERSION;
@@ -455,7 +460,7 @@ export class MonidAdmissionGate {
         ownerId: authority.ownerId, actorId: authority.actorId, installationId: authority.installationId,
         roomId: authority.roomId, stageId: authority.stageId,
         workflowRevision: authority.workflowRevision, stageRevision: authority.stageRevision,
-        routeId: route.routeId, workspaceRef: authority.provider.workspaceRef,
+        routeId: route.routeId, routeRevision: monidRouteRevision(route), workspaceRef: authority.provider.workspaceRef,
         accountRef: authority.provider.accountRef, payerRef: authority.provider.payerRef,
         tenantRef: state.tenantRef, credentialRef: authority.provider.credentialRef,
         ...held, liabilityMinor: liability.totalMinor, boundDigest: liability.boundDigest,

@@ -15,6 +15,7 @@ import { MonidBudgetLedger, type MonidSql } from '../../src/monid-budget-ledger.
 import type { MonidEffectClass } from '../../src/monid-contracts.ts';
 import { monidPriceDigest } from '../../src/monid-cost-bound.ts';
 import { MonidOriginalStore, type MonidOriginal } from '../../src/monid-original-store.ts';
+import type { MonidRollout } from '../../src/monid-rollout.ts';
 import type { MonidStartControls } from '../../src/monid-start-queue.ts';
 import type { MonidResourceDesk } from '../../src/monid-resources.ts';
 import { MonidRunDriver, MonidRunStore } from '../../src/monid-run-lifecycle.ts';
@@ -77,7 +78,7 @@ export interface World {
   /** Who owns lasting resources (M11). Takes effect at the next `restart`. */
   resources?: MonidResourceDesk;
   /** The operator's off switches (M13). Takes effect at the next `restart`. */
-  controls?: MonidStartControls;
+  controls?: Pick<MonidStartControls, 'allows'> | Pick<MonidRollout, 'allows'>;
   store: MonidOriginalStore;
   runs: MonidRunStore;
   driver: MonidRunDriver;

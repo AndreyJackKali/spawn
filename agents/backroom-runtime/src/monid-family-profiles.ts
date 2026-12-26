@@ -26,6 +26,8 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
 const FAMILIES = [visual, stage, evidence, learning, play, food, places, sport, engineering, commerce] as unknown as readonly FamilyFile[];
+/** Which families a person has reviewed. A file says `proposed` until someone named has. */
+export const familyReviews: ReadonlyArray<{ packet: string; state: string }> = FAMILIES.map((family) => ({ packet: family.packet, state: family.review.state }));
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));

@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { MonidPrincipal } from '../src/monid-admission.ts';
+import { type MonidPrincipal, monidRouteRevision } from '../src/monid-admission.ts';
 import { QUALIFICATION_JOURNEYS, qualificationProblems, qualificationReceipt, qualificationReport, MonidQualificationError, type QualificationAbout, type QualificationJourney, type QualificationReceipt } from '../src/monid-qualification.ts';
 import { RUN, SECRET, tenantOf } from './fixtures/monid-room-world.ts';
-import { INPUT, PLACE, toolHost, type ToolHost } from './fixtures/monid-tool-host.ts';
+import { INPUT, PLACE, sameRoute, toolHost as anyHost, type ToolHost } from './fixtures/monid-tool-host.ts';
 
 const SOURCE = 'a'.repeat(40), RUN_ID = '01JGX222222222222222222222', LINK = 'https://files.example.com/plan.pdf?signature=x';
 const PDF = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 1, 2, 3]);
 const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected || assert.fail(`expected ${expected}, got ${String(error)}`);
 const reply = (status: string, extra: Record<string, unknown> = {}) => () => ({ status: ['RUNNING', 'STOPPING'].includes(status) ? 202 : 200, headers: {}, text: JSON.stringify({ runId: RUN_ID, status, stoppable: status === 'RUNNING', provider: 'exa', endpoint: '/search', ...extra }) });
 const DONE = { output: { results: [{ title: 'Harbour log, 1924', url: 'https://example.com/log', finding: 'The crane moved in March.' }] }, cost: { currency: 'USD', value: 0.01 }, providerResponse: { httpStatus: 200 } };
+const toolHost = async (...args: Parameters<typeof anyHost>) => sameRoute(await anyHost(...args));
 const paidKeys = (h: ToolHost) => new Set(h.w.sent.filter((item) => item.path === '/v1/run').map((item) => item.headers['idempotency-key'])).size;
 const REVIEWER = (h: ToolHost): MonidPrincipal => ({ ...h.w.principal, actorId: 'reviewer-01', installationId: 'install-reviewer' });
 
@@ -145,7 +146,6 @@ const JOURNEYS: Record<QualificationJourney, () => Promise<[ToolHost, string]>> 
     h.w.profile.stageRequirements[0].budgetPolicy.maxCostMinor = '40000';
     h.w.now += 8 * 86_400_000;
     h.w.authority.expiresAtMs = h.w.now + 86_400_000;
-    h.w.route.validUntil = new Date(h.w.now + 86_400_000).toISOString();
     const sent = h.w.sent.length;
     const again = await h.tools.handle(h.w.principal, PLACE, { action: 'run', option_id: RUN.routeId, input: INPUT, rationale: 'Again.' }).catch((error: { code: string }) => error);
     assert.ok(!('kind' in again) || again.kind !== 'operation' || again.operation_ref === id);
@@ -155,6 +155,7 @@ const JOURNEYS: Record<QualificationJourney, () => Promise<[ToolHost, string]>> 
 };
 
 const shown = new Map<QualificationJourney, QualificationReceipt>();
+const revisionShown = () => shown.get('bounded-research')!.routeRevision;
 for (const [journey, play] of Object.entries(JOURNEYS) as Array<[QualificationJourney, typeof JOURNEYS[QualificationJourney]]>) {
   test(`${journey}: ${QUALIFICATION_JOURNEYS[journey]}`, async () => {
     const [h, id] = await play();
@@ -164,6 +165,7 @@ for (const [journey, play] of Object.entries(JOURNEYS) as Array<[QualificationJo
     if (journey !== 'outcome-unresolved') await h.settlement.reconcile(h.w.principal, id);
     const receipt = await receiptOf(h, id, journey);
     assert.deepEqual(qualificationProblems(receipt), []);
+    assert.equal(receipt.routeRevision, monidRouteRevision(h.w.route), 'the receipt names the exact route that ran');
     const text = JSON.stringify(receipt);
     for (const hidden of ['room-01', 'owner-01', 'agent-01', 'reviewer-01', 'Harbour', 'spawn"', 'account-01', tenantOf(), SECRET, id, RUN_ID]) assert.ok(!text.includes(hidden), hidden);
     shown.set(journey, receipt);
@@ -171,20 +173,20 @@ for (const [journey, play] of Object.entries(JOURNEYS) as Array<[QualificationJo
 }
 
 test('the report keeps levels apart and never calls fixtures live', () => {
-  const report = qualificationReport({ routeId: RUN.routeId, sourceRevision: SOURCE }, [...shown.values()]);
+  const report = qualificationReport({ routeId: RUN.routeId, routeRevision: revisionShown(), sourceRevision: SOURCE }, [...shown.values()]);
   assert.ok(report.journeys.every((item) => item.levels.fixture === 'shown' && item.levels['mounted-synthetic'] === 'not-run' && item.levels['live-provider'] === 'not-run'));
   assert.deepEqual([report.complete, report.gaps.length], [false, 20]);
   const live = [...shown.values()].map((receipt) => ({ ...receipt, level: 'live-provider', hostRevision: 'b'.repeat(40), observationRef: 'observation-01' }));
-  assert.equal(qualificationReport({ routeId: RUN.routeId, sourceRevision: SOURCE }, live).complete, true);
-  assert.equal(qualificationReport({ routeId: RUN.routeId, sourceRevision: SOURCE }, live.slice(1)).complete, false, 'one missing journey keeps it open');
+  assert.equal(qualificationReport({ routeId: RUN.routeId, routeRevision: revisionShown(), sourceRevision: SOURCE }, live).complete, true);
+  assert.equal(qualificationReport({ routeId: RUN.routeId, routeRevision: revisionShown(), sourceRevision: SOURCE }, live.slice(1)).complete, false, 'one missing journey keeps it open');
   const failed = { ...live[0]!, stageMovedOn: false };
-  const mixed = qualificationReport({ routeId: RUN.routeId, sourceRevision: SOURCE }, [...live, failed]);
+  const mixed = qualificationReport({ routeId: RUN.routeId, routeRevision: revisionShown(), sourceRevision: SOURCE }, [...live, failed]);
   assert.deepEqual([mixed.complete, mixed.journeys[0]!.levels['live-provider'], mixed.journeys[0]!.problems], [false, 'failed', ['STAGE_NOT_MOVED_ON']], 'a pass does not hide a failure');
 });
 
 test('proof for another route, source or adapter, or a made-up one, is refused', () => {
-  const [receipt] = shown.values(), about = { routeId: RUN.routeId, sourceRevision: SOURCE };
-  for (const over of [{ routeId: 'route-02' }, { sourceRevision: 'c'.repeat(40) }, { adapterRevision: 'other' }]) assert.throws(() => qualificationReport(about, [{ ...receipt, ...over }]), code('QUALIFICATION_RECEIPT_FOR_ANOTHER_SOURCE'));
+  const [receipt] = shown.values(), about = { routeId: RUN.routeId, routeRevision: revisionShown(), sourceRevision: SOURCE };
+  for (const over of [{ routeId: 'route-02' }, { routeRevision: `sha256:${'9'.repeat(64)}` }, { sourceRevision: 'c'.repeat(40) }, { adapterRevision: 'other' }]) assert.throws(() => qualificationReport(about, [{ ...receipt, ...over }]), code('QUALIFICATION_RECEIPT_FOR_ANOTHER_SOURCE'));
   for (const bad of [null, {}, { ...receipt, note: 'passed' }, { ...receipt, journey: 'demo' }, { ...receipt, money: { ...receipt!.money, netMinor: '-1' } }]) assert.throws(() => qualificationReport(about, [bad]), code('QUALIFICATION_RECEIPT_INVALID'));
 });
 
@@ -228,4 +230,12 @@ test('a receipt cannot claim a level it does not have, or that the runner review
   const mine = await start(own);
   decide(own, mine, 'accepted', own.w.principal);
   assert.deepEqual(qualificationProblems(await receiptOf(own, mine, 'bounded-research')), ['REVIEW_NOT_INDEPENDENT']);
+});
+
+test('a run from before route revisions were kept can prove nothing', async () => {
+  const h = await toolHost();
+  h.w.response = reply('COMPLETED', DONE);
+  const id = await start(h), load = h.w.store.load.bind(h.w.store);
+  h.w.store.load = async (originalId) => { const found = await load(originalId); if (found !== null) delete found.scope.routeRevision; return found; };
+  await assert.rejects(receiptOf(h, id, 'bounded-research'), code('QUALIFICATION_ROUTE_REVISION_UNKNOWN'));
 });
