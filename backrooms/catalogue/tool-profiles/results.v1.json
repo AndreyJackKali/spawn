@@ -16,7 +16,8 @@
     "document.transcribe": "transcript",
     "code.build": "built",
     "model.draft": "model",
-    "code.run": "ran"
+    "code.run": "ran",
+    "quote.request": "quotes"
   },
   "results": {
     "marks": {
@@ -86,6 +87,10 @@
         "two-systems": "Ran on at least two different systems.",
         "same-input": "Every run used the same input."
       }
+    },
+    "quotes": {
+      "label": "What each asked maker answered. A quote is an offer, never an order.",
+      "rules": {}
     }
   }
 }

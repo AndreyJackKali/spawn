@@ -1,0 +1,29 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M28",
+  "district": "commerce",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "BACKLABEL-84": "sha256:b0f18997b687da60e6277df3999b785eea47dd268c395a3b015fb7bf0e6ea4bf",
+    "BAROMETER-96": "sha256:3c772220afc82cea2a47023c38c0539c0c28de79b028d3f8f3a1f58775b2f76c",
+    "BOTTLECAP-85": "sha256:f755bb7637b0b54cde0d45c91f6d8ee634ea859521fb1c89c91175fd366947cb",
+    "CURBSIDE-88": "sha256:178201efbfd3d60f66b6c5f11a34798de8beddc2d7e69b5cba76adf4b0a1d318",
+    "NAMEPLATE-87": "sha256:74758aab28111d2e25798ac05170d51d0fbb69296fd698b92e1c321970b211bb",
+    "PARCEL-90": "sha256:0602aeb98a203d3bba0604c8c5d07c342582dd3618687d0b86602a2904f9077a",
+    "SHELFTEST-93": "sha256:22ad2fa8d32ed377f9cca651eb9fdaf88c704377e21acb39058e2cbfe9ac501d",
+    "VARIANT-89": "sha256:d53c2b60fd185f04198b1a05e9b500c5a8045afd545c7da8e60a9b46cd8ba4f4"
+  },
+  "stages": {
+    "BACKLABEL-84/step-02": { "gives": "The product claims and the two drafts. Not the account or the earnings.", "rules": ["dated", "seen-today"], "reviewer_checks": ["Does each claim have a source that says exactly that?", "Is the disclosure visible at phone size?"], "not_shown": "That the offer is still open after today." },
+    "BAROMETER-96/step-03": { "gives": "The event and the named data source. Not the prediction.", "rules": ["dated"], "reviewer_checks": ["Is this the source named before the event?", "Is the outcome's own time quoted?"], "not_shown": "Whether the forecast was good. The room scores it. It is never advice to trade." },
+    "BOTTLECAP-85/step-01": { "gives": "The product idea, if the owner agrees to share it.", "rules": ["two-publishers", "dated"], "reviewer_checks": ["Is each signal from a named public source?", "Is the strongest anecdote labelled as one?"], "not_shown": "That anyone will buy it." },
+    "CURBSIDE-88/step-01": { "gives": "The photos the owner agreed to send.", "rules": [], "reviewer_checks": ["Is each defect visible in a photo?", "Is what cannot be seen listed as unknown?"], "not_shown": "That the frame is sound. Someone must handle it." },
+    "CURBSIDE-88/step-02": { "gives": "The item and its condition. Not the owner's address.", "rules": ["priced", "dated"], "reviewer_checks": ["Are these sold prices and not asking prices?", "Does the condition match?"], "not_shown": "What this item will sell for." },
+    "NAMEPLATE-87/step-03": { "gives": "The shortlisted names, if the owner agrees to look them up.", "rules": ["seen-today"], "reviewer_checks": ["Does each lookup name the register and the date?", "Are the listeners' own spellings used?"], "not_shown": "That a name is free to use. That needs a legal search." },
+    "PARCEL-90/step-01": { "gives": "The kind of gift, the price limit and the date. Not the recipient's name or the joke.", "rules": ["priced", "seen-today"], "reviewer_checks": ["Is the option in stock by the date, in the source's own words?", "Is delivery included in the price?"], "not_shown": "That it will arrive in time. Nothing is bought." },
+    "PARCEL-90/step-02": { "gives": "The request the giver approved, to the maker they chose.", "rules": [], "reviewer_checks": ["Did the giver approve this exact request?", "Is an unanswered maker marked unconfirmed?"], "not_shown": "An order. A quote is not accepted until the giver says so elsewhere." },
+    "SHELFTEST-93/step-01": { "gives": "The two products. Not the wearer's body measurements.", "rules": ["versioned", "seen-today"], "reviewer_checks": ["Does each size have a unit and a source?", "Are the return terms dated?"], "not_shown": "How it fits. A person tries it on." },
+    "VARIANT-89/step-01": { "gives": "The closeups of the sleeves and labels.", "rules": ["compares"], "reviewer_checks": ["Is each mark tied to one photo?", "Is every inconclusive mark listed?"], "not_shown": "That the record is authentic." },
+    "VARIANT-89/step-02": { "gives": "The confirmed marks and the condition.", "rules": ["priced", "dated"], "reviewer_checks": ["Is each sale of the same variant?", "Is a near match left out or marked?"], "not_shown": "What this copy is worth." }
+  }
+}

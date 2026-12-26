@@ -26,6 +26,7 @@ Stages for a person, for the room's own agent or for another Backroom are in the
 | Travel and places | [#1145](https://github.com/Spawn-Backrooms/spawn/issues/1145) | 11 |
 | Sport and clubs | [#1146](https://github.com/Spawn-Backrooms/spawn/issues/1146) | 3 |
 | Engineering and making | [#1147](https://github.com/Spawn-Backrooms/spawn/issues/1147) | 11 |
+| Commerce and finance | [#1148](https://github.com/Spawn-Backrooms/spawn/issues/1148) | 11 |
 
 ## What the readers enforce
 

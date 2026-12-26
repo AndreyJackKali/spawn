@@ -8,6 +8,7 @@ import food from '../../../backrooms/catalogue/tool-profiles/food.v1.json' with 
 import places from '../../../backrooms/catalogue/tool-profiles/places.v1.json' with { type: 'json' };
 import sport from '../../../backrooms/catalogue/tool-profiles/sport.v1.json' with { type: 'json' };
 import engineering from '../../../backrooms/catalogue/tool-profiles/engineering.v1.json' with { type: 'json' };
+import commerce from '../../../backrooms/catalogue/tool-profiles/commerce.v1.json' with { type: 'json' };
 import visual from '../../../backrooms/catalogue/tool-profiles/visual.v1.json' with { type: 'json' };
 import type { MonidArtifactClaim, MonidOutputContract, MonidOutputReading } from './monid-evidence.ts';
 import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts';
@@ -24,7 +25,7 @@ import { publicStageMap, type StageCapability } from './monid-stage-coverage.ts'
  */
 export interface StageToolProfile { gives: string; rules: readonly string[]; reviewer_checks: readonly string[]; not_shown: string }
 interface FamilyFile { packet: string; district: string; review: { state: string; reviewed_by: string | null }; stages: Record<string, StageToolProfile> }
-const FAMILIES = [visual, stage, evidence, learning, play, food, places, sport, engineering] as unknown as readonly FamilyFile[];
+const FAMILIES = [visual, stage, evidence, learning, play, food, places, sport, engineering, commerce] as unknown as readonly FamilyFile[];
 export const toolResults = resultsJson as unknown as { capabilities: Record<string, string>; results: Record<string, { label: string; rules: Record<string, string> }> };
 
 const line = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000));
@@ -58,6 +59,8 @@ const BUILD_TYPES = ['application/zip', 'application/gzip', 'text/html', 'applic
 const MODEL_TYPES = ['model/step', 'model/stl', 'model/3mf', 'image/svg+xml', 'image/vnd.dxf', 'application/pdf', 'text/x-gcode'];
 const LOSSLESS = ['image/png', 'image/tiff'];
 
+/** Someone else's price for something. It is not what the tool cost us, and not what a customer pays us. */
+const price = v.strictObject({ minor: v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]{0,14})$/)), currency: v.pipe(v.string(), v.regex(/^[A-Z]{3}$/)), unit: line, on: day });
 /** A number without a unit is refused. */
 const measure = v.strictObject({ of: line, value: v.pipe(v.string(), v.regex(/^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$/)), unit: v.picklist(['mm', 'cm', 'm', 'in', 'deg']) });
 /** One command that ran, and how it ended. */
@@ -113,7 +116,7 @@ const RESULTS: Record<string, { schema: v.GenericSchema; read: Reader }> = {
   sources: {
     schema: v.strictObject({ items: many(v.strictObject({
       url: link, title: line, publisher: line, published_on: v.nullable(day), about_on: v.nullable(day), seen_at: instant, quote: line, stands: v.picklist(['supports', 'disputes', 'context']),
-      price: v.nullable(v.strictObject({ minor: v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]{0,14})$/)), currency: v.pipe(v.string(), v.regex(/^[A-Z]{3}$/)), unit: line, on: day })),
+      price: v.nullable(price),
     }), 200) }),
     read(output, rules, { nowMs }) {
       const items = output.items as Array<{ url: string; publisher: string; published_on: string | null; seen_at: string; stands: string; price: unknown }>;
@@ -160,6 +163,21 @@ const RESULTS: Record<string, { schema: v.GenericSchema; read: Reader }> = {
       if (rules.has('scale') && files.some((file) => file.scale === null)) return 'SCALE_MISSING';
       if (rules.has('attribution') && output.credit.length === 0) return 'CREDIT_MISSING';
       return keep({ ...output, files: files.map(({ url: _, ...file }) => file) }, files, maxFileBytes);
+    },
+  },
+  quotes: {
+    schema: v.strictObject({ quotes: v.pipe(many(v.strictObject({
+      maker: line, item: line, asked_at: instant, answer: v.picklist(['quoted', 'declined', 'no-answer']), price: v.nullable(price), ready_by: v.nullable(day), valid_until: v.nullable(instant), conditions: many(line, 50),
+    }), 50), v.minLength(1)) }),
+    read(output, rules, { nowMs }) {
+      const quotes = output.quotes as Array<{ asked_at: string; answer: string; price: unknown; ready_by: string | null; valid_until: string | null }>;
+      const late = seenProblem(quotes.map((quote) => quote.asked_at), rules, nowMs);
+      if (late !== null) return late;
+      if (quotes.some((quote) => quote.answer === 'quoted' && (quote.price === null || quote.valid_until === null))) return 'QUOTE_INCOMPLETE';
+      if (quotes.some((quote) => quote.answer !== 'quoted' && (quote.price !== null || quote.ready_by !== null || quote.valid_until !== null))) return 'PRICE_WITHOUT_A_QUOTE';
+      if (quotes.some((quote) => quote.valid_until !== null && Date.parse(quote.valid_until) <= nowMs)) return 'QUOTE_EXPIRED';
+      const open = quotes.filter((quote) => quote.answer !== 'quoted').length;
+      return plain(output, open === quotes.length, ['A quote is not an order. Nothing was bought.', ...(open > 0 ? [`${open} of ${quotes.length} makers gave no quote.`] : [])]);
     },
   },
   model: {

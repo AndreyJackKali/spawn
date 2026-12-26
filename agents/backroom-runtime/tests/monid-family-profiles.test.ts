@@ -210,6 +210,31 @@ test('M27: failed and simulated runs are results, and are counted', async () => 
   for (const key of ['CALIPER-10/step-03', 'KERF-82/step-02', 'BREADBOARD-78/step-02']) assert.equal(stageOutputContract(key, { given: GIVEN, maxFileBytes: 1, nowMs: 0 }), undefined, `${key} is measured by a person`);
 });
 
+test('M28: a price in a result, the tool’s own bill and an accepted result stay three different things', async () => {
+  const key = 'PARCEL-90/step-02', b = await onStage(key);
+  await b.h.settlement.reconcile(b.h.w.principal, b.id);
+  const cost = () => JSON.stringify(b.h.settlement.liability(b.id));
+  const before = cost();
+  assert.ok(!before.includes('4200'), 'the maker’s price is never our cost');
+  b.judge('accepted');
+  assert.equal(cost(), before, 'accepting work changes no bill');
+  assert.deepEqual(b.h.evidence.load(b.id)!.reading.limitations, ['A quote is not an order. Nothing was bought.', '1 of 2 makers gave no quote.']);
+});
+
+test('M28: no commerce tool may spend, hold or sign', () => {
+  for (const key of keysOf('M28')) {
+    const { effects } = stageToolWork.get(key)!.stage;
+    assert.ok(!effects.includes('financial') && !effects.includes('persistent'), key);
+    assert.equal(effects.includes('external'), key === 'PARCEL-90/step-02', `${key}: only the quote request leaves the room`);
+  }
+});
+
+test('M28: a quote ends at its own time, not when it is read', () => {
+  const key = 'PARCEL-90/step-02', answer = goodAnswer(key), end = Date.parse(answer.quotes[0].valid_until), read = (nowMs: number) => stageOutputContract(key, { given: [], maxFileBytes: 1, nowMs })!.read(answer);
+  assert.equal(read(end - 1).valid, true);
+  assert.deepEqual(read(end), { valid: false, problem: 'QUOTE_EXPIRED' });
+});
+
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
   for (const packet of packets) for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) for (const stage of blueprint.stages) {
     assert.ok(stage.returns_to && stage.evidence && stage.provided_by, `${blueprint.id}/${stage.id}`);
