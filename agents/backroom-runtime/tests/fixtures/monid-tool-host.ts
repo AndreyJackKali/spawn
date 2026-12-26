@@ -64,7 +64,7 @@ export async function toolHost(sql?: MonidSql, entry: MonidPrincipal['entry'] = 
             dueAtMs: w.now + 3_600_000, maxEvidenceAgeMs: 60_000, continuationPoint: requirement.continuationPoint },
           options: [monidRouteOption({ profile: w.profile, stageId: 'step-01', route: w.route, binding: w.binding, record: w.ports.registry.get('exa', '/search')!, costBound: w.bound, runInput: INPUT,
             maxAttempts: w.authority.budget.maxAttempts, capabilities: [host.capability], completesInMs: 60_000, evidence: 'secondary', outcomes: host.evidence.outcomes('owner-01', 'room-01', RUN.routeId),
-            observedAtMs: w.now, validUntilMs: w.now + 60_000, monidHost: MONID_RECIPIENT }, w.now)],
+            observedAtMs: w.now, validUntilMs: w.now + 60_000, monidHost: w.credentials?.recipientOf?.(w.authority.provider) ?? MONID_RECIPIENT }, w.now)],
         });
       } }, { now: () => w.now });
   };

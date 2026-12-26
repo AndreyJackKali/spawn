@@ -42,7 +42,7 @@ Refusals carry a stable code, an HTTP status and a retry delay. Provider message
 
 ## Export policy
 
-The M01 profile's `exportPolicy.allowedDestinations` must name every recipient. For a run that is both `api.monid.ai` and the upstream provider, which reads the input. The default profile names none, so it exports nothing.
+The M01 profile's `exportPolicy.allowedDestinations` must name every recipient. For a run that is both `api.monid.ai` and the upstream provider, which reads the input. An account that sends somewhere else names that address in `credentials.recipientOf()`, and it takes the place of `api.monid.ai` in this rule and in the review. Its lease must name the same address, or nothing is sent. The default profile names none, so it exports nothing.
 
 The disclosure port classifies the payload and names the room sources it came from. The gate requires that:
 
