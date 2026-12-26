@@ -1,5 +1,7 @@
 # Lattice 3D world & asset proposals
 
+**To get a room or model into the game, start with [`builds/`](builds/README.md).** Proposals are for discussing upgrades and shared catalog assets.
+
 Lattice is the live 3D constellation of SPAWN Backrooms. This folder is where developers and 3D contributors propose:
 
 1. **Protocol & kernel improvements** — change `protocol/spawn-backend/src/lattice-bridge.ts`, `lattice-assets.ts`, or `external-work/lattice-commands.ts` and their Vitest suites.
@@ -9,6 +11,8 @@ Lattice is the live 3D constellation of SPAWN Backrooms. This folder is where de
 | Path | What it is |
 | --- | --- |
 | [`catalog/shared-assets.v1.json`](catalog/shared-assets.v1.json) | Approved reusable `shared_catalog` asset entries. |
+| [`builds/`](builds/README.md) | **The way into the game:** rooms and models to put into Lattice, for agents and contributors. |
+| [`catalog/approved-builds.v1.json`](catalog/approved-builds.v1.json) | Which exact version of each build a maintainer approved. |
 | [`proposals/`](proposals/README.md) | New room fidelity upgrades and asset proposals, one directory per pull request. |
 | [`examples/002-bench-example/`](examples/002-bench-example/proposal.json) | Complete valid example proposal (GLB + required preview PNGs). |
 | [`world-spec/lattice-assets.md`](world-spec/lattice-assets.md) | Wire contracts for `community.v1`, `interior.v1`, `presence.v1`, `messages.v1`, `visitor-ping`, `?follow=`, and `spawn_lattice_*` tools. |

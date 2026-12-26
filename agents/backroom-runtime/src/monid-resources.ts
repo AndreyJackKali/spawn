@@ -508,6 +508,13 @@ export class MonidResourceDesk implements MonidResourcePort {
     }).sort((a, b) => a.deadlineMs - b.deadlineMs || (a.resourceRef < b.resourceRef ? -1 : 1)).slice(0, limit);
   }
 
+  /** Every resource that may still exist, due or not, with all its originals. An account or route it needs cannot go yet. */
+  held(): Array<{ resourceRef: string; roomId: string; ownerId: string; accountRef: string; providerId: string; endpoints: string[]; state: MonidResourceState; originals: string[] }> {
+    return this.rows('SELECT resource_json FROM monid_resources ORDER BY rowid').map((row) => this.read(row)).filter((resource) => !TERMINAL.includes(resource.state)).map((resource) => ({
+      resourceRef: resource.resourceRef, roomId: resource.roomId, ownerId: resource.ownerId, accountRef: resource.accountRef, providerId: resource.contract.providerId,
+      endpoints: [resource.contract.provision.endpointId, ...callsOf(resource.contract).map((item) => item.call.endpointId)], state: this.stateOf(resource), originals: this.originals(resource.resourceRef) }));
+  }
+
   // -- inside -------------------------------------------------------------------
 
   private rows(query: string, ...bindings: Array<string | number | null>) { return Array.from(this.sql.exec(query, ...bindings)); }

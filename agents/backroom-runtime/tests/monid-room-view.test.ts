@@ -55,7 +55,7 @@ test('one real room, reloaded at every step, keeps tool, review and payment apar
   assert.deepEqual([paid.state, progress(paid)[2], paid.money.map((item) => item.about)], ['awaiting-review', 'Settled', ['final']]);
   const evidence = h.evidence.load(id)!;
   assert.equal(paid.actions[0]!.about.subjectDigest, evidence.subjectDigest);
-  h.evidence.review(h.w.principal, { evidenceId: id, subjectDigest: evidence.subjectDigest, decision: 'accepted', meetsAcceptance: true, reasons: 'Named.' });
+  h.evidence.review({ ...h.w.principal, actorId: 'reviewer-01' }, { evidenceId: id, subjectDigest: evidence.subjectDigest, decision: 'accepted', meetsAcceptance: true, reasons: 'Named.' });
   assert.equal((await reload(h, id)).state, 'accepted');
 });
 
@@ -144,7 +144,7 @@ test('every reason a tool cannot be used is plain words, and a person’s stage 
   assert.deepEqual([person.state, person.actions], ['needs-person', []]);
   assert.equal(roomToolView(facts()).state, 'unavailable', 'no list is not permission');
   const queued = (state: string, code: string | null) => roomToolView(facts({ options, queue: { entryRef: 'start-1', state, code } as never }));
-  assert.deepEqual([queued('waiting', null).state, queued('stuck', null).state, queued('expired', 'NO_CAPACITY_IN_TIME').state], ['admitted', 'outcome-unknown', 'blocked']);
+  assert.deepEqual([queued('waiting', null).state, queued('stuck', null).state, queued('lost', 'START_LOST').state, queued('expired', 'NO_CAPACITY_IN_TIME').state], ['admitted', 'outcome-unknown', 'outcome-unknown', 'blocked']);
 });
 
 test('money is exact, and a missing amount is never zero', () => {

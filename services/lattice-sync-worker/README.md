@@ -1,10 +1,34 @@
 # Lattice Sync Worker
 
+Two jobs, both for Lattice's development files and neither on a schedule: `POST /push` puts approved builds in, and the older `POST /sync` imports models from the hosted catalog.
+
+## Push approved builds
+
+`POST /push` reads [`lattice/catalog/approved-builds.v1.json`](../../lattice/catalog/approved-builds.v1.json) and each build's folder from this repository's `main`, checks everything again, and writes them to the game in one commit. It never publishes: a person does that on Spawn.
+
+| Call (`Authorization: Bearer <SYNC_SECRET>`) | What it does |
+| --- | --- |
+| `POST /push` | Dry run: what would be added or updated, which files change, and what is refused and why |
+| `POST /push?build=<id>` | The same for one build |
+| `POST /push?apply=1` | Writes it. Needs the variable `PUSH_ENABLED` set to `"true"`; it is unset by default |
+| `POST /undo?build=<id>` | Dry run of putting back what the game had before that build's last push |
+| `POST /undo?build=<id>&apply=1` | Writes the undo as a new commit. An undone approval stays out until it is asked for by name |
+
+- **Files it writes:** `communityBuilds.js` (what the game draws), `communityBuildsLog.json` (what was pushed, when, and what an undo restores), and for new models `yardIndex.js` and `yard/<id>_<hash>.js`. Lattice's builder agreed these names and places. The game draws its own files; the log is only a record.
+- **Files already started:** text before the builds and builds that aren't ours stay. If either file holds anything the push can't read whole, it writes nothing.
+- **At most 32 rooms**, counting the game's own Switchyard. Model packs don't count.
+- **Keep it off at first:** Lattice's builder wants to check one complete import before `PUSH_ENABLED` is set.
+- **Other people's edits:** it starts from the newest version and carries every other file over as it is. If someone pushes at the same moment, Spawn refuses ours and nothing changes. If someone edited or removed a build inside the game, that build is left alone and reported.
+- **Not undone:** model files stay on Spawn after an undo. Nothing uses them.
+- **Untested:** it has run against a local git server, not yet against Spawn.
+
+## Sync the hosted catalog
+
 A zero-dependency Cloudflare Worker that automatically syncs newly approved GLB assets from the SPAWN Bridge catalog (`spawnbackrooms.com/api/v1/spawn-bridge/assets/catalog.json`) into the live `@backroom/lattice` world on Spawn.co—without waiting on a manual developer pull.
 
-## How it works
+### How it works
 
-1. Runs on a 5-minute Cron Trigger (`*/5 * * * *`) or on demand via `POST /sync` (Bearer-authenticated with `SYNC_SECRET`; supports `?dry_run=1`).
+1. Runs on demand via `POST /sync` (Bearer-authenticated with `SYNC_SECRET`; supports `?dry_run=1`).
 2. Fetches `catalog.json` and reads the current `yardIndex.js` directly from `git.spawn.co/@backroom/lattice.git` over Git Smart-HTTP (`depth 1`).
 3. For each unindexed SHA-256 hash (capped at `MAX_ASSETS_PER_RUN`):
    - Downloads and verifies exact `bytes`, `SHA-256`, and `glTF` v2 binary magic.
@@ -45,4 +69,5 @@ npm test
 ## Endpoints
 
 - `GET /health` — returns `{ ok: true, service: "spawn-lattice-sync" }`.
+- `POST /push` and `POST /undo` — see above.
 - `POST /sync` (header `Authorization: Bearer <SYNC_SECRET>`, optional `?dry_run=1`) — runs one sync cycle and returns a structured JSON report.

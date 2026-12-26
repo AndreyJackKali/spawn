@@ -143,8 +143,15 @@ export class MonidSettlementDesk {
         ON CONFLICT (original_id) DO UPDATE SET ended_ms = COALESCE(ended_ms, excluded.ended_ms), ended_status = COALESCE(ended_status, excluded.ended_status)`, originalId, nowMs, bill.status);
       const row = this.settlement(originalId)!;
       const decided = this.finalCost(bill, qualified, row, nowMs);
-      if ('unsettled' in decided) { this.note(originalId, decided.unsettled, null); return this.liability(originalId); }
       const last = row['last_minor'] as string | null;
+      if ('unsettled' in decided) {
+        // A charge stands after its rule expires or is replaced. Only a different bill is a new question.
+        const same = last !== null && last === (bill.cost.kind === 'reported' ? bill.cost.minor : bill.cost.kind === 'absent' ? '0' : null);
+        if (same && (decided.unsettled === 'billing-not-qualified' || decided.unsettled === 'provisional')) {
+          this.sql.exec(`UPDATE monid_settlements SET unsettled = NULL, last_code = NULL WHERE original_id = ? AND unsettled = 'read-failed'`, originalId);
+        } else this.note(originalId, decided.unsettled, null);
+        return this.liability(originalId);
+      }
       if (last === null) {
         this.ports.ledger.settle(bill.scope.reservationRef, { actualMinor: decided.minor, evidenceRef: billRef });
       } else if (last !== decided.minor) {
@@ -160,6 +167,17 @@ export class MonidSettlementDesk {
       this.sql.exec('UPDATE monid_settlements SET unsettled = NULL, last_code = NULL, last_minor = ?, billing_ref = COALESCE(billing_ref, ?) WHERE original_id = ?', decided.minor, qualified!.evidenceRef, originalId);
       return this.liability(originalId);
     });
+  }
+
+  /** When a cost that is still `provisional` may be read as final, or null when that is not what it waits for. */
+  settlesAtMs(originalId: string): number | null {
+    const row = this.settlement(originalId);
+    if (row?.['unsettled'] !== 'provisional') return null;
+    const { scope } = this.original(originalId);
+    let raw: unknown;
+    try { raw = this.ports.billing.get(scope.routeId); } catch { return null; }
+    const rules = v.safeParse(monidBillingQualificationSchema, raw);
+    return rules.success ? (row['ended_ms'] as number) + rules.output.settlesAfterMs : null;
   }
 
   private finalCost(bill: MonidBillReading, rules: MonidBillingQualification | undefined, row: Record<string, unknown>, nowMs: number): { minor: string } | { unsettled: MonidUnsettled } {
