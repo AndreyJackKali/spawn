@@ -135,8 +135,8 @@ function moves(text: string): boolean {
   const inside = /^(?:#|data:image\/(?:png|jpeg|gif|webp);base64,)/i;
   for (const [, double, single, bare] of text.matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) if (!inside.test((double ?? single ?? bare ?? '').trim())) return true;
   for (const [, address] of text.matchAll(/url\(\s*(?:["']|&quot;|&apos;)?([^)]*)/gi)) if (!inside.test(address!.trim())) return true;
-  // An escape inside a style could spell any of the above.
-  return /@import|style\s*=\s*(?:"[^"]*\\|'[^']*\\)/i.test(text) || (text.includes('\\') && /<(?:[\w.-]+:)?style\b/i.test(text));
+  // `image-set("https://…")` loads an address without `url(`. An escape inside a style could spell any of the above.
+  return /@import|image-set\(|style\s*=\s*(?:"[^"]*\\|'[^']*\\)/i.test(text) || (text.includes('\\') && /<(?:[\w.-]+:)?style\b/i.test(text));
 }
 
 /** The headers a host must send with a stored file. An SVG opened by itself is a page, so it may load and run nothing. */

@@ -351,6 +351,7 @@ test('an SVG is kept only as a still picture', async () => {
     // The same, spelled with character references.
     '&#60;script>x()&#60;/script>', '<style>a{b:&#117;rl(https://example.com)}</style>', '<rect style="fill:ur&#x6C;(https://example.com/a)"/>', '<rect fill="url&#40;https://example.com/a)"/>', '<rect fill="u&#114l(https://example.com/a)"/>',
     '<set attributeName="&#104;ref" to="javascript:x()"/>', '<set attributeName="xlink&#x3a;href" to="javascript:x()"/>', '<set attributeName="&#111;nclick" to="x()"/>', '<style>&#64;import "https://example.com/a.css";</style>', '<rect style="fill:&#92;75rl(https://example.com/a)"/>',
+    '<style>a{background:image-set("https://example.com/a.png" 1x)}</style>', '<rect style="background:-webkit-IMAGE-SET(\'https://example.com/a.png\' 1x)"/>', '<style>a{background:image&#45;set("https://example.com/a.png" 1x)}</style>',
     '<rect fill="url&lpar;https://example.com/a)"/>', '<style><![CDATA[a{b:\\75rl(https://example.com)}]]></style>', '<text>&#99999999;</text><script/>']) assert.equal(await importing(`${open}${inner}</svg>`), 'ACTIVE_CONTENT', inner);
   assert.equal(await importing(`<!DOCTYPE svg [<!ENTITY x "y">]>${open}</svg>`), 'CONTENT_MISMATCH');
   assert.equal(await importing(`<?xml-stylesheet href="#a"?>${open}</svg>`), 'ACTIVE_CONTENT');
