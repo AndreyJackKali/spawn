@@ -192,6 +192,11 @@ export interface MonidRunStoreOptions {
    * `scope` are still the live ones and still authorized, read from the same database.
    */
   workIsCurrent: (scope: MonidRetainedScope) => boolean;
+  /**
+   * Called in the transaction that stores how a run ended, each time an ending is
+   * read. `result` is undefined when the reader may not see it.
+   */
+  onEnded?: (originalId: string, state: MonidRunState, result: unknown) => void;
   now?: () => number;
   polling?: Partial<MonidRunPolling>;
 }
@@ -328,6 +333,7 @@ export class MonidRunStore {
       }
       this.sql.exec('UPDATE monid_runs SET state_json = ?, result_json = ?, next_check_ms = ?, stop_by = ?, next_stop_ms = ? WHERE original_id = ?',
         JSON.stringify(state), resultJson, next, JSON.stringify(stopBy), nextStop, originalId);
+      if (event.kind === 'observed' && isMonidRunTerminal(state.status)) this.options.onEnded?.(originalId, state, seen.result);
       return state;
     });
   }

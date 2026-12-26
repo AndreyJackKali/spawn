@@ -25,7 +25,7 @@ export const MONID_REPLAY_MARGIN_MS = 3_600_000;
 
 export type MonidClaimResult =
   | { status: 'claimed'; originalId: string; idempotencyKey: string; fence: number; leaseUntilMs: number }
-  | { status: 'duplicate' | 'authority-changed' | 'reservation-lost' | 'operation-reused' | 'attempt-unresolved' };
+  | { status: 'duplicate' | 'authority-changed' | 'reservation-lost' | 'operation-reused' | 'attempt-unresolved' | 'resource-changed' };
 export type MonidReplayResult =
   | { status: 'replay'; idempotencyKey: string; fence: number; leaseUntilMs: number }
   | { status: 'in-progress' | 'resolved' | 'window-closed' | 'authority-changed' | 'not-found' };
@@ -54,6 +54,15 @@ export interface MonidOriginalStoreOptions {
   ledger: MonidBudgetLedger;
   /** Starts following a run in the transaction that stores its id (M07). */
   runs?: { track(originalId: string, runId: string, scope: MonidRetainedScope): void };
+  /**
+   * Records a lasting resource in the claim, before the request may leave, and
+   * closes it when the provider provably did nothing (M11). Without it no request
+   * that touches one can be claimed.
+   */
+  resources?: {
+    claimed(originalId: string, scope: MonidRetainedScope, request: { input?: unknown }, target: { providerId: string; endpointId: string }, undertaking: string[]): boolean;
+    rejected(originalId: string): void;
+  };
   now?: () => number;
   /** How long one worker may take to send and record. The gate sends only if its whole timeout still fits. */
   leaseMs?: number;
@@ -131,10 +140,14 @@ export class MonidOriginalStore {
           WHERE owner_id = ? AND room_id = ? AND stage_id = ? AND (state = 'unknown' OR (state = 'claimed' AND lease_until_ms <= ?))`,
           scope.ownerId, scope.roomId, scope.stageId, nowMs).length > 0) return { status: 'attempt-unresolved' };
         if (!this.options.authorityIsCurrent(scope)) return { status: 'authority-changed' };
-        this.options.ledger.claim(scope.reservationRef, scope.requestDigest, nowMs);
         const hash = sha256Digest(canonicalJson(['spawn.monid-original.v1', scope.tenantRef, ...identity, scope.attempt])).slice(7);
         const originalId = `original-${hash.slice(0, 40)}`;
         const idempotencyKey = `spawn-${hash}`;
+        if (scope.resource !== undefined) {
+          const { providerId, endpointId } = scope.resource;
+          if (this.options.resources?.claimed(originalId, scope, request as { input?: unknown }, { providerId, endpointId }, this.options.ledger.chargedScopes(scope.reservationRef)) !== true) return { status: 'resource-changed' };
+        }
+        this.options.ledger.claim(scope.reservationRef, scope.requestDigest, nowMs);
         this.sql.exec(`INSERT INTO monid_originals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'claimed', 1, 1, ?, NULL, NULL)`,
           originalId, ...identity, scope.attempt, scope.admissionId, canonicalJson(scope), canonicalJson(request), scope.requestDigest,
           idempotencyKey, nowMs + MONID_REPLAY_WINDOW_MS - MONID_REPLAY_MARGIN_MS, nowMs + this.leaseMs);
@@ -186,6 +199,7 @@ export class MonidOriginalStore {
       if (rejected) {
         const scope = JSON.parse(row['scope_json'] as string) as MonidRetainedScope;
         this.options.ledger.settle(scope.reservationRef, { actualMinor: '0', evidenceRef: `rejected-${originalId}` });
+        if (scope.resource !== undefined) this.options.resources?.rejected(originalId);
       }
       return true;
     });

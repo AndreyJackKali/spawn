@@ -14,6 +14,7 @@ import {
 import { MonidBudgetLedger, type MonidSql } from '../../src/monid-budget-ledger.ts';
 import { monidPriceDigest } from '../../src/monid-cost-bound.ts';
 import { MonidOriginalStore, type MonidOriginal } from '../../src/monid-original-store.ts';
+import type { MonidResourceDesk } from '../../src/monid-resources.ts';
 import { MonidRunDriver, MonidRunStore } from '../../src/monid-run-lifecycle.ts';
 import { memorySql } from './monid-sql.ts';
 import { MonidEndpointRegistry, createAllowlistReviewVerifier } from '../../src/monid-endpoint-registry.ts';
@@ -69,6 +70,10 @@ export interface World {
   /** A new process over the same database, with none of the old one's memory. */
   restart: () => void;
   replay: any;
+  /** Swap in endpoints other than exa /search. */
+  registry: MonidEndpointRegistry;
+  /** Who owns lasting resources (M11). Takes effect at the next `restart`. */
+  resources?: MonidResourceDesk;
   store: MonidOriginalStore;
   runs: MonidRunStore;
   driver: MonidRunDriver;
@@ -152,7 +157,7 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
     sent: [], opened: [], reviewed: [], dieAt: null, restart: undefined as never, sql, store: undefined as never, runs: undefined as never, driver: undefined as never,
     replay: { version: 'spawn.monid-replay-qualification.v1', providerId: 'exa', endpointId: '/search', adapterRevision: MONID_ADAPTER_REVISION,
       hostedReplay: 'returns-original', upstream: 'unknown', evidenceRef: 'evidence-replay-01', qualifiedBy: 'reviewer-01', validUntilMs: now + 30 * DAY },
-    originals: undefined as never,
+    registry, originals: undefined as never,
     ports: undefined as never, gate: undefined as never,
   };
   // Everything `authorityDigest` covers, as the gate last read it. A host keeps
@@ -161,7 +166,7 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
   const read = new Map<string, string>();
   let last = '';
   const openStore = () => new MonidOriginalStore(sql, {
-    ledger, runs: w.runs, now: () => w.now, leaseMs: 60_000,
+    ledger, runs: w.runs, ...(w.resources === undefined ? {} : { resources: w.resources }), now: () => w.now, leaseMs: 60_000,
     authorityIsCurrent: (scope) => w.authority !== null && facts() === (read.get(scope.authorityDigest) ?? last),
   });
   const row = (originalId: string): MonidOriginal => {
@@ -200,8 +205,9 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
     const store = w.store;
     return {
       replays: { get: () => structuredClone(w.replay) },
-      registry,
-      costBounds: { get: (providerId, endpointId) => providerId === 'exa' && endpointId === '/search' ? structuredClone(w.bound) : undefined },
+      registry: w.registry,
+      ...(w.resources === undefined ? {} : { resources: w.resources }),
+      costBounds: { get: (providerId, endpointId) => providerId === w.bound?.providerId && endpointId === w.bound?.endpointId ? structuredClone(w.bound) : undefined },
       budget: {
         async reserve(request) { w.at('reserve'); await died('reserve'); const held = ledger.reserve(request, w.now); await died('reserved'); return held; },
         async release(reservationRef) { if (process.dead) return new Promise<never>(() => {}); ledger.release(reservationRef); },
@@ -290,7 +296,7 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
   };
   w.restart = () => {
     w.dieAt = null;
-    w.runs = new MonidRunStore(sql, { now: () => w.now, workIsCurrent: (scope) => w.authority !== null && w.authority.state === 'active' &&
+    w.runs = new MonidRunStore(sql, { now: () => w.now, ...(w.resources === undefined ? {} : { onEnded: (id, state, result) => w.resources!.ended(id, state, result) }), workIsCurrent: (scope) => w.authority !== null && w.authority.state === 'active' &&
       w.authority.roomId === scope.roomId && w.authority.stageId === scope.stageId &&
       w.authority.workflowRevision === scope.workflowRevision && w.authority.stageRevision === scope.stageRevision });
     w.store = openStore();

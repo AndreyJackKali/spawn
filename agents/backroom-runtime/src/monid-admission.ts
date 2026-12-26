@@ -14,6 +14,7 @@ import {
   type MonidStageRequirement,
 } from './monid-contracts.ts';
 import type { MonidClaimResult, MonidOriginal, MonidReplayResult, MonidSendOutcome } from './monid-original-store.ts';
+import { monidResourceUseSchema, type MonidResourcePort, type MonidResourceUse } from './monid-resources.ts';
 import type { MonidEndpointRegistry, MonidQualifiedEndpointRecord } from './monid-endpoint-registry.ts';
 import {
   MONID_ADAPTER_REVISION,
@@ -139,6 +140,8 @@ const retainedScopeSchema = v.strictObject({
   tenantRef: identifier, credentialRef,
   reservationRef: identifier, liabilityMinor: monidMoneyMinor, boundDigest: digest, claimByMs: instant,
   cancelBehavior: v.picklist(['supported', 'unsupported']), resultDueMs: instant,
+  /** The lasting resource this run creates or acts on, if any (M11). */
+  resource: v.optional(monidResourceUseSchema),
 });
 export type MonidRetainedScope = v.InferOutput<typeof retainedScopeSchema>;
 
@@ -239,6 +242,8 @@ export interface MonidAdmissionPorts {
   costBounds: { get(providerId: string, endpointId: string): unknown };
   /** Reviewed replay behaviour. Undefined means a lost reply is held, never repeated. */
   replays: { get(providerId: string, endpointId: string): unknown };
+  /** Who owns lasting resources. Without it no route with a `persistent` effect can run. */
+  resources?: MonidResourcePort;
 }
 
 /**
@@ -344,6 +349,7 @@ interface Evaluated {
   requestDigest: string;
   route: MonidQualifiedRoute | undefined;
   liability: MonidLiability | undefined;
+  resource: MonidResourceUse | undefined;
   tenantRef: string;
   /** The stage's own deadline, counted from dispatch. */
   deadlineMs: number;
@@ -454,6 +460,7 @@ export class MonidAdmissionGate {
         tenantRef: state.tenantRef, credentialRef: authority.provider.credentialRef,
         ...held, liabilityMinor: liability.totalMinor, boundDigest: liability.boundDigest,
         cancelBehavior: route.cancelBehavior, resultDueMs: Math.min(this.clock() + state.deadlineMs, Number.MAX_SAFE_INTEGER),
+        ...(state.resource === undefined ? {} : { resource: state.resource }),
       };
       let claim: MonidClaimResult;
       try { claim = await this.ports.originals.claim(scope, request); } catch {
@@ -704,6 +711,7 @@ export class MonidAdmissionGate {
     let binding: MonidRoomRouteBinding | undefined;
     let qualification: unknown = null;
     let liability: MonidLiability | undefined;
+    let resource: MonidResourceUse | undefined;
     let recipients: MonidRecipient[];
     if (request.operation === 'run') {
       route = parsed(() => parseQualifiedRoute(current.route), 'MONID_ROUTE_INVALID');
@@ -716,7 +724,8 @@ export class MonidAdmissionGate {
       assertPayer(authority, profile, route);
       const record = this.qualification(route);
       liability = this.liability(authority, current.stage, route, record, request, current.nowMs);
-      qualification = { recordId: record.recordId, schemaDigest: record.schemaDigest, receipt: record.qualificationReceipt, liability };
+      resource = this.resource(principal, authority, route, request, liability);
+      qualification = { recordId: record.recordId, schemaDigest: record.schemaDigest, receipt: record.qualificationReceipt, liability, ...(resource === undefined ? {} : { resource }) };
       recipients = [
         { surface: 'tool', destination: MONID_RECIPIENT, endpoint: `${MONID_RECIPIENT}/v1/run` },
         // Monid forwards the input, so the upstream provider reads it too.
@@ -730,7 +739,7 @@ export class MonidAdmissionGate {
     await this.assertDisclosure(current, request.operation, recipients, wire.body);
     await this.unchanged(principal, current);
     return {
-      authority, route, liability, requestDigest: wireDigest(wire), deadlineMs: current.stage.deadlineMs,
+      authority, route, liability, resource, requestDigest: wireDigest(wire), deadlineMs: current.stage.deadlineMs,
       stageAllowance: {
         stageRef: `stage-${sha256Digest(canonicalJson([authority.budget?.scopeRef ?? null, authority.roomId, authority.stageId])).slice(7, 47)}`,
         limitMinor: current.stage.budgetPolicy.maxCostMinor ?? '0',
@@ -740,6 +749,26 @@ export class MonidAdmissionGate {
         authority, profile, route: route ?? null, binding: binding ?? null, qualification,
       })),
     };
+  }
+
+  /** A run that creates, renews, releases or uses a lasting resource needs that resource's owner to agree. */
+  private resource(actor: MonidPrincipal, authority: MonidRoomAuthority, route: MonidQualifiedRoute, request: { operationId: string; attempt: number; input?: unknown },
+    liability: MonidLiability): MonidResourceUse | undefined {
+    const { resources } = this.ports;
+    const { workspaceRef, accountRef, payerRef } = authority.provider;
+    const answer = resources === undefined ? undefined : hostRead(() => resources.admit({
+      actor, roomId: authority.roomId, stageId: authority.stageId, operationId: request.operationId, attempt: request.attempt, workspaceRef, accountRef, payerRef,
+      providerId: route.providerId, endpointId: route.endpointId, input: request.input, liabilityMinor: liability.totalMinor,
+    }), 'MONID_RESOURCES_UNAVAILABLE');
+    if (answer !== undefined && 'refused' in answer) return refuse(answer.refused);
+    const use = answer?.use ?? undefined;
+    if (use === undefined) {
+      need(!route.effectClasses.includes('persistent'), 'MONID_RESOURCE_CONTRACT_MISSING');
+      return undefined;
+    }
+    // Making or renewing something that lasts is never an ordinary effect.
+    need(use.role === 'release' || use.role === 'use' || route.effectClasses.includes('persistent'), 'MONID_RESOURCE_EFFECT_MISMATCH');
+    return parse(monidResourceUseSchema, use, 'MONID_RESOURCES_UNAVAILABLE');
   }
 
   /** The endpoint must still hold a verified independent review for this route. */
@@ -921,7 +950,7 @@ function runRequest(input: unknown, route: MonidQualifiedRoute, liability: Monid
 }
 
 const CLAIM_REFUSALS: Record<string, string> = {
-  duplicate: 'MONID_ALREADY_CLAIMED', 'authority-changed': 'MONID_AUTHORITY_CHANGED', 'reservation-lost': 'MONID_RESERVATION_LOST',
+  duplicate: 'MONID_ALREADY_CLAIMED', 'resource-changed': 'MONID_RESOURCE_CHANGED', 'authority-changed': 'MONID_AUTHORITY_CHANGED', 'reservation-lost': 'MONID_RESERVATION_LOST',
   'operation-reused': 'MONID_OPERATION_REUSED', 'attempt-unresolved': 'MONID_ATTEMPT_UNRESOLVED',
 };
 const REPLAY_REFUSALS: Record<string, string> = {
