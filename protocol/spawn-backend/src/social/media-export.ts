@@ -1829,6 +1829,44 @@ class Mp4Inspection {
     }
     requireValue(at === config.end);
   }
+  /** The AC-3/E-AC-3 configuration record (ETSI TS 102 366 Annex F):
+   * an ac-3 entry carries one `dac3` of three bytes (fscod, bsid, bsmod,
+   * acmod, lfeon, bit_rate_code, five reserved bits), and an ec-3 entry
+   * one `dec3` (data_rate and num_ind_sub, then a three-byte record per
+   * independent substream, four where dependent substreams add their
+   * chan_loc). fscod 3 is the reserved sample-rate code, bit_rate_code
+   * runs to 18 (640 kbit/s), and every reserved bit is 0. */
+  private ac3Config(entry: Box, children: Box[]) {
+    const config = this.one(children, entry.type === "ac-3" ? "dac3" : "dec3");
+    const at = config.data;
+    const length = config.end - at;
+    if (entry.type === "ac-3") {
+      requireValue(
+        length === 3 &&
+          this.bytes[at] >> 6 !== 3 &&
+          (((this.bytes[at + 1] & 0x03) << 3) | (this.bytes[at + 2] >> 5)) <=
+            18 &&
+          (this.bytes[at + 2] & 0x1f) === 0,
+      );
+      return;
+    }
+    requireValue(length >= 2);
+    const independent = (this.view.getUint16(at) & 0x07) + 1;
+    let offset = 2;
+    for (let i = 0; i < independent; i++) {
+      requireValue(offset + 3 <= length);
+      const [first, , third] = this.bytes.subarray(at + offset, at + offset + 3);
+      const dependent = (third >> 1) & 0x0f;
+      requireValue(
+        first >> 6 !== 3 && (first & 0x01) === 0 && third >> 5 === 0,
+      );
+      if (dependent === 0) {
+        requireValue((third & 0x01) === 0);
+        offset += 3;
+      } else offset += 4; // the chan_loc byte follows
+    }
+    requireValue(offset === length);
+  }
   private samples(
     stbl: Box[],
     mdhdTicks: number,
@@ -3249,6 +3287,8 @@ class Mp4Inspection {
         if (entry.type === "alac")
           this.alacConfig(details, entry, recordVersion);
         if (entry.type === "fLaC") this.flacConfig(details);
+        if (entry.type === "ac-3" || entry.type === "ec-3")
+          this.ac3Config(entry, details);
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
