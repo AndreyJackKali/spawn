@@ -49,7 +49,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:9290c3fd1842a97c1061928d283865986dfa7a841cc0ba35b172a06c6707e9a0' as const;
+  'sha256:cf56677ed88dad6b6be6ca748e716a2e68ddab62d8605e65a38f102bdc388c05' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -1213,6 +1213,21 @@ export class MonidHttpAdapter {
             );
           }
         }
+        // A present-but-malformed provider httpStatus is an unknown
+        // provider outcome, not a provider success: refuse it instead
+        // of silently dropping it to undefined. Only an absent field
+        // keeps the no-status reading; a numeric value still reaches
+        // the schema bounds (integer, 100-599) below.
+        if (
+          providerResponse !== undefined &&
+          providerResponse['httpStatus'] !== undefined &&
+          typeof providerResponse['httpStatus'] !== 'number'
+        ) {
+          throw new MonidAdapterError(
+            'MONID_MALFORMED_RESPONSE',
+            `Monid run providerResponse.httpStatus is not a number (${source}).`,
+          );
+        }
         return parseResult({
           kind: 'completed',
           ...base,
@@ -1226,13 +1241,23 @@ export class MonidHttpAdapter {
           resultCount: typeof json['resultCount'] === 'number' ? json['resultCount'] : undefined,
         });
       }
-      case 'BLOCKED':
+      case 'BLOCKED': {
+        // Same rule for the blocked reason: a present non-string reason
+        // is an unreadable block explanation, not a block with no
+        // reason. An absent reason keeps the no-reason reading.
+        if (json['reason'] !== undefined && typeof json['reason'] !== 'string') {
+          throw new MonidAdapterError(
+            'MONID_MALFORMED_RESPONSE',
+            `Monid run reason is not a string (${source}).`,
+          );
+        }
         return parseResult({
           kind: 'blocked',
           ...base,
           status,
           reason: typeof json['reason'] === 'string' ? json['reason'] : undefined,
         });
+      }
       case 'READY':
       case 'RUNNING':
       case 'STOPPING':
