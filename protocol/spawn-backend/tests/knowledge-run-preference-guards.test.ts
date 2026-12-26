@@ -123,7 +123,10 @@ describe('buildAcceptedPreferencePin runtime input guards', () => {
     // well-formed, visible text of at most 32,768 code units. A lone
     // surrogate hashes as U+FFFD, so it would otherwise pin an object
     // whose bytes are the replacement character, not the retrieved text.
-    for (const text of ['', '\ud800', '\u200b\ufe0f', 'x'.repeat(32_769)]) {
+    // The visible set is the runtime's (work-preference.ts): private-use,
+    // noncharacter, U+FFFC and format-control-only text is blank there too.
+    for (const text of ['', '\ud800', '\u200b\ufe0f', 'x'.repeat(32_769),
+      '\ue000\u{f0000}', '\ufdd0\u{10ffff}', '\ufffc', '\u0600']) {
       const { scope, state, view } = await acceptedFixture(text);
       expect(() => buildAcceptedPreferencePin(scope, state, view)).toThrowError(
         'WORK_PREFERENCE_NOT_ACCEPTED',

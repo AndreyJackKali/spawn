@@ -142,8 +142,13 @@ const retainedScopeSchema = v.strictObject({
   cancelBehavior: v.picklist(['supported', 'unsupported']), resultDueMs: instant,
   /** The lasting resource this run creates or acts on, if any (M11). */
   resource: v.optional(monidResourceUseSchema),
+  /** The exact route this run used, see `monidRouteRevision`. Absent only on originals from before it was kept. */
+  routeRevision: v.optional(digest),
 });
 export type MonidRetainedScope = v.InferOutput<typeof retainedScopeSchema>;
+
+/** One name for one exact reviewed route. Any change to the route, also a new review, is another revision. */
+export const monidRouteRevision = (route: MonidQualifiedRoute): string => sha256Digest(canonicalJson(['spawn.monid-route-revision.v1', route]));
 
 export interface MonidAdmission {
   readonly version: typeof MONID_ADMISSION_VERSION;
@@ -181,6 +186,11 @@ export interface MonidAuthorityPort {
  * authenticates; the secret itself never reaches this package.
  */
 export interface MonidCredentialPort {
+  /**
+   * The host name that requests for this account go to, when it is not `MONID_RECIPIENT`. The room must allow it and the
+   * disclosure review must cover it before anything is sent. A port that forwards to another must forward this too.
+   */
+  recipientOf?(account: { workspaceRef: string; accountRef: string }): string;
   open(request: {
     purpose: MonidCredentialPurpose; credentialRef: string; workspaceRef: string; accountRef: string; tenantRef: string;
   }): Promise<MonidCredentialLease>;
@@ -192,6 +202,8 @@ export interface MonidCredentialLease {
   /** null for a workspace credential, which can reach every tenant in the workspace. */
   tenantRef: string | null;
   purposes: readonly MonidCredentialPurpose[];
+  /** Where the transport sends. Absent means `MONID_RECIPIENT`. It must be the reviewed `recipientOf`. */
+  recipient?: string;
   /** Host audit entry for this use. */
   auditRef: string;
   transport: MonidTransport;
@@ -455,7 +467,7 @@ export class MonidAdmissionGate {
         ownerId: authority.ownerId, actorId: authority.actorId, installationId: authority.installationId,
         roomId: authority.roomId, stageId: authority.stageId,
         workflowRevision: authority.workflowRevision, stageRevision: authority.stageRevision,
-        routeId: route.routeId, workspaceRef: authority.provider.workspaceRef,
+        routeId: route.routeId, routeRevision: monidRouteRevision(route), workspaceRef: authority.provider.workspaceRef,
         accountRef: authority.provider.accountRef, payerRef: authority.provider.payerRef,
         tenantRef: state.tenantRef, credentialRef: authority.provider.credentialRef,
         ...held, liabilityMinor: liability.totalMinor, boundDigest: liability.boundDigest,
@@ -712,6 +724,7 @@ export class MonidAdmissionGate {
     let qualification: unknown = null;
     let liability: MonidLiability | undefined;
     let resource: MonidResourceUse | undefined;
+    const recipient = this.recipientOf(authority.provider);
     let recipients: MonidRecipient[];
     if (request.operation === 'run') {
       route = parsed(() => parseQualifiedRoute(current.route), 'MONID_ROUTE_INVALID');
@@ -727,13 +740,13 @@ export class MonidAdmissionGate {
       resource = this.resource(principal, authority, route, request, liability);
       qualification = { recordId: record.recordId, schemaDigest: record.schemaDigest, receipt: record.qualificationReceipt, liability, ...(resource === undefined ? {} : { resource }) };
       recipients = [
-        { surface: 'tool', destination: MONID_RECIPIENT, endpoint: `${MONID_RECIPIENT}/v1/run` },
+        { surface: 'tool', destination: recipient, endpoint: `${recipient}/v1/run` },
         // Monid forwards the input, so the upstream provider reads it too.
         { surface: 'tool', destination: route.providerId, endpoint: monidEndpointRecipient(route.providerId, route.endpointId) },
       ];
     } else {
       const path = request.operation === 'discover' ? 'v1/discover/endpoints' : 'v1/inspect';
-      recipients = [{ surface: 'search', destination: MONID_RECIPIENT, endpoint: `${MONID_RECIPIENT}/${path}` }];
+      recipients = [{ surface: 'search', destination: recipient, endpoint: `${recipient}/${path}` }];
     }
     const wire = await captureWire(request, route, liability);
     await this.assertDisclosure(current, request.operation, recipients, wire.body);
@@ -746,7 +759,7 @@ export class MonidAdmissionGate {
       },
       tenantRef: deriveMonidTenant({ ...authority, accountRef: authority.provider.accountRef }),
       authorityDigest: sha256Digest(canonicalJson({
-        authority, profile, route: route ?? null, binding: binding ?? null, qualification,
+        authority, profile, route: route ?? null, binding: binding ?? null, qualification, ...(recipient === MONID_RECIPIENT ? {} : { recipient }),
       })),
     };
   }
@@ -897,8 +910,15 @@ export class MonidAdmissionGate {
     need(lease.workspaceRef === scope.workspaceRef && lease.accountRef === scope.accountRef &&
       (lease.tenantRef === null || lease.tenantRef === scope.tenantRef) &&
       (!exactCredential || lease.credentialRef === scope.credentialRef), 'MONID_CREDENTIAL_MISMATCH');
+    // The room allowed and reviewed one address. A transport to another one is never used.
+    need((lease.recipient ?? MONID_RECIPIENT) === this.recipientOf(scope), 'MONID_CREDENTIAL_MISMATCH');
     need(Array.isArray(lease.purposes) && lease.purposes.includes(purpose), 'MONID_CREDENTIAL_PURPOSE_DENIED');
     return lease;
+  }
+
+  private recipientOf({ workspaceRef, accountRef }: { workspaceRef: string; accountRef: string }): string {
+    const named = hostRead(() => this.ports.credentials.recipientOf?.({ workspaceRef, accountRef }), 'MONID_CREDENTIAL_UNAVAILABLE') ?? MONID_RECIPIENT;
+    return parse(v.pipe(v.string(), v.regex(/^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/)), named, 'MONID_CREDENTIAL_INVALID');
   }
 
   private clock(): number {

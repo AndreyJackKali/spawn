@@ -54,7 +54,9 @@ const aboutSchema = v.strictObject({
 export type QualificationAbout = v.InferOutput<typeof aboutSchema>;
 
 const receiptSchema = v.strictObject({
-  version: v.literal(QUALIFICATION_VERSION), ...aboutSchema.entries, adapterRevision: v.string(), routeId: name, entry: v.picklist(['native', 'connected-agent']), effects: v.array(v.string()),
+  version: v.literal(QUALIFICATION_VERSION), ...aboutSchema.entries, adapterRevision: v.string(), routeId: name,
+  /** The exact route that ran, as the claim recorded it. Proof of one revision says nothing about the next. */
+  routeRevision: digest, entry: v.picklist(['native', 'connected-agent']), effects: v.array(v.string()),
   /** Digests instead of room, owner, input or output. */
   trace: v.strictObject({ scope: digest, request: digest, original: v.nullable(digest), subject: v.nullable(digest) }),
   run: v.strictObject({ start: v.string(), status: v.nullable(v.string()), stopConfirmed: v.boolean() }),
@@ -80,12 +82,13 @@ export async function qualificationReceipt(sql: MonidSql, parts: QualificationPa
   if ((said.output.level === 'fixture') !== (said.output.hostRevision === null)) return refuse('QUALIFICATION_HOST_REVISION_INVALID');
   if ((said.output.level === 'live-provider') !== (said.output.observationRef !== null)) return refuse('QUALIFICATION_OBSERVATION_INVALID');
   const original = await parts.store.load(originalId) ?? refuse('QUALIFICATION_ORIGINAL_UNKNOWN');
+  if (original.scope.routeRevision === undefined) return refuse('QUALIFICATION_ROUTE_REVISION_UNKNOWN');
   const { scope } = original, run = parts.runs.load(originalId), evidence = parts.evidence.load(originalId), bill = parts.settlement.liability(originalId);
   const siblings = Array.from(sql.exec('SELECT original_id, state FROM monid_originals WHERE owner_id = ? AND room_id = ? AND stage_id = ? AND operation_id = ?', scope.ownerId, scope.roomId, scope.stageId, scope.operationId));
   const [reserved] = Array.from(sql.exec('SELECT amount_minor FROM monid_reservations WHERE reservation_ref = ?', scope.reservationRef));
   const review = evidence?.review ?? null;
   return v.parse(receiptSchema, {
-    version: QUALIFICATION_VERSION, ...said.output, adapterRevision: MONID_ADAPTER_REVISION, routeId: scope.routeId, entry: scope.entry, effects: [...parts.effectsOf(scope.routeId) ?? []],
+    version: QUALIFICATION_VERSION, ...said.output, adapterRevision: MONID_ADAPTER_REVISION, routeId: scope.routeId, routeRevision: scope.routeRevision, entry: scope.entry, effects: [...parts.effectsOf(scope.routeId) ?? []],
     trace: { scope: sha256Digest(canonicalJson(scope)), request: scope.requestDigest, original: evidence?.originalDigest ?? null, subject: evidence?.subjectDigest ?? null },
     run: { start: parts.store.standing(originalId)!.state, status: run?.state.status ?? null, stopConfirmed: run?.state.stop === 'confirmed' },
     attempts: siblings.length, unresolvedAttempts: siblings.filter((row) => row['state'] === 'unknown' || row['state'] === 'claimed').length,
@@ -128,23 +131,23 @@ export function qualificationProblems(receipt: QualificationReceipt): string[] {
 }
 
 export interface QualificationReport {
-  version: typeof QUALIFICATION_VERSION; routeId: string; sourceRevision: string; adapterRevision: string;
+  version: typeof QUALIFICATION_VERSION; routeId: string; routeRevision: string; sourceRevision: string; adapterRevision: string;
   journeys: Array<{ journey: QualificationJourney; shows: string; levels: Record<QualificationLevel, 'shown' | 'failed' | 'not-run'>; problems: string[] }>;
   /** Every journey shown with the live provider. Whether to open the route is still a person's decision. */
   complete: boolean; gaps: Array<{ journey: QualificationJourney; level: QualificationLevel }>;
 }
 
 /**
- * One route at one exact source. Receipts for another route, source or adapter are
+ * One exact route at one exact source. Receipts for another route or route revision, source or adapter are
  * refused, so old proof cannot carry over. One failure outweighs any number of
  * passes at the same level.
  */
-export function qualificationReport(about: { routeId: string; sourceRevision: string }, raw: readonly unknown[]): QualificationReport {
+export function qualificationReport(about: { routeId: string; routeRevision: string; sourceRevision: string }, raw: readonly unknown[]): QualificationReport {
   const receipts = raw.map((item) => {
     const parsed = v.safeParse(receiptSchema, item);
     if (!parsed.success) return refuse('QUALIFICATION_RECEIPT_INVALID');
     const receipt = parsed.output;
-    if (receipt.routeId !== about.routeId || receipt.sourceRevision !== about.sourceRevision || receipt.adapterRevision !== MONID_ADAPTER_REVISION) return refuse('QUALIFICATION_RECEIPT_FOR_ANOTHER_SOURCE');
+    if (receipt.routeId !== about.routeId || receipt.routeRevision !== about.routeRevision || receipt.sourceRevision !== about.sourceRevision || receipt.adapterRevision !== MONID_ADAPTER_REVISION) return refuse('QUALIFICATION_RECEIPT_FOR_ANOTHER_SOURCE');
     return receipt;
   });
   const journeys = (Object.entries(QUALIFICATION_JOURNEYS) as Array<[QualificationJourney, string]>).map(([journey, shows]) => {

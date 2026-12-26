@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { MonidPrincipal } from '../src/monid-admission.ts';
+import { type MonidPrincipal, monidRouteRevision } from '../src/monid-admission.ts';
 import { MONID_ADAPTER_REVISION } from '../src/monid-http-adapter.ts';
 import { MonidOperations } from '../src/monid-operations.ts';
 import { QUALIFICATION_JOURNEYS, QUALIFICATION_LEVELS, QUALIFICATION_VERSION, qualificationReport, type QualificationJourney, type QualificationLevel } from '../src/monid-qualification.ts';
@@ -9,9 +9,11 @@ import { censusRooms, type RoomCensus } from '../src/monid-stage-coverage.ts';
 import { MonidStartControls } from '../src/monid-start-queue.ts';
 import { D, RUN } from './fixtures/monid-room-world.ts';
 import { answering } from './fixtures/monid-family-host.ts';
-import { INPUT, PLACE, toolHost, type ToolHost } from './fixtures/monid-tool-host.ts';
+import { INPUT, PLACE, sameRoute, toolHost, type ToolHost } from './fixtures/monid-tool-host.ts';
 
 const SOURCE = 'a'.repeat(40), HOST = 'b'.repeat(40), ROOM = { ownerId: 'owner-01', roomId: 'room-01' };
+/** What the gate itself writes on a claim for the fixture route. */
+const ROUTE = monidRouteRevision(sameRoute(await toolHost()).w.route);
 const code = (expected: string, detail?: RegExp) => (error: unknown) => ((error as { code?: string }).code === expected && (detail === undefined || detail.test((error as { detail: string[] }).detail.join('; ')))) || assert.fail(`expected ${expected}, got ${String(error)} ${(error as { detail?: string[] }).detail}`);
 const FOUND = { output: { results: [{ title: 'Harbour log', url: 'https://example.com/log', finding: 'The crane moved.' }] } };
 
@@ -20,7 +22,7 @@ function receipt(journey: QualificationJourney, level: QualificationLevel, over:
   const good = ['bounded-research', 'interrupted-artifact', 'peer-contribution', 'decision-support', 'cost-underestimated', 'authority-expired'].includes(journey);
   const lost = journey === 'outcome-unresolved';
   return {
-    version: QUALIFICATION_VERSION, journey, level, sourceRevision: SOURCE, hostRevision: level === 'fixture' ? null : HOST, observationRef: level === 'live-provider' ? 'observation-01' : null, adapterRevision: MONID_ADAPTER_REVISION, routeId: RUN.routeId, entry: 'native', effects: ['read'],
+    version: QUALIFICATION_VERSION, journey, level, sourceRevision: SOURCE, hostRevision: level === 'fixture' ? null : HOST, observationRef: level === 'live-provider' ? 'observation-01' : null, adapterRevision: MONID_ADAPTER_REVISION, routeId: RUN.routeId, routeRevision: ROUTE, entry: 'native', effects: ['read'],
     trace: { scope: D('1'), request: D('2'), original: null, subject: null }, run: { start: lost ? 'unknown' : 'acknowledged', status: lost ? null : journey === 'cancelled' ? 'STOPPED' : journey === 'provider-error' ? 'FAILED' : 'COMPLETED', stopConfirmed: journey === 'cancelled' },
     attempts: 1, unresolvedAttempts: lost ? 1 : 0, result: good || journey === 'result-rejected' ? { valid: true, filesStored: 1, filesMissing: 0 } : null,
     review: good ? { decision: 'accepted', independent: true } : journey === 'result-rejected' ? { decision: 'rejected', independent: true } : null, stageMovedOn: good,
@@ -33,14 +35,14 @@ const TRIAL = proof('fixture', 'mounted-synthetic'), PILOT = [...TRIAL, receipt(
 
 interface Bench { h: ToolHost; r: MonidRollout; ports: MonidRolloutPorts; boss: MonidPrincipal; plan(over?: Partial<ReleasePlan>): ReleasePlan; restart(): void; run(query?: string): Promise<any>; paid(): number; judge(id: string): void }
 async function bench(change: (ports: MonidRolloutPorts) => void = () => {}): Promise<Bench> {
-  const h = await toolHost(), boss = { ...h.w.principal, actorId: 'operator-01' };
+  const h = sameRoute(await toolHost()), boss = { ...h.w.principal, actorId: 'operator-01' };
   h.w.profile.stageRequirements[0].budgetPolicy.maxCostMinor = '100000';
   const b = { h, boss } as Bench;
   b.ports = {
     controls: new MonidStartControls(h.w.sql, { now: () => h.w.now }),
     operations: { dependsOn: (on) => MonidOperations.prototype.dependsOn.call({ parts: { store: h.w.store, runs: h.w.runs, settlement: h.settlement, evidence: h.evidence, endpointOf: () => null }, rows: (query: string) => Array.from(h.w.sql.exec(query)) } as never, on) },
     mayRelease: (who, routeId) => who.actorId === 'operator-01' && routeId === RUN.routeId, mayStop: (who) => who.actorId === 'operator-01' || who.actorId === 'on-call-01',
-    routeOf: (routeId) => routeId === RUN.routeId ? { revision: D('7'), effects: ['read'] } : null, resourcesReady: () => false, roomReady: () => true,
+    routeOf: (routeId) => routeId === RUN.routeId ? { revision: ROUTE, effects: ['read'] } : null, resourcesReady: () => false, roomReady: () => true,
   };
   change(b.ports);
   b.restart = () => { b.r = new MonidRollout(h.w.sql, b.ports, { now: () => h.w.now }); h.w.controls = b.r; h.restart(); };
@@ -84,7 +86,7 @@ test('a step ends at its date, at its cost, and when the route changes', async (
   const small = await bench();
   small.r.open(small.boss, small.plan({ maxCostMinor: '9999' }), TRIAL);
   assert.match(JSON.stringify(await small.run()), /PAUSED/);
-  let revision = D('7');
+  let revision = ROUTE;
   const moved = await bench((ports) => { ports.routeOf = () => revision === '' ? null : { revision, effects: ['read'] }; });
   moved.r.open(moved.boss, moved.plan(), TRIAL);
   for (const next of [D('8'), '']) { revision = next; assert.match(JSON.stringify(await moved.run()), /PAUSED/); }
@@ -110,7 +112,7 @@ test('every reason not to open a step', async () => {
     ['MONID_RELEASE_PLAN_INVALID', /past/, { untilMs: 1 }, TRIAL],
     ['MONID_RELEASE_PLAN_INVALID', /one room/, { rooms: [ROOM, { ownerId: 'owner-01', roomId: 'room-02' }] }, TRIAL],
     ['MONID_RELEASE_NOT_QUALIFIED', undefined, {}, TRIAL, (ports) => { ports.routeOf = () => null; }],
-    ['MONID_RELEASE_RESOURCES_NOT_READY', undefined, {}, TRIAL, (ports) => { ports.routeOf = () => ({ revision: D('7'), effects: ['read', 'persistent'] }); }],
+    ['MONID_RELEASE_RESOURCES_NOT_READY', undefined, {}, TRIAL, (ports) => { ports.routeOf = () => ({ revision: ROUTE, effects: ['read', 'persistent'] }); }],
     ['MONID_RELEASE_ROOM_NOT_READY', /room-01/, {}, TRIAL, (ports) => { ports.roomReady = () => false; }],
     ['MONID_RELEASE_NOT_PROVEN', /mounted-synthetic/, {}, proof('fixture')],
     ['MONID_RELEASE_NOT_PROVEN', /fixture/, {}, []],
@@ -120,6 +122,9 @@ test('every reason not to open a step', async () => {
     ['MONID_RELEASE_STEP_SKIPPED', /trial/, { step: 'pilot' }, PILOT],
     ['MONID_RELEASE_STEP_SKIPPED', /pilot/, { step: 'wide' }, WIDE],
     ['QUALIFICATION_RECEIPT_FOR_ANOTHER_SOURCE', undefined, { sourceRevision: 'c'.repeat(40) }, TRIAL],
+    // The route was reviewed again after these runs, so they prove nothing about it.
+    ['QUALIFICATION_RECEIPT_FOR_ANOTHER_SOURCE', undefined, {}, TRIAL, (ports) => { ports.routeOf = () => ({ revision: D('8'), effects: ['read'] }); }],
+    ['QUALIFICATION_RECEIPT_FOR_ANOTHER_SOURCE', undefined, {}, [...TRIAL.slice(1), { ...TRIAL[0]!, routeRevision: D('8') }]],
   ];
   for (const [expected, detail, over, receipts, change] of rows) {
     const b = await bench(change);
@@ -131,14 +136,15 @@ test('every reason not to open a step', async () => {
 });
 
 test('trial, pilot and wide follow each other on one source and one route', async () => {
-  let revision = D('7');
+  let revision = ROUTE;
   const b = await bench((ports) => { ports.routeOf = () => ({ revision, effects: ['read'] }); }), rooms = [ROOM, { ownerId: 'owner-02', roomId: 'room-02' }];
   assert.deepEqual([b.r.open(b.boss, b.plan(), TRIAL), b.r.open(b.boss, b.plan({ step: 'pilot', rooms }), PILOT)], ['trial', 'pilot']);
   const other = 'c'.repeat(40), moved = WIDE.map((item) => ({ ...item, sourceRevision: other }));
   assert.throws(() => b.r.open(b.boss, b.plan({ step: 'wide', rooms, sourceRevision: other }), moved), code('MONID_RELEASE_STEP_SKIPPED'), 'new source starts again');
   revision = D('8');
-  assert.throws(() => b.r.open(b.boss, b.plan({ step: 'wide', rooms }), WIDE), code('MONID_RELEASE_STEP_SKIPPED'), 'and so does a changed route');
-  revision = D('7');
+  const renewed = WIDE.map((item) => ({ ...item, routeRevision: D('8') }));
+  assert.throws(() => b.r.open(b.boss, b.plan({ step: 'wide', rooms }), renewed), code('MONID_RELEASE_STEP_SKIPPED'), 'and so does a changed route');
+  revision = ROUTE;
   assert.equal(b.r.open(b.boss, b.plan({ step: 'wide', rooms }), WIDE), 'wide');
 });
 
@@ -171,7 +177,7 @@ test('rolling back stops new runs and keeps following the ones already paid for'
 
 test('giving a resource back works after a rollback, a date or a used-up cost, and nothing else does', async () => {
   const b = await bench();
-  const scope = { routeId: RUN.routeId, accountRef: 'account-01', ...ROOM, admissionId: 'admission-x', liabilityMinor: '10000' };
+  const scope = { routeId: RUN.routeId, routeRevision: ROUTE, accountRef: 'account-01', ...ROOM, admissionId: 'admission-x', liabilityMinor: '10000' };
   const ask = (role?: string) => b.r.allows({ ...scope, ...(role === undefined ? {} : { resource: { role } }) } as never);
   assert.equal(ask('release'), false, 'a route nobody ever opened stays off');
   b.r.open(b.boss, b.plan({ maxCostMinor: '1', untilMs: b.h.w.now + 1000 }), TRIAL);
@@ -187,6 +193,34 @@ test('giving a resource back works after a rollback, a date or a used-up cost, a
   b.ports.routeOf = routeOf;
   b.r.retire(b.boss, RUN.routeId, 'Nothing is left.');
   assert.equal(ask('release'), false);
+});
+
+test('a release uses only the revision that was last opened, through a rollback too', async () => {
+  let now = ROUTE;
+  const b = await bench((ports) => { ports.routeOf = () => ({ revision: now, effects: ['read'] }); });
+  const ask = (routeRevision?: string) => b.r.allows({ routeId: RUN.routeId, routeRevision, accountRef: 'account-01', ...ROOM, admissionId: 'admission-x', liabilityMinor: '10000', resource: { role: 'release' } } as never);
+  b.r.open(b.boss, b.plan(), TRIAL);
+  now = D('8');
+  assert.deepEqual([ask(D('8')), ask(ROUTE)], [false, false], 'a changed route was never opened, and the opened one is gone');
+  b.r.drain(b.boss, RUN.routeId, 'The route changed.');
+  b.restart();
+  assert.deepEqual([ask(D('8')), ask(ROUTE)], [false, false], 'draining does not forget which one was opened');
+  now = ROUTE;
+  assert.deepEqual([ask(ROUTE), ask(D('8')), ask()], [true, false, false], 'the run must itself be of that revision');
+  now = D('8');
+  b.r.open(b.boss, b.plan(), TRIAL.map((item) => ({ ...item, routeRevision: D('8') })));
+  b.r.drain(b.boss, RUN.routeId, 'Leaving this provider.');
+  assert.deepEqual([ask(D('8')), ask(ROUTE)], [true, false], 'opening the new one makes it the one to release with');
+});
+
+test('a claimed run carries the revision that its route was opened at', async () => {
+  const b = await bench();
+  b.r.open(b.boss, b.plan(), TRIAL);
+  const { operation_ref: id } = await b.run();
+  assert.equal((await b.h.w.store.load(id))!.scope.routeRevision, ROUTE);
+  b.h.w.route.qualificationOwner = 'reviewer-other';
+  assert.match(JSON.stringify(await b.run('another question')), /PAUSED/, 'the gate reads the live route, even if the registry port lags');
+  assert.equal(b.paid(), 1);
 });
 
 test('a start whose answer was lost keeps its money held through a rollback, and blocks retiring', async () => {
@@ -224,11 +258,11 @@ test('the final report keeps five facts apart and says what is in the way', asyn
   const none = finalReport({ census, routes: [], peerReturns: 'not-shown', counts: null });
   assert.deepEqual([none.described, none.finished, none.acceptedWork], [{ toolStages: 95, described: 95, familiesReviewed: 0, families: 10 }, false, null]);
   assert.deepEqual(none.blockers, ['10 of 10 families have not been reviewed by a person.', 'No room was counted.', 'No route has been qualified.', 'Work returned by another Backroom has not been shown (#406).']);
-  const full: RoomCensus = { ...census, visible: 12, withoutProfile: 1, staleDefinition: 2, unknownBlueprint: 1, undescribed: 1, withheld: 3, denied: 1, complete: false, problem: 'CENSUS_PAGE_LIMIT', stages: { 'qualified-enabled': 5, 'unresolved-capability': 4, 'qualified-not-enabled': 2, 'temporarily-unavailable': 1, 'withheld-evidence': 1 } };
-  const partial = finalReport({ census: full, routes: [qualificationReport({ routeId: RUN.routeId, sourceRevision: SOURCE }, PILOT)], peerReturns: 'shown', counts: { runs: 9, accepted: 4 } });
-  assert.deepEqual(partial.blockers.slice(1), ['The room count stopped early: CENSUS_PAGE_LIMIT.', '1 room without a profile.', '2 rooms on an older definition.', '2 rooms without a known workflow.', '4 stages without a qualified tool.', '3 stages with a tool that is not on.',
+  const full: RoomCensus = { ...census, visible: 12, withoutProfile: 1, staleDefinition: 2, unknownBlueprint: 1, undescribed: 1, withheld: 3, denied: 1, complete: false, problem: 'CENSUS_PAGE_LIMIT', stages: { 'qualified-enabled': 5, 'unresolved-capability': 4, 'qualified-not-enabled': 2, 'temporarily-unavailable': 1, 'withheld-evidence': 1, 'retired-route': 2 } };
+  const partial = finalReport({ census: full, routes: [qualificationReport({ routeId: RUN.routeId, routeRevision: ROUTE, sourceRevision: SOURCE }, PILOT)], peerReturns: 'shown', counts: { runs: 9, accepted: 4 } });
+  assert.deepEqual(partial.blockers.slice(1), ['The room count stopped early: CENSUS_PAGE_LIMIT.', '1 room without a profile.', '2 rooms on an older definition.', '2 rooms without a known workflow.', '4 stages without a qualified tool.', '3 stages with a tool that is not on.', '2 stages whose tool was retired.',
     'Hidden from this count: 5 rooms or stages. Nothing is known about them.', `${RUN.routeId} is not fully proven with the live provider.`]);
   assert.deepEqual([partial.liveProof, partial.acceptedWork], [[{ routeId: RUN.routeId, shown: 1, of: 10 }], { runs: 9, accepted: 4 }]);
-  const best = finalReport({ census: { ...census, visible: 12, stages: { 'qualified-enabled': 9 } }, routes: [qualificationReport({ routeId: RUN.routeId, sourceRevision: SOURCE }, WIDE)], peerReturns: 'shown', counts: null });
+  const best = finalReport({ census: { ...census, visible: 12, stages: { 'qualified-enabled': 9 } }, routes: [qualificationReport({ routeId: RUN.routeId, routeRevision: ROUTE, sourceRevision: SOURCE }, WIDE)], peerReturns: 'shown', counts: null });
   assert.deepEqual([best.blockers, best.finished], [['10 of 10 families have not been reviewed by a person.'], false], 'good runs do not replace the review');
 });

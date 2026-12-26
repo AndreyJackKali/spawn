@@ -14,7 +14,7 @@ Spawn issue: [#1149](https://github.com/Spawn-Backrooms/spawn/issues/1149). Code
 | `pilot` | The named ones | The same, and at least one with the live provider |
 | `wide` | The named ones | All ten at every level |
 
-Each step follows the one before, on the same source and the same qualified route. A failed journey blocks every step.
+Each step follows the one before, on the same source and the same qualified route. A failed journey blocks every step. Every receipt names the exact route revision that ran (`monidRouteRevision`), and receipts of any other revision are refused. **Any change to a route, also a new review or new dates, needs its journeys run again.**
 
 Every room needs a valid profile at its current definition. A tool that creates something lasting also needs its [resource contract](monid-persistent-resources.md).
 
@@ -26,7 +26,7 @@ Connect `allows()` as the store's `startsAllowed`. It is read inside the claim, 
 
 `drain()` stops new runs at once. Runs already paid for are still checked, read, billed and reviewed. A start whose answer was lost keeps its money held and is not repeated.
 
-A lasting resource can still be released after a rollback, an end date or a used-up cost, because that ends a cost. Its release route must have been opened once, so open that route before the one that creates the resource.
+A lasting resource can still be released after a rollback, an end date or a used-up cost, because that ends a cost. It uses only the route revision that was last opened, and that one must still be qualified. So open the release route before the one that creates the resource. If the release route changes, open its new revision before anything can be released with it.
 
 `standing()` lists what is still open, and every resource that is not released. `retire()` works only when that list is empty, and is for good. Keep the older code able to read its records until then.
 
