@@ -1766,6 +1766,69 @@ class Mp4Inspection {
         this.u32(at + 20) > 0,
     );
   }
+  /** The FLAC configuration record (FLAC in ISO BMFF): an fLaC entry
+   * carries one `dfLa` box, a version/flags word then the FLAC metadata
+   * blocks. Each block is a last-block flag and 7-bit type, a 24-bit
+   * length, and that many bytes; the blocks tile the box, the flag set
+   * only on the final one. STREAMINFO (type 0, a fixed 34 bytes) comes
+   * first and only there, type 127 is invalid, and STREAMINFO reads:
+   * block sizes from 16 up with max at least min, frame sizes in order
+   * where both are known (0 is unknown), a sample rate a frame header
+   * can say (1 to 655350 Hz; 0 is invalid), and 4 to 32 bits per
+   * sample, stored less one. */
+  private flacConfig(children: Box[]) {
+    const config = this.one(children, "dfLa");
+    requireValue(
+      config.end - config.data >= 8 && this.u32(config.data) === 0,
+    );
+    let at = config.data + 4;
+    let first = true;
+    for (;;) {
+      requireValue(at + 4 <= config.end);
+      const header = this.bytes[at];
+      const type = header & 0x7f;
+      const length =
+        (this.bytes[at + 1] << 16) |
+        (this.bytes[at + 2] << 8) |
+        this.bytes[at + 3];
+      const start = at + 4;
+      requireValue(start + length <= config.end && type !== 127);
+      if (first) {
+        requireValue(type === 0 && length === 34);
+        const minBlock = this.view.getUint16(start);
+        const maxBlock = this.view.getUint16(start + 2);
+        const minFrame =
+          (this.bytes[start + 4] << 16) |
+          (this.bytes[start + 5] << 8) |
+          this.bytes[start + 6];
+        const maxFrame =
+          (this.bytes[start + 7] << 16) |
+          (this.bytes[start + 8] << 8) |
+          this.bytes[start + 9];
+        const rate =
+          (this.bytes[start + 10] << 12) |
+          (this.bytes[start + 11] << 4) |
+          (this.bytes[start + 12] >> 4);
+        const bitsPerSample =
+          (((this.bytes[start + 12] & 0x01) << 4) |
+            (this.bytes[start + 13] >> 4)) +
+          1;
+        requireValue(
+          minBlock >= 16 &&
+            maxBlock >= minBlock &&
+            (minFrame === 0 || maxFrame === 0 || maxFrame >= minFrame) &&
+            rate >= 1 &&
+            rate <= 655350 &&
+            bitsPerSample >= 4,
+        );
+      } else requireValue(type !== 0);
+      first = false;
+      at = start + length;
+      if (header & 0x80) break;
+      requireValue(at < config.end);
+    }
+    requireValue(at === config.end);
+  }
   private samples(
     stbl: Box[],
     mdhdTicks: number,
@@ -3185,6 +3248,7 @@ class Mp4Inspection {
         // around audio no decoder can start.
         if (entry.type === "alac")
           this.alacConfig(details, entry, recordVersion);
+        if (entry.type === "fLaC") this.flacConfig(details);
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
