@@ -98,8 +98,12 @@ def smooth_scene_camera(
     # The 400 ms window is a time span, not a frame count: below
     # 2.5 fps the nearest neighbouring frame is already more than
     # 200 ms away, so forcing radius 1 blended positions seconds
-    # apart (a 1 fps timelapse smoothed across a 2 s span).
-    radius = min(30, round(fps_val * 0.2))
+    # apart (a 1 fps timelapse smoothed across a 2 s span). At high
+    # frame rates it needs more frames: 48 at 240 fps, where a 30-frame
+    # cap was a 250 ms window. The cap that stays covers 600 fps and only
+    # guards against a misreported rate (variable-rate files can claim
+    # 90000 fps), which would otherwise average a whole shot.
+    radius = min(120, round(fps_val * 0.2))
     measurements = _interpolate_boxes(boxes)
     # Detector box size/centre also jitters. A padded corridor built directly
     # from those samples would reintroduce the steps after filtering the path.
