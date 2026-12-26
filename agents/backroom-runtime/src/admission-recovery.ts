@@ -37,6 +37,19 @@ const lookupSchema = v.strictObject({
 
 /** Frozen Flue 2.3.0 keyed-delivery format. Keep this covered by the workerd gate. */
 export async function keyedSubmissionId(agent: string, intent: NativeAdmissionLookup): Promise<string> {
+  // The frozen key format joins the three names with newlines, so a name
+  // carrying a newline shifts the field boundaries: agent "a\nb" with
+  // conversation "c" would hash exactly like agent "a" with conversation
+  // "b\nc", and one agent's admission could be recovered as another's.
+  // The lookup schema already holds conversation and delivery to their
+  // grammars; refuse the separator in all three names here, so the agent
+  // name and direct callers of this export are covered too. Names without
+  // a newline hash to the same frozen id as before.
+  requireCondition(
+    [agent, intent.conversation_id, intent.delivery_key].every(name =>
+      typeof name === 'string' && name.length > 0 && !name.includes('\n')),
+    'NATIVE_ADMISSION_RECOVERY_MISMATCH',
+  );
   const digest = await sha256(`flue-submission-key\n${agent}\n${intent.conversation_id}\n${intent.delivery_key}`);
   return `sub_ik_${digest.slice(7, 39)}`;
 }

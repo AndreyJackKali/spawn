@@ -19,6 +19,9 @@ const identifier = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,15
 // The dot and underscore separators the identifier grammar allows qualify
 // the same way: "unknown.model", "model_unknown" and "auto.router" are
 // still placeholders wearing a qualifier, not concrete recipients.
+// A leading hyphen on a qualified segment is punctuation the same way:
+// "vendor/-unknown" names the same unresolved recipient as
+// "vendor/unknown", just as trailing "unknown-/model" does.
 // (Hyphen compounds such as "auto-scaling-endpoint" stay concrete.)
 const concrete = v.pipe(identifier, v.check(value => {
   const trimmed = value.replace(/[._:/-]+$/, '');
@@ -28,7 +31,7 @@ const concrete = v.pipe(identifier, v.check(value => {
   const placeholder = /^(unknown|any|all|default|auto|unresolved|none|null|undefined|pending|placeholder|tbd|missing|unset|unspecified)$/i;
   return !placeholder.test(trimmed) && !/^openrouter\/auto$/i.test(trimmed) &&
     !trimmed.split(/[/:._]+/).some(segment =>
-      placeholder.test(segment.replace(/[._:/-]+$/, '')));
+      placeholder.test(segment.replace(/^[._:/-]+|[._:/-]+$/g, '')));
 }));
 const integer = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const group = v.picklist(['anthropic', 'openai', 'google', 'xai', 'other']);

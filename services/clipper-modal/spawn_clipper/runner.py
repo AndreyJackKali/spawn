@@ -384,9 +384,13 @@ def _refused_language_label(language: str) -> bool:
     they are permanently reserved, never interchange text.
     An unassigned code point (Cn) is no character at all and likewise
     displays as nothing alone and collides embedded.
+    The Specials characters U+FFF0-U+FFF8 (unassigned) and U+FFFC/U+FFFD
+    (object replacement / replacement) have no glyph of their own either.
     """
     return _refused_transcript_text(language) or any(
         ord(char) < 0x20
+        or 0xFFF0 <= ord(char) <= 0xFFF8
+        or ord(char) in (0xFFFC, 0xFFFD)
         or char in "\u2028\u2029\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\u034f"
         or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d")
         or unicodedata.category(char) == "Co"
@@ -424,6 +428,18 @@ def _transcript(raw: object, duration_ms: int) -> dict:
         end = _seconds_to_ms(segment.get("end"))
         if start is None or end is None:
             continue
+        # Match normalize_transcript: half-up rounding must not drop a
+        # real sub-millisecond segment it collapsed to an empty interval,
+        # or one whose end rounds a millisecond past the media duration.
+        raw_start, raw_end = segment.get("start", 0), segment.get("end", 0)
+        if end == duration_ms + 1 and start < duration_ms:
+            end = duration_ms
+        if (start == end and float(raw_start) < float(raw_end)
+                and 0 <= start <= duration_ms):
+            if end < duration_ms:
+                end += 1
+            elif start > 0:
+                start -= 1
         text = segment["text"].strip()[:500]
         # Visibility is tested on the 500 characters actually retained:
         # visible text past the cut cannot rescue a blank stored caption.

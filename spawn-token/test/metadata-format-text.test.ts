@@ -52,3 +52,22 @@ describe('complete subdivision flag emoji remain valid names', () => {
     expect(() => validateText('SPWN\u{e0067}', 32, 'INVALID_NAME', { zeroWidth: 'stored' })).not.toThrow();
   });
 });
+
+describe('format-control-only free text is not visible text', () => {
+  it.each(['\u0600', '\u06dd', '\u070f', '\u0890', '\u08e2', '\u{110bd}'])(
+    'refuses a description or proposal reason of only %s',
+    value => {
+      expect(() => validatePublicMetadata({ ...metadata, description: value })).toThrow(
+        expect.objectContaining({ name: 'LaunchError', code: 'INVALID_DESCRIPTION' }),
+      );
+      expect(() => validateText(value, 2000, 'INVALID_PROPOSAL_REASON', { zeroWidth: 'visible' })).toThrow(
+        expect.objectContaining({ name: 'LaunchError', code: 'INVALID_PROPOSAL_REASON' }),
+      );
+    },
+  );
+
+  it('still accepts a format control embedded in visible prose', () => {
+    expect(() => validatePublicMetadata({ ...metadata, description: 'Archivist \u0600 notes' })).not.toThrow();
+    expect(() => validateText('Renew \u0600 hosting', 2000, 'INVALID_PROPOSAL_REASON', { zeroWidth: 'visible' })).not.toThrow();
+  });
+});

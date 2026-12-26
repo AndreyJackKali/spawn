@@ -67,6 +67,17 @@ class CameraPathTest(unittest.TestCase):
         # smoothing still applies.
         self.assertNotEqual(smooth_scene_camera(xs, [None] * 3, 5, 320, 1280), xs)
 
+    def test_smoothing_window_is_400ms_at_high_frame_rates(self):
+        # 240 fps: the 400 ms window has radius 48 frames. A step at
+        # frame 100 must already blend 31 frames earlier; the old
+        # 30-frame cap left frame 69 at the raw position.
+        xs = [0] * 100 + [100] * 100
+        out = smooth_scene_camera(xs, [None] * 200, 240, 100, 1000)
+        self.assertGreater(out[69], 0)
+        self.assertLess(out[130], 100)
+        self.assertEqual(out[0], 0)
+        self.assertEqual(out[-1], 100)
+
     def test_missing_data_and_invalid_input(self):
         self.assertEqual(_interpolate_boxes([None,(1,2,3,4),None,(100,2,3,4)]),[None,(1,2,3,4),None,(100,2,3,4)])
         self.assertEqual(smooth_scene_camera([1,2],[],30,320,1280),[1,2])
