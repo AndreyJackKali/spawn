@@ -139,7 +139,8 @@ test('rejects changes to each authority field, extra identity fields, and revoke
     const f = fixture();
     const old = f.capture.after[key];
     f.capture.after[key] = Array.isArray(old) ? [...old, 'changed'] : typeof old === 'number' ? old + 1 : typeof old === 'boolean' ? !old : 'changed';
-    assert.throws(() => run(f), /authority_changed/);
+    // A non-enum room_access is refused at binding, before the authority compare.
+    assert.throws(() => run(f), key === 'room_access' ? /identity_binding_missing/ : /authority_changed/);
   }
   const missing = fixture();
   missing.capture.after = null;
@@ -153,6 +154,19 @@ test('rejects changes to each authority field, extra identity fields, and revoke
   const extraAfter = fixture();
   extraAfter.capture.after.access_token = 'secret_token';
   assert.throws(() => run(extraAfter), /identity_extra_fields/);
+});
+
+test('a room_access outside the contract enum does not bind a capture', () => {
+  for (const value of ['banana', 'all', 'SELECTED', ' selected']) {
+    const f = fixture();
+    f.capture.before.room_access = value;
+    f.capture.after.room_access = value;
+    assert.throws(() => run(f), /identity_binding_missing/);
+  }
+  const allOwned = fixture();
+  allOwned.capture.before.room_access = 'all_owned';
+  allOwned.capture.after.room_access = 'all_owned';
+  assert.equal(run(allOwned).overallMatch, true);
 });
 
 test('rejects extra fields in the capture envelope, pages and tools', () => {
@@ -261,7 +275,7 @@ test('reports observed client ID without exposing it, rejects changed client', (
   assert.ok(r.clientIdObserved);
   assert.doesNotMatch(JSON.stringify(r), /fixture_client/);
   f.capture.after.client_id = 'changed';
-  assert.throws(() => run(f), /authority_changed/);
+    assert.throws(() => run(f), /authority_changed/);
 });
 
 test('rejects deeply nested input schemas with depth_exceeded', () => {

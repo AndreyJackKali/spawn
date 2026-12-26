@@ -234,6 +234,10 @@ function binding(identity) {
     requireCondition(visibleString(value), 'identity_binding_missing');
     fieldValues[k] = value;
   }
+  // room_access is a closed contract enum ("selected" | "all_owned"), not any
+  // visible string: the same non-enum value in both observations would
+  // otherwise bind and qualify an authority neither value grants.
+  requireCondition(fieldValues.room_access === 'selected' || fieldValues.room_access === 'all_owned', 'identity_binding_missing');
   const grantEpoch = readOwnData(identity, 'grant_epoch', 'identity_revision_missing');
   const roomPolicyRevision = readOwnData(identity, 'room_policy_revision', 'identity_revision_missing');
   requireCondition(uint(grantEpoch) && uint(roomPolicyRevision), 'identity_revision_missing');

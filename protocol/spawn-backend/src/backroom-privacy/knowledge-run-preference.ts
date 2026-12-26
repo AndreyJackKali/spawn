@@ -48,13 +48,15 @@ export function buildAcceptedPreferencePin(scope: RecipientScope, state: Recipie
   // has no UTF-8 encoding (its hash below is the hash of U+FFFD, so it
   // collides with that replacement character's object), and an empty,
   // blank-rendering or overlong text can never be dispatched either.
-  // The visible set mirrors the runtime's: default-ignorable, white
-  // space, C0/C1 controls, U+2800, U+FFF9-U+FFFB, U+13430-U+1343F and
-  // lone Mn/Me combining marks render as nothing on their own.
+  // The visible set mirrors the runtime's (work-preference.ts): default-
+  // ignorable, white space, C0/C1 and other format controls (Cf),
+  // private-use (Co), noncharacter and U+FFFC code points, U+2800, the
+  // Hangul fillers, U+FFF9-U+FFFB, U+13430-U+1343F and lone Mn/Me
+  // combining marks render as nothing on their own.
   const usableText = (value: unknown): value is string =>
     typeof value === 'string' && value.length > 0 && value.length <= 32_768 &&
     !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value) &&
-    value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, '').length > 0;
+    value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\p{Co}\p{Noncharacter_Code_Point}\u2800\u115f\u1160\u3164\uffa0\uFFFC\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, '').length > 0;
   // Scope and recipient owner/project are checked before their equality
   // test below: matching malformed values on both sides must not satisfy it
   // and seal an unusable recipient into the pin.

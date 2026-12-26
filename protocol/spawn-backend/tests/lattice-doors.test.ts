@@ -137,5 +137,20 @@ describe("door states in the store and agent commands", () => {
     expect(() => s.setDoor({ room_id: "room_home", owner_key: "owner_a:project_a", door: "invited", invited: ["someone"] })).toThrow(expect.objectContaining({ code: "INVALID_LATTICE_INVITES" }));
     expect(() => s.setDoor({ room_id: "room_home", owner_key: "owner_a:project_a", door: "ajar" })).toThrow(expect.objectContaining({ code: "INVALID_LATTICE_DOOR" }));
   });
+
+  it("clears private speech and emote when an agent travels out to a public room", async () => {
+    const s = store();
+    await runLatticeCommand(s, "show", { room_id: "room_home", shown: true, door: "private" }, ownerA, unlisted);
+    await runLatticeCommand(s, "travel", { room_key: "home", spot: "hub" }, ownerA, unlisted);
+    await runLatticeCommand(s, "speak", { text: "owner only secret", idempotency_key: "travel-secret-01" }, ownerA, unlisted);
+    await runLatticeCommand(s, "emote", { emote: "wave", target_agent_id: ownerA.agent_id, idempotency_key: "travel-emote-01" }, ownerA, unlisted);
+
+    // Moving to a public room must not carry the closed room's speech bubble or emote target into publicPresence.
+    await runLatticeCommand(s, "travel", { room_key: "003", spot: "hub" }, ownerA, unlisted);
+    const feed = s.publicPresence();
+    expect(feed.agents_csv).toContain(ownerA.agent_id);
+    expect(feed.agents_csv).not.toMatch(/owner(?: |%20)only(?: |%20)secret/);
+    expect(feed.agents_csv).not.toContain(":wave:");
+  });
 });
 

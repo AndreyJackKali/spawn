@@ -198,16 +198,33 @@ function canonicalValue(
     try {
       if (Array.isArray(v)) {
         const len = v.length;
+        // The per-node charge covers one bracket; charge the other
+        // bracket and the commas before encoding children, so empty
+        // containers cannot expand past the budget on punctuation.
+        chargeCanonical(budget, 1 + Math.max(0, len - 1));
         const items: string[] = [];
         for (let i = 0; i < len; i++) {
           const encoded = canonicalValue(v[i], String(i), seen, budget, depth + 1);
-          items.push(encoded === undefined ? "null" : encoded);
+          if (encoded === undefined) {
+            // An omitted array value still materializes as `null`; the
+            // child visit charged one unit, so charge the remaining
+            // three characters of the placeholder.
+            chargeCanonical(budget, 3);
+            items.push("null");
+          } else {
+            items.push(encoded);
+          }
         }
         return "[" + items.join(",") + "]";
       }
       const rec = v as Record<string, unknown>;
       const entries: string[] = [];
-      for (const k of Object.keys(rec).sort()) {
+      const keys = Object.keys(rec).sort();
+      // Charge the second brace and the commas up front (keys and
+      // colons are charged per entry below). Omitted values may make
+      // this an over-estimate, which is the safe direction for a budget.
+      chargeCanonical(budget, 1 + Math.max(0, keys.length - 1));
+      for (const k of keys) {
         // Keys encode with the same escaping as string values, plus the colon.
         chargeCanonical(budget, JSON.stringify(k).length + 1);
         const encoded = canonicalValue(rec[k], k, seen, budget, depth + 1);

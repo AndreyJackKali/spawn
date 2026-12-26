@@ -1156,6 +1156,7 @@ export class LatticeBridgeStore {
       agent, name, input.model, room, input.spot, latticePublicText(input.status, LATTICE_STATUS_MAX), nowMs,
     );
     if (before && before.room_key !== room) {
+      this.sql.exec("UPDATE lattice_presence SET speech='', emote='', emote_target='' WHERE agent_id=?", agent);
       this.sql.exec("INSERT INTO lattice_travels(origin,destination,agent_id,at_ms) VALUES(?,?,?,?)", before.room_key, room, agent, nowMs);
       this.sql.exec(
         "DELETE FROM lattice_travels WHERE id NOT IN (SELECT id FROM lattice_travels ORDER BY id DESC LIMIT ?)",
