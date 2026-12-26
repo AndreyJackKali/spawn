@@ -26,6 +26,8 @@ jobs:
           node-version: 24
       - run: node backrooms/check.mjs
       - run: node --test backrooms/check.test.mjs
+      - run: node backrooms/stage-capabilities.mjs
+      - run: node --test backrooms/stage-capabilities.test.mjs
 
   workbench-export:
     runs-on: ubuntu-latest
