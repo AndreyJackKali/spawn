@@ -1377,8 +1377,11 @@ function webp(bytes: Uint8Array): Measurement {
     } else if (["ICCP", "ALPH", "EXIF", "XMP "].includes(type)) {
       // Only the reconstruction and colour chunks have a mandatory
       // order: the colour profile and the alpha bitstream belong before
-      // the frame chunk. Metadata (EXIF/XMP) may sit on either side of
-      // it (RFC 9649 section 2.7). Each may appear at most once.
+      // the frame chunk, and the profile before the alpha bitstream
+      // (RFC 9649 section 2.7 lists 'VP8X', 'ICCP', 'ANIM', 'ANMF',
+      // 'ALPH', then the bitstream, and readers should fail on any
+      // other order). Metadata (EXIF/XMP) may sit on either side of
+      // the frame. Each may appear at most once.
       // A zero-length chunk satisfies its VP8X flag below while carrying
       // nothing to decode: an empty ALPH has not even its one-byte alpha
       // header, an empty ICCP is not a profile, and empty EXIF/XMP chunks
@@ -1386,6 +1389,7 @@ function webp(bytes: Uint8Array): Measurement {
       requireValue(
         length > 0 &&
           ((type !== "ICCP" && type !== "ALPH") || !frame) &&
+          (type !== "ICCP" || !extended.has("ALPH")) &&
           !extended.has(type),
       );
       if (type === "ALPH") {

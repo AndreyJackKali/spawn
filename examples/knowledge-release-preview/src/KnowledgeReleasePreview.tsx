@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button, Field, FieldLabel } from "./primitives";
 import {
   makeReleasePreviewRequest, readReleaseCatalog, readReleasePreview, releaseSourceKey,
@@ -20,19 +20,22 @@ export function KnowledgeReleasePreview({
   const [data, setData] = useState<{ port: KnowledgeReleasePreviewPort; scope: string; catalog: ReleaseCatalog } | null>(null);
   const [offerId, setOfferId] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
-  const [preview, setPreview] = useState<ReleasePreview | null>(null);
+  const [previewState, setPreview] = useState<ReleasePreview | "expired" | null>(null);
+  const preview = previewState === "expired" ? null : previewState;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const requestRef = useRef<AbortController | null>(null);
+  const notify = useRef(onPreviewChange);
+  useLayoutEffect(() => { notify.current = onPreviewChange; }, [onPreviewChange]);
   const offerLabel = useId();
   const catalog = enabled && data?.port === port && data.scope === scope ? data.catalog : null;
   const offer = catalog?.offers.find(item => item.offerId === offerId);
   useEffect(() => {
     setData(null); setOfferId(""); setSelected([]); setPreview(null); setError(null); setBusy(false);
-    setClock(Date.now()); onPreviewChange(null);
+    setClock(Date.now()); notify.current(null);
     return () => requestRef.current?.abort();
-  }, [scope, port, enabled, onPreviewChange]);
+  }, [scope, port, enabled]);
   useEffect(() => {
     if (!catalog) return;
     const future = [catalog.expiresAt, preview?.expiresAt ?? catalog.expiresAt].filter(expiry => expiry > clock);
@@ -42,9 +45,15 @@ export function KnowledgeReleasePreview({
     return () => clearTimeout(timer);
   }, [catalog, preview, clock]);
   const expire = catalog !== null && catalog.expiresAt <= clock;
+  const expired = expire || (preview !== null && preview.expiresAt <= clock);
   useEffect(() => {
-    if (expire || (preview && preview.expiresAt <= clock)) onPreviewChange(null);
-  }, [expire, preview, clock, onPreviewChange]);
+    if (!expired) return;
+    requestRef.current?.abort();
+    requestRef.current = null;
+    setBusy(false);
+    setPreview(expire ? null : "expired");
+    notify.current(null);
+  }, [expire, expired]);
   const clearSelection = () => {
     requestRef.current?.abort();
     requestRef.current = null;
@@ -85,7 +94,7 @@ export function KnowledgeReleasePreview({
       const original = makeReleasePreviewRequest(catalog, offerId, selected, Date.now());
       const result = readReleasePreview(await port.preview(structuredClone(original), controller.signal), original, Date.now(), catalog.expiresAt);
       if (!current(controller)) return;
-      setClock(Date.now()); setPreview(result); onPreviewChange(result);
+      setClock(Date.now()); setPreview(result); notify.current(result);
     } catch {
       if (current(controller)) setError("The release could not be verified for this selection. Reload if permissions changed.");
     } finally {
@@ -137,7 +146,7 @@ export function KnowledgeReleasePreview({
               <p className="text-xs">Expires {new Date(preview.expiresAt).toLocaleString()}</p>
             </section>
           )}
-          {preview && preview.expiresAt <= clock && <p role="status">The preview expired. Check the selection again.</p>}
+          {previewState === "expired" && <p role="status">The preview expired. Check the selection again.</p>}
           <Button variant="ghost" disabled={busy} onClick={() => void load()}>Reload release options</Button>
         </>
       )}
