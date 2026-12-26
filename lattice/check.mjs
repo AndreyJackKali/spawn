@@ -194,12 +194,13 @@ export function inspectGlb(buffer) {
     for (let i = 0; i < gltf.materials.length; i++) {
       const mat = gltf.materials[i];
       const pbr = mat?.pbrMetallicRoughness;
-      if (mat?.emissiveTexture && !pbr?.baseColorTexture) {
+      if (mat?.emissiveTexture) {
         const bcf = Array.isArray(pbr?.baseColorFactor) ? pbr.baseColorFactor : [1, 1, 1, 1];
         const maxRgb = Math.max(Number(bcf[0] ?? 1), Number(bcf[1] ?? 1), Number(bcf[2] ?? 1));
         if (maxRgb < 0.05) {
+          const missingTexture = pbr?.baseColorTexture ? "" : " without baseColorTexture";
           throw new Error(
-            `materials[${i}] sets emissiveTexture without baseColorTexture on a dark baseColorFactor; Spawn 7 renders emissive-only dark materials black — place the texture on both baseColorTexture (white baseColorFactor) and emissiveTexture`,
+            `materials[${i}] sets emissiveTexture${missingTexture} on a dark baseColorFactor; Spawn 7 renders dark emissive materials black — place the texture on both baseColorTexture (white baseColorFactor) and emissiveTexture`,
           );
         }
       }
