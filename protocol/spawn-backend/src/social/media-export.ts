@@ -1571,6 +1571,35 @@ class Mp4Inspection {
     requireValue(timescale > 0 && ticks > 0 && ticks !== 0xffffffff);
     return { timescale, ticks };
   }
+  /** The mvhd record past its timescale and duration (ISO/IEC 14496-12):
+   * flags, the reserved fields and the six pre_defined words are defined
+   * as 0, the record is exactly 100 bytes (112 in version 1), the
+   * preferred rate plays the movie so it is positive, the preferred
+   * volume is not negative, and the matrix transforms the whole movie,
+   * so only identity measures. next_track_ID is returned for the caller
+   * to check against the track_IDs in use. */
+  private movieHeader(box: Box) {
+    const { timescale, ticks } = this.time(box, true);
+    const version = this.bytes[box.data];
+    const at = box.data + (version === 0 ? 20 : 32);
+    const identityMatrix = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
+    requireValue(
+      box.end - box.data === (version === 0 ? 100 : 112) &&
+        (this.u32(box.data) & 0xffffff) === 0 &&
+        this.view.getInt32(at) > 0 &&
+        this.view.getInt16(at + 4) >= 0 &&
+        this.view.getUint16(at + 6) === 0 &&
+        this.u32(at + 8) === 0 &&
+        this.u32(at + 12) === 0 &&
+        [0, 1, 2, 3, 4, 5].every((i) => this.u32(at + 52 + i * 4) === 0),
+    );
+    requireValue(
+      identityMatrix.every((value, i) => this.u32(at + 16 + i * 4) === value),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+    return { timescale, ticks, nextTrackId: this.u32(at + 76) };
+  }
   private table(box: Box, entrySize: number) {
     this.full(box, 8);
     // ISO/IEC 14496-12 defines no flags for the sample tables (stts,
@@ -1711,6 +1740,348 @@ class Mp4Inspection {
         requireValue(covered <= samples);
       }
       requireValue(covered === samples);
+    }
+  }
+  /** A sample entry may carry one `btrt` bit-rate box (ISO/IEC 14496-12):
+   * bufferSizeDB, the maximum rate in any one-second window, and the
+   * average rate over the whole presentation. ffmpeg writes it in both
+   * the video and audio entries, with a zero average where it does not
+   * know one. A box that does not tile its three fields, a second one
+   * beside it, or an average above the stated maximum is a record no
+   * reader can trust, however well the sample tables tile. */
+  private bitrate(boxes: Box[]) {
+    const rates = boxes.filter((box) => box.type === "btrt");
+    requireValue(rates.length <= 1);
+    if (rates.length === 1) {
+      const rate = rates[0];
+      requireValue(
+        rate.end - rate.data === 12 &&
+          (this.u32(rate.data + 4) === 0 ||
+            this.u32(rate.data + 8) <= this.u32(rate.data + 4)),
+      );
+    }
+  }
+  /** The Apple Lossless configuration record: an alac entry carries one
+   * `alac` box, a reserved word then the fixed 24-byte
+   * ALACSpecificConfig. It reads as frames of at least one sample, a
+   * compatible version of 0, a bit depth the codec codes (16, 20, 24 or
+   * 32) agreeing with the sample entry, one to eight channels agreeing
+   * with the sample entry, and a nonzero sample rate. The pb/mb/kb tuning bytes and max run are
+   * unused should-values (ffmpeg writes a max run of 0), and a max frame
+   * size or average bit rate of 0 means unknown, so none of those is
+   * second-guessed; the entry's legacy sample-rate field is capped at
+   * 48 kHz, so it is not compared with the config's real rate. */
+  private alacConfig(children: Box[], entry: Box, recordVersion: number) {
+    const config = this.one(children, "alac");
+    requireValue(
+      config.end - config.data === 28 && this.u32(config.data) === 0,
+    );
+    const at = config.data + 4;
+    const channels = this.bytes[at + 9];
+    const entryChannels =
+      recordVersion === 2
+        ? this.u32(entry.data + 40)
+        : this.view.getUint16(entry.data + 16);
+    // ffmpeg writes the config's depth into the entry's sample-size
+    // field, and into the version-2 record's bits-per-channel field.
+    const entryBits =
+      recordVersion === 2
+        ? this.u32(entry.data + 48)
+        : this.view.getUint16(entry.data + 18);
+    requireValue(
+      this.u32(at) > 0 &&
+        this.bytes[at + 4] === 0 &&
+        [16, 20, 24, 32].includes(this.bytes[at + 5]) &&
+        this.bytes[at + 5] === entryBits &&
+        channels >= 1 &&
+        channels <= 8 &&
+        channels === entryChannels &&
+        this.u32(at + 20) > 0,
+    );
+  }
+  /** The FLAC configuration record (FLAC in ISO BMFF): an fLaC entry
+   * carries one `dfLa` box, a version/flags word then the FLAC metadata
+   * blocks. Each block is a last-block flag and 7-bit type, a 24-bit
+   * length, and that many bytes; the blocks tile the box, the flag set
+   * only on the final one. STREAMINFO (type 0, a fixed 34 bytes) comes
+   * first and only there, type 127 is invalid, and STREAMINFO reads:
+   * block sizes from 16 up with max at least min, frame sizes in order
+   * where both are known (0 is unknown), a sample rate a frame header
+   * can say (1 to 655350 Hz; 0 is invalid), and 4 to 32 bits per
+   * sample, stored less one. */
+  private flacConfig(children: Box[]) {
+    const config = this.one(children, "dfLa");
+    requireValue(
+      config.end - config.data >= 8 && this.u32(config.data) === 0,
+    );
+    let at = config.data + 4;
+    let first = true;
+    for (;;) {
+      requireValue(at + 4 <= config.end);
+      const header = this.bytes[at];
+      const type = header & 0x7f;
+      const length =
+        (this.bytes[at + 1] << 16) |
+        (this.bytes[at + 2] << 8) |
+        this.bytes[at + 3];
+      const start = at + 4;
+      requireValue(start + length <= config.end && type !== 127);
+      if (first) {
+        requireValue(type === 0 && length === 34);
+        const minBlock = this.view.getUint16(start);
+        const maxBlock = this.view.getUint16(start + 2);
+        const minFrame =
+          (this.bytes[start + 4] << 16) |
+          (this.bytes[start + 5] << 8) |
+          this.bytes[start + 6];
+        const maxFrame =
+          (this.bytes[start + 7] << 16) |
+          (this.bytes[start + 8] << 8) |
+          this.bytes[start + 9];
+        const rate =
+          (this.bytes[start + 10] << 12) |
+          (this.bytes[start + 11] << 4) |
+          (this.bytes[start + 12] >> 4);
+        const bitsPerSample =
+          (((this.bytes[start + 12] & 0x01) << 4) |
+            (this.bytes[start + 13] >> 4)) +
+          1;
+        requireValue(
+          minBlock >= 16 &&
+            maxBlock >= minBlock &&
+            (minFrame === 0 || maxFrame === 0 || maxFrame >= minFrame) &&
+            rate >= 1 &&
+            rate <= 655350 &&
+            bitsPerSample >= 4,
+        );
+      } else requireValue(type !== 0);
+      first = false;
+      at = start + length;
+      if (header & 0x80) break;
+      requireValue(at < config.end);
+    }
+    requireValue(at === config.end);
+  }
+  /** The AC-3/E-AC-3 configuration record (ETSI TS 102 366 Annex F):
+   * an ac-3 entry carries one `dac3` of three bytes (fscod, bsid, bsmod,
+   * acmod, lfeon, bit_rate_code, five reserved bits), and an ec-3 entry
+   * one `dec3` (data_rate and num_ind_sub, then a three-byte record per
+   * independent substream, four where dependent substreams add their
+   * chan_loc). fscod 3 is the reserved sample-rate code, bit_rate_code
+   * runs to 18 (640 kbit/s), and every reserved bit is 0. */
+  private ac3Config(entry: Box, children: Box[]) {
+    const config = this.one(children, entry.type === "ac-3" ? "dac3" : "dec3");
+    const at = config.data;
+    const length = config.end - at;
+    if (entry.type === "ac-3") {
+      requireValue(
+        length === 3 &&
+          this.bytes[at] >> 6 !== 3 &&
+          (((this.bytes[at + 1] & 0x03) << 3) | (this.bytes[at + 2] >> 5)) <=
+            18 &&
+          (this.bytes[at + 2] & 0x1f) === 0,
+      );
+      return;
+    }
+    requireValue(length >= 2);
+    const independent = (this.view.getUint16(at) & 0x07) + 1;
+    let offset = 2;
+    for (let i = 0; i < independent; i++) {
+      requireValue(offset + 3 <= length);
+      const [first, , third] = this.bytes.subarray(at + offset, at + offset + 3);
+      const dependent = (third >> 1) & 0x0f;
+      requireValue(
+        first >> 6 !== 3 && (first & 0x01) === 0 && third >> 5 === 0,
+      );
+      if (dependent === 0) {
+        requireValue((third & 0x01) === 0);
+        offset += 3;
+      } else offset += 4; // the chan_loc byte follows
+    }
+    // Dolby Atmos content (ETSI TS 103 420) adds two bytes after the
+    // substreams: seven reserved bits, the type-A extension flag, then a
+    // complexity index from 1 to 16. ffmpeg writes them only when the
+    // flag is set.
+    if (length - offset === 2) {
+      const complexity = this.bytes[at + offset + 1];
+      requireValue(
+        this.bytes[at + offset] === 1 && complexity >= 1 && complexity <= 16,
+      );
+      offset += 2;
+    }
+    requireValue(offset === length);
+  }
+  /** An Opus sample entry (Opus in ISOBMFF) carries exactly one `dOps`
+   * box, the decoder's whole initialization: version, output channels,
+   * pre-skip, input rate, gain and the channel mapping family, with a
+   * stream/coupled count and one mapping byte per output channel for a
+   * nonzero family. ffmpeg writes it beside a `btrt` in every Opus track
+   * it muxes. The entry record itself is fixed too: 16-bit samples at
+   * 48000<<16, and a channel count naming the decoded channels (the
+   * streams plus the coupled ones, which for the mono/stereo family 0
+   * is the output count). A record that does not read leaves a player
+   * with audio it cannot open, however well the sample tables tile. */
+  private opus(entry: Box, children: Box[]) {
+    requireValue(
+      this.view.getUint16(entry.data + 18) === 16 &&
+        this.u32(entry.data + 24) === 48000 * 65536,
+    );
+    const config = this.one(children, "dOps");
+    requireValue(config.end - config.data >= 11);
+    const channels = this.bytes[config.data + 1];
+    const family = this.bytes[config.data + 10];
+    requireValue(this.bytes[config.data] === 0 && channels > 0);
+    let decoded = channels;
+    if (family === 0) {
+      // Family 0 is the mono/stereo layout and carries no mapping table.
+      requireValue(channels <= 2 && config.end - config.data === 11);
+    } else {
+      // Families 1 (Vorbis layout), 2 (Ambisonics, RFC 8486) and 255 (no
+      // layout implied) carry the table. Family 3 describes its channels
+      // with a demixing matrix instead, which is not read here; every
+      // other family is reserved.
+      requireValue(
+        family !== 3,
+        "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+        415,
+      );
+      requireValue(
+        (family === 1 || family === 2 || family === 255) &&
+          config.end - config.data === 13 + channels,
+      );
+      // Family 2 holds a full Ambisonic order, (n + 1) squared channels
+      // up to order 14, alone or with one non-diegetic stereo pair.
+      if (family === 2) {
+        const order = Math.floor(Math.sqrt(channels));
+        const extra = channels - order * order;
+        requireValue(order <= 15 && (extra === 0 || extra === 2));
+      }
+      // The Vorbis layout family 1 names is defined for at most 8 output
+      // channels; more have no layout a decoder can open.
+      requireValue(family !== 1 || channels <= 8);
+      const streams = this.bytes[config.data + 11];
+      const coupled = this.bytes[config.data + 12];
+      requireValue(streams > 0 && coupled <= streams);
+      // A mapping byte names a decoded channel and 255 names silence, so
+      // the streams plus the coupled ones cannot pass 255.
+      requireValue(streams + coupled <= 255);
+      decoded = streams + coupled;
+      for (let i = 0; i < channels; i++) {
+        const mapped = this.bytes[config.data + 13 + i];
+        requireValue(mapped < decoded || mapped === 255);
+      }
+    }
+    requireValue(this.view.getUint16(entry.data + 16) === decoded);
+  }
+  /** An `mp4a` entry keeps its decoder configuration in an `esds`
+   * (ISO 14496-14): one ES_Descriptor holding a DecoderConfigDescriptor
+   * for an audio stream, then an optional SLConfigDescriptor. A priming
+   * trim already reads that configuration strictly as AAC-LC above; a
+   * track whose edit delays nothing was measured without reading it at
+   * all, so an entry with no `esds`, a duplicated or unreadable one, or
+   * one describing a visual stream measured as valid audio no decoder
+   * can start. Other audio entries keep their own configuration boxes
+   * and are not read here. */
+  private mp4aConfig(children: Box[]) {
+    const config = this.one(children, "esds");
+    requireValue(config.end - config.data >= 4 && this.u32(config.data) === 0);
+    const stream = this.descriptor(config.data + 4, config.end);
+    requireValue(
+      stream?.tag === 0x03 &&
+        stream.end === config.end &&
+        stream.end - stream.start >= 3,
+    );
+    const flags = this.bytes[stream!.start + 2];
+    // A URL flag would name a stream outside this self-contained file,
+    // with a string of no set length.
+    requireValue((flags & 0x40) === 0);
+    const decoder = this.descriptor(
+      stream!.start + 3 + (flags & 0x80 ? 2 : 0) + (flags & 0x20 ? 2 : 0),
+      stream!.end,
+    );
+    // The object types an `mp4a` entry carries (MP4RA): MPEG-4 and
+    // MPEG-2 AAC, MPEG-1/2 audio, AC-3/E-AC-3/AC-4, DTS, Opus, Vorbis.
+    // Stream type 5 is audio; the byte's last bit is reserved as 1.
+    const objectType = decoder ? this.bytes[decoder.start] : 0;
+    requireValue(
+      decoder?.tag === 0x04 &&
+        decoder.end - decoder.start >= 13 &&
+        [
+          0x40, 0x66, 0x67, 0x68, 0x69, 0x6b, 0xa5, 0xa6, 0xa9, 0xaa, 0xab,
+          0xac, 0xad, 0xae, 0xaf, 0xdd,
+        ].includes(objectType) &&
+        this.bytes[decoder.start + 1] >> 2 === 5 &&
+        (this.bytes[decoder.start + 1] & 0x01) === 1,
+    );
+    let specific: ReturnType<Mp4Inspection["descriptor"]>;
+    if (decoder!.end - decoder!.start > 13) {
+      // The 13 fixed bytes precede the DecoderSpecificInfo. It tiles the
+      // rest of the DecoderConfigDescriptor, apart from an
+      // SLConfigDescriptor some muxers (Android's) nest inside it instead
+      // of beside it in the ES_Descriptor; both placements read the same.
+      const inner = this.descriptor(decoder!.start + 13, decoder!.end);
+      if (inner?.tag === 0x05) {
+        specific = inner;
+        if (specific.end < decoder!.end) {
+          const sync = this.descriptor(specific.end, decoder!.end);
+          requireValue(
+            sync?.tag === 0x06 &&
+              sync.end === decoder!.end &&
+              sync.end - sync.start >= 1,
+          );
+        }
+      } else {
+        requireValue(
+          inner?.tag === 0x06 &&
+            inner.end === decoder!.end &&
+            inner.end - inner.start >= 1,
+        );
+      }
+      if (objectType === 0x40) {
+        requireValue(specific !== undefined);
+        // MPEG-4 Audio starts from its AudioSpecificConfig: a 5-bit audio
+        // object type (never the null type 0), a 6-bit extension when that
+        // type is the 31 escape, then a sampling index that is not
+        // reserved; index 15 spells the rate out in 24 bits. The channel
+        // configuration after the index must fit too, so a plain config
+        // needs two bytes (five with an explicit rate) and an escaped one
+        // three (six). Reading the index at a fixed bit offset would
+        // judge the escape's extension instead and refuse valid configs
+        // or accept reserved indexes hiding behind it.
+        const length = specific!.end - specific!.start;
+        const bits = (at: number, width: number) => {
+          let value = 0;
+          for (let i = 0; i < width; i++) {
+            const bit = at + i;
+            value =
+              (value << 1) |
+              ((this.bytes[specific!.start + (bit >> 3)] >> (7 - (bit & 7))) & 1);
+          }
+          return value;
+        };
+        requireValue(length >= 2 && bits(0, 5) !== 0);
+        const escaped = bits(0, 5) === 31;
+        const indexAt = escaped ? 11 : 5;
+        requireValue(length * 8 >= indexAt + 8);
+        const rateIndex = bits(indexAt, 4);
+        requireValue(
+          rateIndex !== 13 &&
+            rateIndex !== 14 &&
+            length * 8 >= indexAt + 8 + (rateIndex === 15 ? 24 : 0),
+        );
+      }
+    } else {
+      // MPEG-4 Audio without an AudioSpecificConfig names nothing a
+      // decoder can start; MPEG-1/2 audio defines no specific info.
+      requireValue(objectType !== 0x40);
+    }
+    if (decoder!.end < stream!.end) {
+      const sync = this.descriptor(decoder!.end, stream!.end);
+      requireValue(
+        sync?.tag === 0x06 &&
+          sync.end === stream!.end &&
+          sync.end - sync.start >= 1,
+      );
     }
   }
   private samples(
@@ -2465,7 +2836,7 @@ class Mp4Inspection {
       }
     }
     this.meta(movie);
-    const movieTime = this.time(this.one(movie, "mvhd"), true);
+    const movieTime = this.movieHeader(this.one(movie, "mvhd"));
     const tracks = movie.filter((box) => box.type === "trak");
     requireValue(tracks.length > 0 && tracks.length <= 16);
     let video: { width: number; height: number } | undefined;
@@ -2786,6 +3157,7 @@ class Mp4Inspection {
             this.view.getUint16(entry.data + 76) === 0xffff,
         );
         const details = this.boxes(entry.data + 78, entry.end);
+        this.bitrate(details);
         const config = this.one(details, configs[entry.type]);
         requireValue(
           config.end - config.data >=
@@ -3111,6 +3483,34 @@ class Mp4Inspection {
         );
         const at = tkhd.data + (version ? 88 : 76);
         requireValue(this.u32(at) === 0 && this.u32(at + 4) === 0);
+        // Every audio entry can carry child boxes, the `btrt` among them,
+        // after its record: 28 bytes for version 0, and the QuickTime
+        // version 1/2 records run 44/64 bytes before the children start.
+        // A version whose record length is not known here cannot be
+        // located past, so it is unsupported rather than misread.
+        requireValue(entry.end - entry.data >= 28);
+        const recordVersion = this.view.getUint16(entry.data + 8);
+        const record = { 0: 28, 1: 44, 2: 64 }[recordVersion];
+        requireValue(
+          record !== undefined,
+          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+          415,
+        );
+        const details = this.boxes(entry.data + record, entry.end);
+        this.bitrate(details);
+        // An entry whose codec keeps a configuration record of its own has
+        // to carry one that reads: the sample tables can tile perfectly
+        // around audio no decoder can start.
+        if (entry.type === "alac")
+          this.alacConfig(details, entry, recordVersion);
+        if (entry.type === "fLaC") this.flacConfig(details);
+        if (entry.type === "ac-3" || entry.type === "ec-3")
+          this.ac3Config(entry, details);
+        if (entry.type === "Opus") this.opus(entry, details);
+        // A trimmed track's `mp4a` configuration is already read strictly
+        // as AAC-LC for the priming bound; an untrimmed one still has to
+        // carry a configuration that reads as audio.
+        if (entry.type === "mp4a" && !trimmedAudio) this.mp4aConfig(details);
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
@@ -3126,6 +3526,12 @@ class Mp4Inspection {
         entry.type,
       );
     }
+    // next_track_ID (ISO/IEC 14496-12) is never zero and is larger than
+    // every track_ID in use, unless it is all ones for unknown.
+    requireValue(
+      movieTime.nextTrackId === 0xffffffff ||
+        [...trackIds].every((trackId) => movieTime.nextTrackId > trackId),
+    );
     requireValue(video && longestTrack === movieTime.ticks);
     this.occupied.sort((a, b) => a.start - b.start);
     requireValue(

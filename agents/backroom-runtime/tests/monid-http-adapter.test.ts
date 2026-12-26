@@ -291,6 +291,27 @@ test('run maps transport errors to typed codes', async () => {
     () => new MonidHttpAdapter(transportFor('run-rate-limited', { headers: { 'retry-after': retryDate } }).transport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } }),
     (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_RATE_LIMITED' && error.retryAfterSeconds !== undefined && error.retryAfterSeconds >= 89 && error.retryAfterSeconds <= 90,
   );
+  const weekdayLong = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const weekdayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const monthShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const retryAt = new Date(Date.now() + 90_000);
+  const time = `${pad(retryAt.getUTCHours())}:${pad(retryAt.getUTCMinutes())}:${pad(retryAt.getUTCSeconds())}`;
+  const rfc850 = `${weekdayLong[retryAt.getUTCDay()]}, ${pad(retryAt.getUTCDate())}-${monthShort[retryAt.getUTCMonth()]}-${pad(retryAt.getUTCFullYear() % 100)} ${time} GMT`;
+  const asctimeDay = String(retryAt.getUTCDate()).padStart(2, ' ');
+  const asctime = `${weekdayShort[retryAt.getUTCDay()]} ${monthShort[retryAt.getUTCMonth()]} ${asctimeDay} ${time} ${retryAt.getUTCFullYear()}`;
+  for (const retryAfter of [rfc850, asctime]) {
+    await assert.rejects(
+      () => new MonidHttpAdapter(transportFor('run-rate-limited', { headers: { 'retry-after': retryAfter } }).transport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } }),
+      (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_RATE_LIMITED' && error.retryAfterSeconds !== undefined && error.retryAfterSeconds >= 89 && error.retryAfterSeconds <= 90,
+    );
+  }
+  for (const retryAfter of ['Sunday, 31-Feb-27 00:00:00 GMT', 'Sun Feb 31 00:00:00 2027', 'Mon, 31 Feb 2027 00:00:00 GMT']) {
+    await assert.rejects(
+      () => new MonidHttpAdapter(transportFor('run-rate-limited', { headers: { 'retry-after': retryAfter } }).transport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } }),
+      (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_RATE_LIMITED' && error.retryAfterSeconds === undefined,
+    );
+  }
   await assert.rejects(
     () => new MonidHttpAdapter(transportFor('run-max-cost-exceeded').transport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } }, maxCost: 0.001 }),
     (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MAX_COST_EXCEEDED',

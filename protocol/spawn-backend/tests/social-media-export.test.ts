@@ -138,7 +138,8 @@ function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE, trackId
     "mvhd",
     u32(0, 0, 0, movieTimescale, movieDuration, 0x10000, 0x01000000, 0, 0),
     u32(...MATRIX),
-    u32(0, 0, 0, 0, 0, 0, 2),
+    // next_track_ID past every track_ID in use, as ffmpeg writes it.
+    u32(0, 0, 0, 0, 0, 0, Math.max(trackId, audio ? (audio.trackId ?? 2) : 0) + 1),
   );
   const tkhd = box(
     "tkhd",
@@ -616,9 +617,17 @@ describe("MP4 audio edit-list measurement", () => {
   it("still measures a non-AAC audio track whose edit delays nothing", () => {
     // ffmpeg writes an edit from media time 0 for the audio codecs it does not
     // delay (alac, PCM). Like a video one, it hides nothing, so it needs no codec.
+    // The alac entry carries the config box ffmpeg writes (stereo 44.1 kHz).
+    const alac = box(
+      "alac",
+      Buffer.from("00000000000010000010280a0e02000000004004001588800000ac44", "hex"),
+    );
     expect(
       inspectGeneratedMediaBytes(
-        mp4({ edit: { mediaTime: 0 }, audio: { delay: 0, entry: { type: "alac" } } }),
+        mp4({
+          edit: { mediaTime: 0 },
+          audio: { delay: 0, entry: { type: "alac", description: alac } },
+        }),
       ),
     ).toEqual(MEASURED);
   });

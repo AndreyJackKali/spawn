@@ -25,6 +25,13 @@ const AVC_C = Buffer.from(
 const VMHD = Buffer.from("000000010000000000000000", "hex");
 const SMHD = Buffer.from("0000000000000000", "hex");
 
+// An AAC-LC configuration for a 48 kHz stereo track, as ffmpeg lays it out: an
+// untrimmed mp4a entry is measured only with one that reads.
+const MP4A_ESDS = Buffer.from(
+  "00000000038080802200020004808080144015000000000000000000000005808080021190068080800102",
+  "hex",
+);
+
 function u32(...values: number[]): Buffer {
   const bytes: number[] = [];
   for (const value of values)
@@ -59,7 +66,7 @@ function mp4(videoHeaders: Buffer[] = [], audioHeaders?: Buffer[]): Uint8Array {
     "mvhd",
     u32(0, 0, 0, TIMESCALE, duration, 0x10000, 0x01000000, 0, 0),
     u32(...MATRIX),
-    u32(0, 0, 0, 0, 0, 0, 2),
+    u32(0, 0, 0, 0, 0, 0, 3),
   );
   const dinf = box("dinf", box("dref", u32(0, 1), box("url ", u32(1))));
   const tables = (entry: Buffer, chunkOffsets: number[], sampleSizes: number[]) =>
@@ -135,6 +142,7 @@ function mp4(videoHeaders: Buffer[] = [], audioHeaders?: Buffer[]): Uint8Array {
                 u16(2, 16),
                 u16(0, 0),
                 u32(44100 << 16),
+                box("esds", MP4A_ESDS),
               ),
               Array.from({ length: SAMPLES / CHUNK_SAMPLES }, (_, i) => audioChunk + i * CHUNK_SAMPLES * 20),
               Array.from({ length: SAMPLES }, () => 20),

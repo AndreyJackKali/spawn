@@ -49,7 +49,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:9290c3fd1842a97c1061928d283865986dfa7a841cc0ba35b172a06c6707e9a0' as const;
+  'sha256:42112d70bfcd7a2dab18d135ffc09b05cd690ab34475c17bbc226450e96b8424' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -1213,6 +1213,21 @@ export class MonidHttpAdapter {
             );
           }
         }
+        // A present-but-malformed provider httpStatus is an unknown
+        // provider outcome, not a provider success: refuse it instead
+        // of silently dropping it to undefined. Only an absent field
+        // keeps the no-status reading; a numeric value still reaches
+        // the schema bounds (integer, 100-599) below.
+        if (
+          providerResponse !== undefined &&
+          providerResponse['httpStatus'] !== undefined &&
+          typeof providerResponse['httpStatus'] !== 'number'
+        ) {
+          throw new MonidAdapterError(
+            'MONID_MALFORMED_RESPONSE',
+            `Monid run providerResponse.httpStatus is not a number (${source}).`,
+          );
+        }
         return parseResult({
           kind: 'completed',
           ...base,
@@ -1226,13 +1241,23 @@ export class MonidHttpAdapter {
           resultCount: typeof json['resultCount'] === 'number' ? json['resultCount'] : undefined,
         });
       }
-      case 'BLOCKED':
+      case 'BLOCKED': {
+        // Same rule for the blocked reason: a present non-string reason
+        // is an unreadable block explanation, not a block with no
+        // reason. An absent reason keeps the no-reason reading.
+        if (json['reason'] !== undefined && typeof json['reason'] !== 'string') {
+          throw new MonidAdapterError(
+            'MONID_MALFORMED_RESPONSE',
+            `Monid run reason is not a string (${source}).`,
+          );
+        }
         return parseResult({
           kind: 'blocked',
           ...base,
           status,
           reason: typeof json['reason'] === 'string' ? json['reason'] : undefined,
         });
+      }
       case 'READY':
       case 'RUNNING':
       case 'STOPPING':
@@ -1394,9 +1419,62 @@ function retryAfterFrom(headers: Record<string, string>): number | undefined {
     return Number.isSafeInteger(seconds) ? seconds : undefined;
   }
   // The other legal form is an HTTP-date; a date already past means retry now.
-  const at = Date.parse(value);
-  if (!Number.isFinite(at) || new Date(at).toUTCString() !== value) return undefined;
+  const at = parseHttpDate(value, Date.now());
+  if (at === null) return undefined;
   return Math.max(0, Math.ceil((at - Date.now()) / 1000));
+}
+
+const HTTP_MONTHS: Record<string, number> = {
+  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
+  Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+};
+const HTTP_WEEKDAYS: Record<string, number> = {
+  Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+  Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6,
+};
+
+function parseHttpDate(value: string, now: number): number | null {
+  const imf = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(value);
+  const rfc850 = /^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(value);
+  const asctime = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(value);
+  let weekday: string, day: number, monthName: string, year: number;
+  let hour: number, minute: number, second: number;
+  if (imf) {
+    weekday = imf[1]!; day = Number(imf[2]); monthName = imf[3]!;
+    year = Number(imf[4]); hour = Number(imf[5]); minute = Number(imf[6]); second = Number(imf[7]);
+  } else if (rfc850) {
+    const nowYear = new Date(now).getUTCFullYear();
+    year = Math.floor((nowYear + 50) / 100) * 100 + Number(rfc850[4]);
+    weekday = rfc850[1]!; day = Number(rfc850[2]); monthName = rfc850[3]!;
+    hour = Number(rfc850[5]); minute = Number(rfc850[6]); second = Number(rfc850[7]);
+  } else if (asctime) {
+    weekday = asctime[1]!; monthName = asctime[2]!; day = Number(asctime[3]);
+    hour = Number(asctime[4]); minute = Number(asctime[5]); second = Number(asctime[6]); year = Number(asctime[7]);
+  } else {
+    return null;
+  }
+  const month = HTTP_MONTHS[monthName];
+  const weekdayIndex = HTTP_WEEKDAYS[weekday];
+  if (month === undefined || weekdayIndex === undefined) return null;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  date.setUTCHours(hour, minute, second, 0);
+  if (rfc850) {
+    const futureLimit = new Date(now);
+    futureLimit.setUTCFullYear(futureLimit.getUTCFullYear() + 50);
+    if (date.getTime() > futureLimit.getTime()) {
+      year -= 100;
+      date.setUTCFullYear(year, month, day);
+      date.setUTCHours(hour, minute, second, 0);
+    }
+  }
+  if (
+    date.getUTCFullYear() !== year || date.getUTCMonth() !== month ||
+    date.getUTCDate() !== day || date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second ||
+    date.getUTCDay() !== weekdayIndex
+  ) return null;
+  return date.getTime();
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
