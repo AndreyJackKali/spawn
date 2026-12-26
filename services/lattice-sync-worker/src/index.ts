@@ -1,6 +1,7 @@
+import { pushBuilds, PushRefused } from "./push";
 import { syncCatalogToWorld, type SyncConfig } from "./sync";
 
-type WorkerEnv = Env & Partial<Pick<SyncConfig, "SPAWN_TOKEN" | "SPAWN_GIT_AUTH">> & { SYNC_SECRET?: string };
+type WorkerEnv = Env & Partial<Pick<SyncConfig, "SPAWN_TOKEN" | "SPAWN_GIT_AUTH">> & { SYNC_SECRET?: string; PUSH_ENABLED?: string };
 
 const encoder = new TextEncoder();
 
@@ -22,13 +23,31 @@ function extractBearer(header: string | null): string | null {
   return m ? m[1] : null;
 }
 
+/** `POST /push` and `POST /undo`: a dry run unless `apply=1` is given and PUSH_ENABLED is "true". */
+async function push(url: URL, env: WorkerEnv): Promise<Response> {
+  const event = url.pathname.slice(1);
+  try {
+    const report = await pushBuilds(env, {
+      build: url.searchParams.get("build") ?? undefined,
+      apply: url.searchParams.get("apply") === "1",
+      undo: event === "undo",
+    });
+    console.log(JSON.stringify({ event: `lattice_${event}`, ...report }));
+    return Response.json(report, { status: report.ok ? 200 : 409 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "push_failed";
+    console.error(JSON.stringify({ event: `lattice_${event}_error`, message }));
+    return Response.json({ ok: false, error: message }, { status: err instanceof PushRefused ? 409 : 500 });
+  }
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return Response.json({ ok: true, service: "spawn-lattice-sync" });
     }
-    if (request.method === "POST" && url.pathname === "/sync") {
+    if (request.method === "POST" && ["/sync", "/push", "/undo"].includes(url.pathname)) {
       if (!env.SYNC_SECRET) {
         return Response.json({ ok: false, error: "sync_secret_unconfigured" }, { status: 503 });
       }
@@ -36,6 +55,7 @@ export default {
       if (!token || !(await constantTimeEqual(token, env.SYNC_SECRET))) {
         return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
       }
+      if (url.pathname !== "/sync") return push(url, env);
       const dryRun = url.searchParams.get("dry_run") === "1" || url.searchParams.get("dry_run") === "true";
       try {
         const report = await syncCatalogToWorld(env, { dryRun });

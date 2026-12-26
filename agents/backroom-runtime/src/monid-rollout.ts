@@ -104,9 +104,11 @@ export class MonidRollout {
   }
 
   /** For `MonidOriginalStoreOptions.startsAllowed`: read inside the claim, so nothing can start past it. */
-  allows(scope: Pick<MonidRetainedScope, 'routeId' | 'accountRef' | 'ownerId' | 'roomId' | 'admissionId' | 'liabilityMinor'>): boolean {
+  allows(scope: Pick<MonidRetainedScope, 'routeId' | 'accountRef' | 'ownerId' | 'roomId' | 'admissionId' | 'liabilityMinor' | 'resource'>): boolean {
     if (!this.ports.controls.allows(scope)) return false;
     const row = this.current(scope.routeId);
+    // Giving a lasting resource back ends a cost. It outlives the step's date, cost, rooms and rollback, but not the route.
+    if (scope.resource?.role === 'release') return row !== undefined && this.ports.routeOf(scope.routeId) !== null;
     if (row === undefined || row.plan === null || this.now() >= row.plan.untilMs) return false;
     if (!row.plan.rooms.some((room) => room.ownerId === scope.ownerId && room.roomId === scope.roomId)) return false;
     // A route that changed since it was opened is another route.
