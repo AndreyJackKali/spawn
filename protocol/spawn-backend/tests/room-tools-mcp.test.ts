@@ -75,6 +75,13 @@ describe("room tools for connected agents over the stateless MCP transport", () 
     expect([refs.length, new Set(refs).size]).toEqual([3, 1]);
   });
 
+  it("passes on a question for every option a stage may have", async () => {
+    const page = step("list", "page"), questions = Array.from({ length: 64 }, (_, index) => `option-${index}: EFFECT_NOT_ALLOWED`);
+    const full = { ...page.reply, data: { ...page.reply.data, questions } };
+    expect((await rpc(TOOL.list, argsOf(page), { reply: full })).result.structuredContent).toEqual({ data: full.data });
+    const over = { ...page.reply, data: { ...page.reply.data, questions: [...questions, "one more"] } };
+    expect((await rpc(TOOL.list, argsOf(page), { reply: over })).result.isError).toBe(true);
+  });
   it("forwards the delegated header and never follows a redirect", async () => {
     const { fetch } = await rpc("spawn_list_room_tools", argsOf(step("list")), { reply: step("list").reply });
     const [posted] = fetch.mock.calls[0];
