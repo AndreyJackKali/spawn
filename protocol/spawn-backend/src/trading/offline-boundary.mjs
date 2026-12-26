@@ -57,7 +57,8 @@ const callGap = String.raw`${gap}(?:\?\.${gap})?`;
 // `globalThis["\x66etch"]` and `process["\x65nv"]` name the same
 // properties, so the bracket spelling accepts `\xXX` per letter too.
 // Indirect comma/grouped calls `(0, eval)(...)` and `.call`/`.apply`/`.bind`
-// suffixes invoke the same authority, so match those too.
+// suffixes invoke the same authority, so match those too, including the
+// bracket spellings `fetch["call"](...)` / `eval['apply'](...)`.
 const hexDigit = digit => /[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit;
 const ident = word => [...word].map(letter => {
   const hex = letter.codePointAt(0).toString(16).padStart(2, "0");
@@ -75,7 +76,15 @@ const bracket = word =>
 // A tagged template is a call too: fetch`https://...` coerces the
 // template-strings array to the URL string, and Function`return 1`
 // compiles its body, so a backtick after the name is a call suffix.
-const callSuffix = String.raw`(?:${callGap}\(|${gap}\)${gap}\(|${gap}(?:\.|\?\.)${gap}(?:call|apply|bind)${callGap}\(|${gap}\x60)`;
+// Bracket access spells the invocation suffix too: fetch["call"](...),
+// eval['apply'](...) and sendTransaction?.["bind"](...) invoke the same
+// authority as the dotted .call/.apply/.bind suffixes. The quote pairs are
+// spelled out instead of a named backreference because callSuffix is
+// interpolated twice into activeAuthority, where duplicate group names
+// would not parse on every runtime.
+const bracketCall = ["call", "apply", "bind"].map(word =>
+  String.raw`(?:\[${gap}"${stringIdent(word)}"${gap}\]|\[${gap}'${stringIdent(word)}'${gap}\]|\[${gap}\x60${stringIdent(word)}\x60${gap}\])`).join("|");
+const callSuffix = String.raw`(?:${callGap}\(|${gap}\)${gap}\(|${gap}(?:\.|\?\.)${gap}(?:call|apply|bind)${callGap}\(|${gap}(?:\?\.${gap})?(?:${bracketCall})${callGap}\(|${gap}\x60)`;
 const callNames = ["require", "eval", "fetch", "Function", "signTransaction",
   "signAllTransactions", "sendTransaction", "sendRawTransaction",
   "broadcastTransaction", "placeOrder", "submitOrder",

@@ -37,6 +37,13 @@ describe("offline markets authority boundary", () => {
       'fetch.call(null,"https://example.invalid");','eval.apply(null,["1"]);',
       'sendTransaction.call(null,{});',"process['env'].LIVE_KEY;",
       'Function.call(null,"return 1")();','require.call(null,"node:net");',
+      // Bracket access spells the invocation suffix too, with either quote,
+      // a template literal, an optional chain, or an escaped suffix name.
+      'fetch["call"](null,"https://example.invalid");',"eval['apply'](null,['1']);",
+      'fetch[`call`](null,"https://example.invalid");',
+      'globalThis["fetch"]["call"](null,"https://example.invalid");',
+      'sendTransaction?.["call"](null,{});','Function["bind"](null,"return 1")();',
+      'fetch["c\\u0061ll"](null,"https://example.invalid");',
       // Constructors that open a network channel or run other code, and
       // sendBeacon's fire-and-forget POST, are the same transport/code
       // authority as fetch/eval under quieter names.
@@ -69,6 +76,7 @@ describe("offline markets authority boundary", () => {
       'const same = value.constructor === Array;','const label = "constructor";',
       'value.constructorName.length;','new foo.WebSocketFactory("x");','const ctor = obj.WebSocket;',
       'new (EventSourceFactory)("x");',
+      'fetch["callCount"](null);','obj["call"]();',
       'new EventSourceFactory("x");','const worker = makeWorker("x");','obj.sendBeaconCount("x");']) {
       expect(() => checkMarketsBoundary({...sources,"trading/paper.ts":sources["trading/paper.ts"]+"\n"+injected})).not.toThrow();
     }
