@@ -76,7 +76,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/policy.ts",
-      "git_blob_sha1": "bd9b93075d3def2faa21fb594254d69434da755f"
+      "git_blob_sha1": "ea9efc996bf20e1abef79f5a87ad17f0ba88d0e7"
     },
     {
       "path": "protocol/spawn-backend/src/trading/research-resolution.ts",
@@ -112,7 +112,7 @@
     },
     {
       "path": "protocol/spawn-backend/tests/trading-paper-kernel.test.ts",
-      "git_blob_sha1": "039e22c21e16d2fafeea6a6f6a0546baf530fdaf"
+      "git_blob_sha1": "1bf639c7924a492c9a18754198769e9419b4cbde"
     }
   ],
   "adaptations": [
@@ -168,7 +168,7 @@
     }
   ],
   "shared_common": {
-    "public_blob": "3da1ac2a6380ee3d7f60bd882ba30c45eb05bd8b",
+    "public_blob": "79162862d159850fb5f71c1ea9e829d67513ccb0",
     "native_blob": "50d60de17a7b7b8d3502191630246b71e0ee3e27",
     "note": "Public common.ts is retained at the recorded blob. Native canonical-hash parity is a separate review gate."
   },

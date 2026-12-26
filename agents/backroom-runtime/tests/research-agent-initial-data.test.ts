@@ -39,6 +39,9 @@ test('research agent initial data is bound to the binding shapes', () => {
     { ...valid, system_instructions: '' },
     { ...valid, system_instructions: '\u200b\u2060' },
     { ...valid, system_instructions: '\u0301\u20dd' },
+    { ...valid, system_instructions: '\uE000\u{F0000}' },
+    { ...valid, system_instructions: '\uFDD0\u{1FFFE}' },
+    { ...valid, system_instructions: '\uFFFC' },
     { ...valid, system_instructions: 'x'.repeat(32769) },
     { ...valid, system_instructions: 'lone surrogate \ud800' },
   ];
