@@ -1,0 +1,12 @@
+{
+  "schema_version": "spawn.lattice.approved-builds.v1",
+  "builds": [
+    {
+      "id": "nightshift-22",
+      "rev": 2,
+      "digest": "32c1348bd428d334d3fa49c1ac5487b428d95383b12371a5ee50cd5d549d9208",
+      "approved_by": "rndrntwrk",
+      "approved_on": "2026-12-23"
+    }
+  ]
+}
