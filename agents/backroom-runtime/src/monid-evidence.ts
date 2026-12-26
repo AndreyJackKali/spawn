@@ -109,19 +109,34 @@ const MAGIC: Record<string, readonly number[][]> = {
  * An SVG is kept only as a still picture: no script, event handler, embedded page,
  * entity or outside address. A doubtful file is refused, not cleaned, so that the
  * bytes a reviewer accepts are the bytes the provider made.
+ *
+ * Everything is looked for twice: as written, and with character references such as
+ * `&#114;` read as a browser would read them.
  */
 function stillPicture(bytes: Uint8Array): 'ok' | 'CONTENT_MISMATCH' | 'ACTIVE_CONTENT' {
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes); } catch { return 'CONTENT_MISMATCH'; }
   if (!/^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>[]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s/>]/i.test(text)) return 'CONTENT_MISMATCH';
-  if (/<!ENTITY|<!DOCTYPE[^>]*\[|<\?xml-stylesheet/i.test(text)) return 'ACTIVE_CONTENT';
-  if (/<\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|object|embed|audio|video|handler|listener)\b/i.test(text)) return 'ACTIVE_CONTENT';
-  if (/[\s/"']on[a-z]+\s*=/i.test(text) || /attributeName\s*=\s*["']?\s*(?:on|(?:[\w.-]+:)?href)/i.test(text)) return 'ACTIVE_CONTENT';
+  // XML knows five names. Any other one needs an entity from outside this file.
+  if (/<!ENTITY|<!DOCTYPE[^>]*\[|<\?xml-stylesheet|&(?!(?:amp|lt|gt|quot|apos);)[a-z][\w.-]*;/i.test(text)) return 'ACTIVE_CONTENT';
+  return moves(text) || moves(plainText(text)) ? 'ACTIVE_CONTENT' : 'ok';
+}
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/** One reading of the character references. Their last semicolon may be missing, as HTML allows. */
+const plainText = (text: string): string => text.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|(amp|lt|gt|quot|apos));?/gi, (_all, hex?: string, decimal?: string, known?: string) => {
+  if (known !== undefined) return NAMED[known.toLowerCase()]!;
+  const point = hex !== undefined ? Number.parseInt(hex, 16) : Number(decimal);
+  return point <= 0x10ffff ? String.fromCodePoint(point) : '\ufffd';
+});
+/** Whether anything in this SVG text could run, load or change an address. */
+function moves(text: string): boolean {
+  if (/<\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|object|embed|audio|video|handler|listener)\b/i.test(text)) return true;
+  if (/[\s/"']on[a-z]+\s*=/i.test(text) || /attributeName\s*=\s*["']?\s*(?:on|(?:[\w.-]+:)?href)/i.test(text)) return true;
   const inside = /^(?:#|data:image\/(?:png|jpeg|gif|webp);base64,)/i;
-  for (const [, double, single, bare] of text.matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) if (!inside.test((double ?? single ?? bare ?? '').trim())) return 'ACTIVE_CONTENT';
-  for (const [, address] of text.matchAll(/url\(\s*(?:["']|&quot;|&apos;)?([^)]*)/gi)) if (!inside.test(address!.trim())) return 'ACTIVE_CONTENT';
+  for (const [, double, single, bare] of text.matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) if (!inside.test((double ?? single ?? bare ?? '').trim())) return true;
+  for (const [, address] of text.matchAll(/url\(\s*(?:["']|&quot;|&apos;)?([^)]*)/gi)) if (!inside.test(address!.trim())) return true;
   // An escape inside a style could spell any of the above.
-  return /@import|<style[^>]*>[^<]*\\|style\s*=\s*(?:"[^"]*\\|'[^']*\\)/i.test(text) ? 'ACTIVE_CONTENT' : 'ok';
+  return /@import|style\s*=\s*(?:"[^"]*\\|'[^']*\\)/i.test(text) || (text.includes('\\') && /<(?:[\w.-]+:)?style\b/i.test(text));
 }
 
 /** The headers a host must send with a stored file. An SVG opened by itself is a page, so it may load and run nothing. */
