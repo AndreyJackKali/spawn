@@ -147,6 +147,20 @@ test('M23: a build that ran says plainly that nobody has played it, and cannot d
   assert.deepEqual((evidence.normalized as any).commands, [{ ran: 'npm run build', exit_code: 0, said: 'built in 2 s' }]);
 });
 
+test('M24: cooking, tasting and measuring stay with people', () => {
+  const food = publicStageMap.blueprints.filter((item) => (item as any).membership.packet === 'M24').flatMap((item) => item.stages.map((stage) => ({ key: `${item.id}/${stage.id}`, stage })));
+  const physical = food.filter(({ stage }) => /\b(weigh|measure|cook|bake|prepare|tasting|trial|proofing|condition)\b/i.test((stage as any).action) && stage.contributor === 'human');
+  assert.equal(physical.length, 10);
+  for (const { key } of physical) assert.equal(stageOutputContract(key, { given: GIVEN, maxFileBytes: 1, nowMs: 0 }), undefined, key);
+});
+
+test('M24: an unclear amount on a receipt is marked, not guessed', async () => {
+  const answer = goodAnswer('SIXTOP-56/step-02');
+  answer.lines = [{ where: 'Line 4', says: 'Service 18.?0', certainty: 'unclear' }, { where: 'Line 5', says: 'Total 212.40', certainty: 'seen' }];
+  const b = await onStage('SIXTOP-56/step-02', answer);
+  assert.deepEqual(b.h.evidence.load(b.id)!.reading.limitations, ['1 of 2 lines is estimated or unclear.']);
+});
+
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
   for (const packet of packets) for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) for (const stage of blueprint.stages) {
     assert.ok(stage.returns_to && stage.evidence && stage.provided_by, `${blueprint.id}/${stage.id}`);

@@ -1,0 +1,14 @@
+{
+  "version": "spawn.tool-profiles.v1",
+  "packet": "M24",
+  "district": "food",
+  "review": { "state": "proposed", "reviewed_by": null, "note": "Written from each published stage action by an agent. No person has reviewed it yet." },
+  "definitions": {
+    "PINCH-52": "sha256:ad3d1da2a1f04623e9d5f82a49c932571e6538b143b8ff335e15199d1be2107d",
+    "SIXTOP-56": "sha256:9baf9d8e29c44885405e0b6e8c273494d3a8efd107424f468c1258e5d4cf51bc"
+  },
+  "stages": {
+    "PINCH-52/step-01": { "gives": "The recording, only after the storyteller agrees. Not their name.", "rules": [], "reviewer_checks": ["Are the storyteller's own words kept, also where they are unclear?", "Is each gesture marked at its time?"], "not_shown": "How much a pinch is. Someone must weigh it." },
+    "SIXTOP-56/step-02": { "gives": "The receipts the diners agreed to share, with card numbers covered.", "rules": [], "reviewer_checks": ["Is each charge copied with its line and date?", "Is every unclear amount marked?"], "not_shown": "Who owes what. The diners settle that." }
+  }
+}

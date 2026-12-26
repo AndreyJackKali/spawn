@@ -22,6 +22,7 @@ Stages for a person, for the room's own agent or for another Backroom are in the
 | Evidence and reporting | [#1141](https://github.com/Spawn-Backrooms/spawn/issues/1141) | 14 |
 | Learning and reflection | [#1142](https://github.com/Spawn-Backrooms/spawn/issues/1142) | 3 |
 | Games and worlds | [#1143](https://github.com/Spawn-Backrooms/spawn/issues/1143) | 3 |
+| Food and kitchens | [#1144](https://github.com/Spawn-Backrooms/spawn/issues/1144) | 2 |
 
 ## What the readers enforce
 
