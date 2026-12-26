@@ -230,6 +230,30 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
                 self.assertEqual(legacy["language"], "unknown")
                 self.assertEqual(len(legacy["segments"]), 1)
 
+    def test_specials_language_label_v1_falls_back_like_v2_refuses(self):
+        # Paired v1/v2: the Specials block has no glyph of its own --
+        # U+FFF0-U+FFF8 are unassigned and U+FFFC/U+FFFD are the object
+        # replacement and replacement characters -- so a label carrying
+        # one renders as a box or nothing and distinct labels collapse,
+        # the set mods/check.mjs refuses in a mod name. Neither is Cf,
+        # so both paths retained them. The legacy path keeps its
+        # "unknown" fallback instead of raising.
+        segment = {"start": 0, "end": 1, "text": "hello"}
+        for bad_language in ("\ufff0", "\ufff8", "\ufffc", "\ufffd", "e\ufff8n", "en\ufffcx"):
+            with self.subTest(language=bad_language):
+                with self.assertRaises(PolicyError) as caught:
+                    normalize_transcript(
+                        {"language": bad_language, "segments": [segment]},
+                        10_000,
+                        _transcript_words,
+                    )
+                self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+                legacy = _transcript(
+                    {"language": bad_language, "segments": [segment]}, 10_000
+                )
+                self.assertEqual(legacy["language"], "unknown")
+                self.assertEqual(len(legacy["segments"]), 1)
+
     def test_combining_mark_on_a_visible_language_label_stays_allowed(self):
         result = normalize_transcript(
             {"language": "e\u0301n", "segments": []},
