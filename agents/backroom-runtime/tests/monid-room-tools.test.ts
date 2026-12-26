@@ -3,7 +3,7 @@ import test from 'node:test';
 import { MonidAdmissionError } from '../src/monid-admission.ts';
 import { bindingIdentity, bindingSchema, type NativeExternalToolRequest } from '../src/contracts.ts';
 import { answerNativeExternalTool } from '../src/native-external-tools.ts';
-import { MAX_ROOM_TOOL_TEXT, RoomToolError, type RoomToolResult } from '../src/monid-room-tools.ts';
+import { MAX_ROOM_TOOL_TEXT, MONID_COLLECT_TRIES, RoomToolError, type RoomToolResult } from '../src/monid-room-tools.ts';
 import { fixtureBinding } from './native-fixture.ts';
 import { D, RUN } from './fixtures/monid-room-world.ts';
 import { INPUT, PLACE, toolHost, type ToolHost } from './fixtures/monid-tool-host.ts';
@@ -34,7 +34,7 @@ test('a room goes from options to a reviewed stage through the mounted parts', a
   assert.deepEqual([done.status, done.existing, done.cost, done.result?.valid], ['in-review', false, { held_minor: '0', net_minor: '10000', unsettled: null }, true]);
   assert.match(done.result!.untrusted_text, /Archive/);
   assert.deepEqual(h.advanced, [], 'a result is not acceptance');
-  h.evidence.review(h.w.principal, { evidenceId: done.result!.evidence_ref, subjectDigest: done.result!.subject_digest, decision: 'accepted', meetsAcceptance: true, reasons: 'Sources named.' });
+  h.evidence.review({ ...h.w.principal, actorId: 'reviewer-01' }, { evidenceId: done.result!.evidence_ref, subjectDigest: done.result!.subject_digest, decision: 'accepted', meetsAcceptance: true, reasons: 'Sources named.' });
   assert.deepEqual(h.advanced, ['step-01']);
   assert.equal(operation(await read(h, done.operation_ref)).status, 'accepted');
   assert.equal(starts(h), 1);
@@ -82,6 +82,142 @@ test('a run finishes with no agent present, and the agent finds it later', async
   assert.equal(operation(await read(h, operation_ref)).status, 'in-review');
   assert.equal(h.w.sent.length, sent);
   assert.equal(starts(h), 1);
+});
+
+/** A run that ended while the bill or a file could not be had. `ports` are the desks' own, to change what they answer. */
+async function ended(change: (ports: { evidence: any; billing: any }) => void, response = COMPLETED()) {
+  const h = await toolHost();
+  const open = h.restart;
+  h.restart = () => {
+    open();
+    const settlement = (h.settlement as any).ports, evidence = (h.evidence as any).ports, get = settlement.billing.get;
+    settlement.billing = { rule: {}, get: (routeId: string) => ({ ...get(routeId), validUntilMs: h.w.now + 90 * 86_400_000, ...settlement.billing.rule }) };
+    change({ evidence, billing: settlement.billing });
+  };
+  h.restart();
+  h.w.response = response;
+  const { operation_ref } = operation(await run(h));
+  return { h, id: operation_ref };
+}
+const PDF = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d]);
+const withFile = (evidence: any, fetchFile: () => Promise<unknown>) => {
+  const contractFor = evidence.contractFor;
+  evidence.fetchFile = fetchFile;
+  evidence.contractFor = (scope: unknown) => { const contract = contractFor(scope); return { ...contract, read: (output: unknown) => ({ ...contract.read(output),
+    artifacts: [{ name: 'report', url: 'https://files.example.com/r', required: true, types: ['application/pdf'], maxBytes: 1000, license: null, retainable: true }] }) }; };
+};
+
+test('a cost that comes late is read by the alarm, with nobody asking', async () => {
+  const { h, id } = await ended(() => {}, reply('COMPLETED', { output: { results: [] }, providerResponse: { httpStatus: 200 } }));
+  assert.deepEqual([h.settlement.liability(id).unsettled, h.tools.owed(id)], ['cost-absent', ['bill']]);
+  // An agent that keeps reading does not ask the provider more often.
+  const sent = h.w.sent.length;
+  for (let turn = 0; turn < 5; turn++) await read(h, id);
+  assert.equal(h.w.sent.length, sent);
+  const early = await h.tools.tick();
+  assert.deepEqual([early.collected, early.nextWakeMs], [0, h.w.now + 30_000]);
+  h.restart();
+  h.w.now = early.nextWakeMs!;
+  h.w.response = COMPLETED();
+  assert.deepEqual(await h.tools.tick(), { checked: 0, collected: 1, nextWakeMs: null });
+  assert.deepEqual([h.settlement.liability(id).state, h.tools.owed(id), starts(h)], ['charged', [], 1]);
+});
+
+test('a failed bill read is spaced out, ends, is listed, and can be started again', async () => {
+  const { h, id } = await ended(({ billing }) => { billing.rule = { final: { COMPLETED: 'unknown', FAILED: 'unknown', BLOCKED: 'unknown', STOPPED: 'unknown', TIMED_OUT: 'unknown' } }; });
+  h.w.response = () => { throw new Error('reset'); };
+  const waits: number[] = [];
+  let asked = 1;
+  for (let next = (await h.tools.tick()).nextWakeMs; next !== null; asked++) {
+    assert.deepEqual(h.tools.givenUp(), []);
+    waits.push(next - h.w.now);
+    h.w.now = next;
+    const sent = h.w.sent.length;
+    next = (await h.tools.tick()).nextWakeMs;
+    assert.equal(h.w.sent.length, sent + 1);
+  }
+  assert.equal(asked, MONID_COLLECT_TRIES);
+  assert.ok(waits.every((wait, index) => index === 0 || wait >= waits[index - 1]!), String(waits));
+  assert.deepEqual([waits[0], waits.at(-1)], [30_000, 21_600_000]);
+  assert.deepEqual([h.tools.givenUp(), h.settlement.openObligations().length, h.w.ledger.balance('room-01').heldMinor], [[{ originalId: id, owed: ['bill'] }], 1, '10000']);
+  h.w.now += 90 * 86_400_000 / 2;
+  assert.equal((await h.tools.tick()).collected, 0);
+  (h.settlement as any).ports.billing.rule = {};
+  h.w.response = COMPLETED();
+  assert.equal(h.tools.collectAgain(id), true);
+  assert.equal((await h.tools.tick()).nextWakeMs, null);
+  assert.deepEqual([h.settlement.liability(id).state, h.tools.givenUp(), h.tools.collectAgain(id)], ['charged', [], false]);
+});
+
+test('a cost that settles later is read then, however late, without using up tries', async () => {
+  const wait = 30 * 86_400_000;
+  const { h, id } = await ended(({ billing }) => { billing.rule = { settlesAfterMs: wait }; });
+  const endedMs = h.w.now;
+  assert.equal(h.settlement.liability(id).unsettled, 'provisional');
+  assert.equal((await h.tools.tick()).nextWakeMs, endedMs + wait);
+  h.w.now = endedMs + wait;
+  assert.equal((await h.tools.tick()).nextWakeMs, null);
+  assert.equal(h.settlement.liability(id).state, 'charged');
+});
+
+test('a file that failed to arrive is fetched again; one that was refused is not', async () => {
+  let answer: () => Promise<unknown> = async () => { throw new Error('reset'); }, fetched = 0;
+  const { h, id } = await ended(({ evidence }) => withFile(evidence, () => { fetched++; return answer(); }));
+  assert.deepEqual([h.evidence.load(id)!.artifacts[0]!.problem, h.tools.owed(id), fetched], ['FETCH_FAILED', ['files'], 1]);
+  answer = async () => ({ status: 503, contentType: null, body: (async function* () {})() });
+  h.w.now = (await h.tools.tick()).nextWakeMs!;
+  h.restart();
+  const later = await h.tools.tick();
+  assert.deepEqual([later.collected, fetched], [1, 2]);
+  answer = async () => ({ status: 200, contentType: 'application/pdf', body: (async function* () { yield PDF; })() });
+  h.w.now = later.nextWakeMs!;
+  assert.equal((await h.tools.tick()).nextWakeMs, null);
+  assert.deepEqual([h.evidence.load(id)!.artifacts[0]!.state, fetched, h.tools.owed(id)], ['stored', 3, []]);
+
+  answer = async () => ({ status: 200, contentType: 'text/html', body: (async function* () { yield PDF; })() });
+  const refused = await ended(({ evidence }) => withFile(evidence, () => { fetched++; return answer(); }));
+  assert.deepEqual([refused.h.evidence.load(refused.id)!.artifacts[0]!.problem, (await refused.h.tools.tick()).nextWakeMs], ['TYPE_NOT_ALLOWED', null]);
+
+  // A decision about the result ends the wait for its files.
+  answer = async () => { throw new Error('reset'); };
+  const judged = await ended(({ evidence }) => withFile(evidence, () => answer()));
+  judged.h.evidence.review({ ...judged.h.w.principal, actorId: 'reviewer-01' }, { evidenceId: judged.id, subjectDigest: judged.h.evidence.load(judged.id)!.subjectDigest, decision: 'rejected', meetsAcceptance: false, reasons: 'No file.' });
+  judged.h.w.now += 30_000;
+  assert.equal((await judged.h.tools.tick()).nextWakeMs, null);
+});
+
+test('a result that cannot be taken does not hide its bill or hold back other runs, and a crash loses nothing', async () => {
+  const { h, id } = await ended(({ evidence }) => { evidence.contractFor = () => undefined; });
+  assert.deepEqual([h.settlement.liability(id).state, h.tools.owed(id)], ['charged', ['result']]);
+  assert.equal((await h.tools.tick()).collected, 0, 'it waits for its own time');
+  const crash = await toolHost();
+  crash.w.response = reply('RUNNING', {}, 202);
+  const { operation_ref } = operation(await run(crash));
+  crash.w.response = COMPLETED();
+  crash.w.now = crash.w.runs.nextWakeMs()!;
+  const read = crash.settlement.reconcile;
+  crash.settlement.reconcile = () => new Promise(() => {});
+  void crash.tools.tick();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(crash.w.runs.load(operation_ref)!.taken, 'ready-for-review');
+  crash.settlement.reconcile = read;
+  crash.restart();
+  const { nextWakeMs } = await crash.tools.tick();
+  assert.equal(nextWakeMs, crash.w.now + 30_000);
+  crash.w.now = nextWakeMs!;
+  await crash.tools.tick();
+  assert.deepEqual([crash.settlement.liability(operation_ref).state, starts(crash)], ['charged', 1]);
+});
+
+test('ended runs beyond one pass are taken by the next, at once', async () => {
+  const h = await toolHost();
+  h.w.response = reply('RUNNING', {}, 202);
+  await run(h);
+  h.w.response = COMPLETED();
+  h.w.now = h.w.runs.nextWakeMs()!;
+  await h.w.driver.tick();
+  assert.deepEqual(await h.tools.tick(0), { checked: 0, collected: 0, nextWakeMs: h.w.now });
+  assert.deepEqual(await h.tools.tick(), { checked: 0, collected: 1, nextWakeMs: null });
 });
 
 test('reading often does not ask the provider more often', async () => {

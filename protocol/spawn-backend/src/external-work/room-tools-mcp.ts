@@ -37,6 +37,8 @@ export interface RoomToolsEnvironment extends EngineeringCoordinatorFlags {
 const reference = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const text = z.string().max(2048);
+/** A stage may have 64 options, and each may raise a question. */
+const questions = z.array(text).max(64);
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{1,127}$/);
 const money = z.string().regex(/^-?(?:0|[1-9][0-9]{0,18})$/);
 const time = z.number().int().nonnegative();
@@ -49,7 +51,7 @@ const status = z.enum(["starting", "unknown", "refused", "running", "finished", 
   "revision-needed", "rejected", "cancelled", "superseded", "failed"]);
 const page = z.strictObject({
   ...about, kind: z.literal("page"), workflow_revision: digest, outcome: z.string().max(64), recommended: reference.nullable(),
-  questions: z.array(text).max(32), retry_at_ms: time.nullable(), output_contract: reference, acceptance: text.nullable(),
+  questions, retry_at_ms: time.nullable(), output_contract: reference, acceptance: text.nullable(),
   options: z.array(option).max(20), next_after: reference.nullable(),
   runs: z.array(z.strictObject({ operation_ref: reference, option_id: reference, status })).max(10),
 });
@@ -57,7 +59,7 @@ const one = z.strictObject({
   ...about, kind: z.literal("option"), workflow_revision: digest, output_contract: reference, acceptance: text.nullable(),
   option, input_schema: z.unknown(),
 });
-const notStarted = z.strictObject({ ...about, kind: z.literal("not-started"), code, questions: z.array(text).max(32) });
+const notStarted = z.strictObject({ ...about, kind: z.literal("not-started"), code, questions });
 const operation = z.strictObject({
   ...about, kind: z.literal("operation"), operation_ref: reference, status, existing: z.boolean(), stop: z.string().max(64), code: code.nullable(),
   cost: z.strictObject({ held_minor: money, net_minor: money.nullable(), unsettled: z.string().max(64).nullable() }),
