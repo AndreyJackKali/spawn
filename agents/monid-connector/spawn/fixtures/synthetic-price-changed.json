@@ -1,0 +1,20 @@
+{
+    "name": "price-changed",
+    "description": "The price is not the published one.",
+    "calls": [
+        {
+            "req": {
+                "method": "POST",
+                "url": "{{request.origin}}/api/v1/monid/v1/commissions"
+            },
+            "res": {
+                "status": 409,
+                "body": {
+                    "error": {
+                        "code": "PRICE_CHANGED"
+                    }
+                }
+            }
+        }
+    ]
+}

@@ -297,6 +297,25 @@ export class BullServiceRegistry {
       }),
     };
   }
+  private published(offer: NonNullable<ReturnType<BullServiceRegistry["resolve"]>>) {
+    const { p } = offer;
+    return {
+      card: p.card,
+      service_revision: offer.service_revision,
+      price_micro_usdc: p.price_micro_usdc,
+      currency: "USDC",
+      chain: "base",
+      turnaround_ms: p.turnaround_ms,
+      reviewer_id: p.reviewer_id,
+      qualification_evidence_hash: p.qualification_evidence_hash,
+      available_slots: offer.available_slots,
+    };
+  }
+  /** One enrolled offer as it is published now, or null. A full provider keeps its offer, with no slots. */
+  offer(room: string, service: string) {
+    const offer = this.resolve(room, service);
+    return offer && this.published(offer);
+  }
   list(room: string, after = "") {
     const offers = [];
     let cursor = after;
@@ -313,18 +332,7 @@ export class BullServiceRegistry {
         cursor = service;
         const offer = this.resolve(room, service);
         if (!offer || !offer.available_slots) continue;
-        const { p } = offer;
-        offers.push({
-          card: p.card,
-          service_revision: offer.service_revision,
-          price_micro_usdc: p.price_micro_usdc,
-          currency: "USDC",
-          chain: "base",
-          turnaround_ms: p.turnaround_ms,
-          reviewer_id: p.reviewer_id,
-          qualification_evidence_hash: p.qualification_evidence_hash,
-          available_slots: offer.available_slots,
-        });
+        offers.push(this.published(offer));
         if (offers.length === 10)
           return {
             offers,

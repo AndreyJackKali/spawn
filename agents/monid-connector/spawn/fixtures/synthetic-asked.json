@@ -1,0 +1,40 @@
+{
+    "name": "asked",
+    "description": "A request that waits for the buyer. Nothing is bought.",
+    "calls": [
+        {
+            "req": {
+                "method": "POST",
+                "url": "{{request.origin}}/api/v1/monid/v1/commissions"
+            },
+            "res": {
+                "status": 200,
+                "body": {
+                    "data": {
+                        "contract": "spawn.monid-provider.v1",
+                        "commission_id": "monid_ask_00000000000000000000000000000001",
+                        "status": "awaiting_approval",
+                        "final": false,
+                        "reviewed_and_accepted": false,
+                        "service": {
+                            "room_id": "engineering",
+                            "service_id": "service.review",
+                            "service_revision": "sha256:55eb78941eca6808c05e475825923b907715ff3c9d5348364c00cb4a5d7b1e9c"
+                        },
+                        "name": "Engineering review",
+                        "input_digest": "sha256:2a294d2e19bedada19a8cbaca8e1c083353bcdf69319f8c1f01416c29f716202",
+                        "price_micro_usdc": "25000000",
+                        "currency": "USDC",
+                        "paid_in": "SPAWN",
+                        "includes_tool_costs": true,
+                        "approval_url": "https://spawnbackrooms.com/monid/monid_ask_00000000000000000000000000000001",
+                        "approval_expires_at_ms": 1800086400000,
+                        "needs_answer_in_spawn": false,
+                        "result_shared": false,
+                        "check_again_after_ms": 60000
+                    }
+                }
+            }
+        }
+    ]
+}
