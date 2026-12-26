@@ -235,6 +235,19 @@ test('M28: a quote ends at its own time, not when it is read', () => {
   assert.deepEqual(read(end), { valid: false, problem: 'QUOTE_EXPIRED' });
 });
 
+test('a time that cannot be read passes no age or expiry check', () => {
+  const nowMs = Date.now(), old = '2001-01-05T10:00:00';
+  const read = (key: string, change: (answer: any) => void) => { const answer = goodAnswer(key); change(answer); return stageOutputContract(key, { given: GIVEN, maxFileBytes: 1_000_000, nowMs })!.read(answer); };
+  const keyOf = (result: string) => [...stageToolWork].find(([, work]) => work.result === result)![0];
+  const places: Array<[string, (answer: any, time: string) => void]> = [['sources', (a, time) => { a.items[0].seen_at = time; }], ['record', (a, time) => { a.records[0].fetched_at = time; }], ['quotes', (a, time) => { a.quotes[0].asked_at = time; }], ['quotes', (a, time) => { a.quotes[0].valid_until = time; }], ['ran', (a, time) => { a.runs[0].started_at = time; }]];
+  for (const [result, set] of places) {
+    for (const time of [`${old}+00`, `${old} +00:00`, `${old}-05`, '2026-02-30T10:00:00Z']) assert.deepEqual(read(keyOf(result), (a) => set(a, time)), { valid: false, problem: 'RESULT_HAS_ANOTHER_SHAPE' }, `${result} ${time}`);
+  }
+  for (const time of ['2001-01-05T10:00:00+00:00', '2001-01-05T10:00:00Z']) assert.deepEqual(read(keyOf('quotes'), (a) => { a.quotes[0].valid_until = time; }), { valid: false, problem: 'QUOTE_EXPIRED' });
+  assert.deepEqual(read(keyOf('sources'), (a) => { a.items[0].published_on = '2026-02-31'; }), { valid: false, problem: 'RESULT_HAS_ANOTHER_SHAPE' });
+  assert.equal(read(keyOf('sources'), (a) => { a.items[0].published_on = '2024-02-29'; }).valid, true);
+});
+
 test('the whole family matrix: each member stage has an owner, evidence and a way back', () => {
   for (const packet of packets) for (const blueprint of publicStageMap.blueprints.filter((item) => (item as any).membership.packet === packet)) for (const stage of blueprint.stages) {
     assert.ok(stage.returns_to && stage.evidence && stage.provided_by, `${blueprint.id}/${stage.id}`);
