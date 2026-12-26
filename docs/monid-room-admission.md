@@ -88,7 +88,7 @@ Proven on synthetic fixtures: the authorization matrix for both entry points, ch
 Not proven:
 
 - No live Monid call has been made, and no host has mounted this gate.
-- The `X-Monid-Tenant` name comes from issue #1124. Monid's accepted tenant format, and whether a tenant must be created first, were not checked against its documentation. The derived value is `spawn-` plus 40 hex characters.
+- The `X-Monid-Tenant` name comes from issue #1124. Checked against Monid's API reference on 2026-12-22: the derived value, `spawn-` plus 40 hex characters, fits the accepted format. Monid creates the tenant on the first run, so the platform's key needs `tenants:create` as well as `runs:create`, `runs:get` and `runs:update`. No live call has shown this.
 - The connected-agent scopes in `agents/mcp-contract` have none for running a paid tool. The host resolves granted operations today; M10 must decide the scope.
 - A review covers one effect class, so a route that claims more than one is refused even though M01 allows it.
 - The one-send guard and the wire-digest check inside the transport are a second layer. No public method reaches them with a bad request, so no test exercises them.

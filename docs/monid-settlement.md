@@ -48,7 +48,8 @@ A charge with no matching start is how a lost answer shows up. It is reported, n
 ## Not proven or not done
 
 - **No route has a billing qualification**, so nothing would settle today. Each needs Monid's billing terms and at least one billed run for every ending it claims.
-- Whether Monid offers authenticated refund or account records was not checked. Those two reads are host ports that may answer `null`.
+- Monid's API reference (checked on 2026-12-22) lists runs with `GET /v1/runs`, but has no read for refunds and says usage leaves them out. The refund port may answer `null`.
+- The same reference says a timed-out run is not charged and most stopped runs are not. A stopped run can also end as `COMPLETED` with a charge. Until a live run shows it, only the provider's bill settles any of them.
 - M02 reads a cost only from `COMPLETED`. `readBill` reads it for every ending from the same checked reply.
 - Settling needs the reader's `accounting` access. The scheduler that calls `reconcile` belongs to M13.
 - No commercial payout is touched.

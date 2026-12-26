@@ -77,6 +77,8 @@ export interface World {
   registry: MonidEndpointRegistry;
   /** Who owns lasting resources (M11). Takes effect at the next `restart`. */
   resources?: MonidResourceDesk;
+  /** Another credential store, such as owner accounts (M29). Takes effect at the next `restart`. */
+  credentials?: MonidAdmissionPorts['credentials'];
   /** The operator's off switches (M13). Takes effect at the next `restart`. */
   controls?: Pick<MonidStartControls, 'allows'> | Pick<MonidRollout, 'allows'>;
   store: MonidOriginalStore;
@@ -227,7 +229,7 @@ export async function world(entry: MonidPrincipal['entry'] = 'native', receiptKi
         async authorizeReconciliation() { w.at('access'); return w.reconciliation; },
         async authorizeStop(principal) { w.at('access'); w.stopAsked.push(principal.actorId); return w.stopping; },
       },
-      credentials: {
+      credentials: w.credentials ?? {
         async open(request) {
           w.at('open');
           await died('open');

@@ -52,7 +52,7 @@ Provider text is data at every step. Nothing here reads it for instructions, per
 
 ## Not proven or not done
 
-- No live run and no real expiring link. The refresh assumes that reading a run again returns a new link. Monid's documentation of that was not checked, because the site is not reachable from the build environment.
+- No live run and no real expiring link. Monid's API reference says that reading a run again returns a new link (checked on 2026-12-22). It also says that a file can expire for good, and then the link is replaced by `expired: true`.
 - The first-bytes check is not a virus scan or a full file parse.
 - `erase` does not touch the request kept by M06, which is needed to recover the run, or what the agent already saw when a quick run returned directly.
 - The adapters for the host's stage store, reviewers and file storage belong in the private repository.
