@@ -28,7 +28,7 @@ If a link has expired, the same run is read once more for a fresh one. That read
 
 The host's `fetchFile` must refuse redirects and private addresses. One file has 60 seconds from the request to its last byte (`fileTimeoutMs`), then counts as `FETCH_FAILED`.
 
-An SVG can hold a program, so it is kept only as a still picture. One with a script, an event handler, an embedded page or an outside address is refused as `ACTIVE_CONTENT`. Show it only in an `<img>`, never inline in a page, and serve every stored file with `monidFileHeaders(contentType)`.
+An SVG can hold a program, so it is kept only as a still picture. One with a script, an event handler, an embedded page or an outside address is refused as `ACTIVE_CONTENT`. Character references such as `&#114;` are read first, so they hide nothing. Show it only in an `<img>`, never inline in a page, and serve every stored file with `monidFileHeaders(contentType)`.
 
 ## Review
 

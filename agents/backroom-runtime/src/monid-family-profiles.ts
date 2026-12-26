@@ -36,8 +36,12 @@ const link = v.pipe(v.string(), v.maxLength(8192), v.regex(/^https:\/\//));
 const name = v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9-]{0,63}$/));
 const many = <T extends v.GenericSchema>(item: T, most = 500) => v.pipe(v.array(item), v.maxLength(most));
 const whole = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
-const instant = v.pipe(v.string(), v.isoTimestamp());
-const day = v.pipe(v.string(), v.isoDate());
+/** The 31st of February has the right form and is no day. `Date.parse` moves it into March. */
+const realDay = (value: string): boolean => { const at = new Date(`${value.slice(0, 10)}T00:00:00Z`); return Number.isFinite(at.getTime()) && at.toISOString().slice(0, 10) === value.slice(0, 10); };
+// The ISO form also allows offsets such as "+00", which `Date.parse` cannot read. No comparison is true for
+// such a time, so it would pass every age and expiry check below.
+const instant = v.pipe(v.string(), v.isoTimestamp(), v.check((value) => realDay(value) && Number.isFinite(Date.parse(value)), 'UNREADABLE_TIME'));
+const day = v.pipe(v.string(), v.isoDate(), v.check(realDay, 'UNREADABLE_DAY'));
 const sure = v.picklist(['seen', 'estimated', 'unclear']);
 
 /** What the host knows about the request. The answer is checked against it, not trusted about it. */

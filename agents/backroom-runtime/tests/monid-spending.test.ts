@@ -357,3 +357,19 @@ test('an unavailable or refusing budget owner stops the run', async () => {
   await assert.rejects(runs(w), refusal('MONID_BUDGET_REFUSED'));
   assert.equal(w.sent.length, 0);
 });
+
+test('re-reserving an existing hold refuses when a scope balance is negative and releases it if expired', () => {
+  const book = ledger();
+  assert.equal(book.reserve(ask('r1', 'room-a', '10', { claimByMs: 100 }), 0).status, 'held');
+  assert.equal(book.reserve(ask('r2', 'room-a', '10', { claimByMs: 100 }), 0).status, 'held');
+  book.claim('r2', D('1'), 0);
+  book.settle('r2', { actualMinor: '120', evidenceRef: 'bill-overrun' });
+  assert.equal(book.balance('work').availableMinor, '-30');
+
+  // Even before expiry, an existing hold cannot be refreshed on a negative scope.
+  assert.equal(book.reserve(ask('r1', 'room-a', '10', { claimByMs: 200 }), 50).status, 'insufficient');
+  // Once past claimByMs, retrying reserve refuses and releases the expired hold instead of resurrecting it.
+  assert.equal(book.reserve(ask('r1', 'room-a', '10', { claimByMs: 300 }), 200).status, 'insufficient');
+  assert.equal(book.balance('work').heldMinor, '0');
+  assert.throws(() => book.claim('r1', D('1'), 200), ledgerCode('MONID_RESERVATION_NOT_HELD'));
+});
