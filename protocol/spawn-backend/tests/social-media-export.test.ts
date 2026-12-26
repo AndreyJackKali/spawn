@@ -616,9 +616,17 @@ describe("MP4 audio edit-list measurement", () => {
   it("still measures a non-AAC audio track whose edit delays nothing", () => {
     // ffmpeg writes an edit from media time 0 for the audio codecs it does not
     // delay (alac, PCM). Like a video one, it hides nothing, so it needs no codec.
+    // The alac entry carries the config box ffmpeg writes (stereo 44.1 kHz).
+    const alac = box(
+      "alac",
+      Buffer.from("00000000000010000010280a0e02000000004004001588800000ac44", "hex"),
+    );
     expect(
       inspectGeneratedMediaBytes(
-        mp4({ edit: { mediaTime: 0 }, audio: { delay: 0, entry: { type: "alac" } } }),
+        mp4({
+          edit: { mediaTime: 0 },
+          audio: { delay: 0, entry: { type: "alac", description: alac } },
+        }),
       ),
     ).toEqual(MEASURED);
   });
