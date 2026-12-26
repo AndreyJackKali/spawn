@@ -206,6 +206,32 @@ test("rejects unapproved URLs in proposal keys", async (t) => {
   ]);
 });
 
+test("shared catalog requires string asset IDs and hashes", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "lattice-catalog-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "catalog.json");
+  const asset = {
+    use: "shared_catalog", room_id: "shared", role: "shell", fallback_shape: null,
+    bytes: 128, tris: 1, license: "CC0-1.0",
+  };
+  await writeFile(path, JSON.stringify({
+    schema_version: "spawn.lattice.shared-catalog.v1",
+    assets: [
+      { ...asset, sha256: "a".repeat(64) },
+      { ...asset, id: null, sha256: "b".repeat(64) },
+      { ...asset, id: 123, sha256: "c".repeat(64) },
+      { ...asset, id: ["bench"], sha256: "d".repeat(64) },
+      { ...asset, id: "chair", sha256: ["e".repeat(64)] },
+      { ...asset, id: "123", sha256: "f".repeat(64) },
+      { ...asset, id: "bench", sha256: "e".repeat(64) },
+    ],
+  }));
+  assert.deepEqual(await validateSharedCatalog(path), [
+    ...[0, 1, 2, 3].map(i => `${path}:assets[${i}].id must be unique [a-z0-9_]{3,64}`),
+    `${path}:assets[4].sha256 must be unique lower-case hex`,
+  ]);
+});
+
 test("rejects nested catalog keys without echoing them in child errors", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "lattice-catalog-"));
   t.after(() => rm(root, { recursive: true, force: true }));

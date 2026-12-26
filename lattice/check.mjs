@@ -343,8 +343,8 @@ export async function validateSharedCatalog(catalogPath = join(here, "catalog/sh
       errors.push(`${at} must be an object`);
       continue;
     }
-    if (!ASSET_ID.test(a.id) || ids.has(a.id)) errors.push(`${at}.id must be unique [a-z0-9_]{3,64}`);
-    if (!SHA256_HEX.test(a.sha256) || hashes.has(a.sha256)) errors.push(`${at}.sha256 must be unique lower-case hex`);
+    if (typeof a.id !== "string" || !ASSET_ID.test(a.id) || ids.has(a.id)) errors.push(`${at}.id must be unique [a-z0-9_]{3,64}`);
+    if (typeof a.sha256 !== "string" || !SHA256_HEX.test(a.sha256) || hashes.has(a.sha256)) errors.push(`${at}.sha256 must be unique lower-case hex`);
     ids.add(a.id);
     hashes.add(a.sha256);
     if (a.use !== "shared_catalog") errors.push(`${at}.use must be "shared_catalog"`);
