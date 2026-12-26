@@ -10,8 +10,9 @@
       "enabled": true
     }
   },
+  // No schedule: a push runs when a build is approved. An empty list also clears an earlier schedule on deploy.
   "triggers": {
-    "crons": ["*/5 * * * *"]
+    "crons": []
   },
   "vars": {
     "CATALOG_URL": "https://spawnbackrooms.com/api/v1/spawn-bridge/assets/catalog.json",
