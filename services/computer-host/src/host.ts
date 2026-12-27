@@ -4,7 +4,7 @@ import {
 } from "./contract.ts";
 import type { ComputerEntry, Journal, OperationEntry } from "./journal.ts";
 import type { HostPorts } from "./ports.ts";
-import { ProviderError, isFault, type ComputerProvider, type MachineSpec, type MachineView, type Target } from "./provider.ts";
+import { ProviderError, isFault, isTemplateMachine, type ComputerProvider, type MachineSpec, type MachineView, type Target } from "./provider.ts";
 
 export interface HostOptions {
   server: string;
@@ -192,7 +192,7 @@ export class ComputerHost {
       await this.hold(computer, () => this.noticed(entry, view));
     }
     for (const view of there.values()) {
-      if (/^cmp_template/.test(view.computer_id) || this.journal.computer(view.computer_id)) continue;
+      if (isTemplateMachine(view.computer_id) || this.journal.computer(view.computer_id)) continue;
       // The journal was lost, or this is a stray. Either way it stays shut, and SPAWN says which it is.
       await this.hold(view.computer_id, async () => {
         await this.ports.gateway.close(view);
@@ -496,7 +496,7 @@ export class ComputerHost {
       const entry = this.journal.computer(computer);
       if (entry) return putAway(entry) ? null : entry.generation;
       // A computer that the journal doesn't know means that the journal was lost, and its files may be all there is.
-      return /^cmp_template/.test(computer) ? null : "all";
+      return isTemplateMachine(computer) ? null : "all";
     }, COMPUTER_LIMITS.sweepAfterSeconds * 1000);
     if (gone > 0) this.log("swept", { things: gone });
     return gone;

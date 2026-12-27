@@ -132,6 +132,8 @@ export function templateMachines(toolset: ToolsetPin): [Target, Target, Target] 
   const name = toolset.digest.slice(7, 31);
   return ["template", "copyone", "copytwo"].map((kind) => ({ computer_id: `cmp_${kind}${name}`, generation: 1 })) as [Target, Target, Target];
 }
+/** No room's computer. Rooms get names of 24 hexadecimal digits. */
+export const isTemplateMachine = (computer: string) => /^cmp_(?:template|copyone|copytwo)/.test(computer);
 
 export interface CommandSpec {
   command_id: string;

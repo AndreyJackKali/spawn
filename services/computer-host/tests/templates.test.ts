@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { CommandEnd, CommandSpec, CommandStream, Target } from "../src/provider.ts";
 import { MemoryProvider, MemoryServer } from "../src/providers/memory.ts";
+import { HostBench, SWEEP_MS } from "../src/testing/host-bench.ts";
 import { IDENTITY, PROGRAMS, Templates, TIDY } from "../src/templates.ts";
 import { FileToolsets, pinOf, type Toolset } from "../src/toolsets.ts";
 
@@ -74,6 +75,28 @@ for (const [what, code, change] of [
   await b.templates.look();
   assert.deepEqual(b.logged, [`template_failed base.v1 ${code}`]);
   assert.deepEqual([await b.ready(), b.server.machines.size, b.server.disks.size, b.server.networks.size, b.server.candidates.size], [false, 0, 0, 0, 0]);
+});
+
+test("a copy that doesn't show who it is counts as one with a shared identity", async () => {
+  for (const blind of ["copyone", "copytwo"]) {
+    const b = bench();
+    b.provider.identity = (copy) => (copy.computer_id.includes(blind) ? [] : [`${copy.computer_id} /etc/machine-id`]);
+    await b.templates.look();
+    assert.deepEqual([b.logged, await b.ready()], [["template_failed base.v1 SAME_IDENTITY"], false]);
+  }
+});
+
+test("the host takes no machine of a template for a computer", async () => {
+  const b = new HostBench(), toolset = pinOf(set());
+  const look = async () => { await b.host.look(); assert.equal(b.server.machines.size > 0, true); };
+  await b.host.provider.buildTemplate({ toolset, image: set().image, size: "small", boot_disk_bytes: 8 * 1024 ** 3 }, "op_1", { prepare: look, compare: look });
+  assert.deepEqual([b.host.page("").computers, b.logged], [[], []]);
+  // What a lost answer leaves of one goes with a sweep.
+  await b.host.provider.ensure({ computer_id: `cmp_copyone${"1".repeat(24)}`, generation: 1, toolset, image: "", size: "small", boot_disk_bytes: 1, workspace_bytes: 1, workspace: "empty" }, "op_2");
+  b.ms += SWEEP_MS;
+  assert.ok(await b.host.sweep() > 0);
+  assert.equal(b.server.machines.size, 0);
+  await b.close();
 });
 
 test("a program that the set names for a restart may run", async () => {

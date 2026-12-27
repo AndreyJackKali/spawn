@@ -87,7 +87,8 @@ export class Templates {
       seen.push(new Map((await this.read(copy, IDENTITY)).map((line) => { const at = line.indexOf(" "); return [line.slice(at + 1), line.slice(0, at)] as const; })));
     }
     const [first, second] = seen as [Map<string, string>, Map<string, string>];
-    if (!first.has(MACHINE_ID)) throw new TemplateProblem("SAME_IDENTITY", "a copy has no machine id");
+    // What only one of them shows can't be compared, and so counts as the same.
+    for (const what of new Set([MACHINE_ID, ...first.keys(), ...second.keys()])) if (!first.has(what) || !second.has(what)) throw new TemplateProblem("SAME_IDENTITY", `only one copy has ${what}, or none`);
     for (const [what, value] of first) if (second.get(what) === value) throw new TemplateProblem("SAME_IDENTITY", what);
   }
 
