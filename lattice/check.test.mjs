@@ -410,3 +410,23 @@ test("rejects WebP textures and emissive-only dark materials, accepts baseColor+
   });
   assert.equal(inspectGlb(validEmissive).tris, 12);
 });
+
+function texturedEmissiveGlb(baseColorFactor) {
+  return makeGlb({
+    imageMimeType: "image/png",
+    materials: [{
+      emissiveTexture: { index: 0 },
+      pbrMetallicRoughness: { baseColorTexture: { index: 0 }, baseColorFactor },
+    }],
+  });
+}
+
+test("rejects a dark emissive base even with a base color texture", () => {
+  const glb = texturedEmissiveGlb([0, 0, 0, 1]);
+  assert.throws(() => inspectGlb(glb), /emissiveTexture on a dark baseColorFactor/);
+});
+
+test("accepts a textured emissive base with one RGB channel at the cutoff", () => {
+  const glb = texturedEmissiveGlb([0, 0.05, 0, 1]);
+  assert.equal(inspectGlb(glb).tris, 12);
+});
