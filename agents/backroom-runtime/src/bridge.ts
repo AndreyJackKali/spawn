@@ -87,6 +87,7 @@ export class NativeRuntimeBridge {
     const conversation = this.openConversation(intent.conversation_id);
     let message = binding.message;
     if (binding.external_tools) requireCondition(hasMethods(this.native, ['executeExternalTool']), 'NATIVE_EXTERNAL_TOOLS_UNAVAILABLE');
+    if (binding.computer_tools) requireCondition(hasMethods(this.native, ['executeComputerTool']), 'NATIVE_COMPUTER_TOOLS_UNAVAILABLE');
     if (pin) {
       // The task is already known: refuse a blank-rendering one before
       // preparePreferenceDispatch records or recovers the immutable intent,
@@ -105,7 +106,8 @@ export class NativeRuntimeBridge {
       message,
       initialData: { binding_ref: binding.binding_ref, binding_hash: intent.binding_hash,
         tool_version: binding.tool_version,
-        ...(binding.external_tools ? { external_tools: structuredClone(binding.external_tools) } : {}), ...(pin ? { work_preference: structuredClone(pin) } : {}) },
+        ...(binding.external_tools ? { external_tools: structuredClone(binding.external_tools) } : {}),
+        ...(binding.computer_tools ? { computer_tools: structuredClone(binding.computer_tools) } : {}), ...(pin ? { work_preference: structuredClone(pin) } : {}) },
       idempotencyKey: intent.delivery_key,
     }));
     await this.native.recordAdmission(structuredClone(intent), structuredClone(receipt));
