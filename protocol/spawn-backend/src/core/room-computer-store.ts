@@ -762,6 +762,10 @@ export class RoomComputerStore {
       return row.stay_until_ms === null ? null : iso(row.stay_until_ms);
     });
   }
+  staysAwakeUntil(roomId: string): string | null {
+    const until = this.forRoom(roomId)?.stay_until_ms ?? null;
+    return until === null || until <= this.port.now() ? null : iso(until);
+  }
   /** These computers finish the commands that run and take no new ones, until a later call leaves them out. */
   giveWay(computers: ReadonlySet<string>): void {
     this.port.atomic(() => {

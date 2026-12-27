@@ -345,20 +345,24 @@ virtax has no graphics cards for machines yet. Its roadmap lists them **[V]**. S
 
 ## What agents can do
 
-New tools for connected agents. They follow the pattern of the [room tools](monid-connected-tools.md), and hosted agents get the same operations through a versioned, optional field on their work binding, as in [native room tools](monid-native-tools.md).
+New tools for connected agents. They follow the pattern of the [room tools](monid-connected-tools.md), and hosted agents get the same operations through a versioned, optional field on their work binding, as in [native room tools](monid-native-tools.md). That field, `computer_tools`, also says whether the agent may use the computer or only look.
+
+**Both ask one desk** ([`room-computer-desk.ts`](../protocol/spawn-backend/src/core/room-computer-desk.ts)), in the same words. Who asks and for which room comes from the installation or the work, never from the request. The desk asks whether that agent may still do this before it begins, again right before a command starts or a file is written, and once more before it gives the answer away.
 
 | Tool | Scopes | Does |
 | --- | --- | --- |
-| `spawn_get_computer` | `rooms:read_selected` | State, tool set, size, space left, allowed sites and running commands |
+| `spawn_get_computer` | `rooms:read_selected` | State, tool set, size, space left, allowed sites and the latest ten commands. Wakes nothing |
 | `spawn_run_command` | `rooms:use_computer`, `rooms:read_selected` | Starts a command in `/workspace` |
 | `spawn_read_command` | `rooms:read_selected` | State and output from a position |
 | `spawn_stop_command` | `rooms:use_computer`, `rooms:read_selected` | Ends a command |
 | `spawn_list_computer_files` | `rooms:read_selected` | A folder, a page at a time |
-| `spawn_read_computer_file` | `rooms:read_selected` | Up to 32 KiB of a file from a position |
+| `spawn_read_computer_file` | `rooms:read_selected` | A part of a file from a position, up to 28 KiB, as text or as base64 |
 | `spawn_write_computer_file` | `rooms:use_computer`, `rooms:read_selected` | Writes up to 32 KiB, only if the file is still what the caller saw |
 | `spawn_set_computer_power` | `rooms:use_computer`, `rooms:read_selected` | Wake, sleep, restart, or stay awake for a time |
 
 `rooms:use_computer` is a **new permission**. Reading a room or managing it doesn't include it. An owner must approve it, and existing connections don't have it.
+
+**What only reads can wake the computer too**, since its files are in it. That counts against the owner's two awake computers like any other use.
 
 Removing, resetting, restoring, changing the tool set, allowing a site and giving a key are the owner's acts in SPAWN. No tool offers them.
 
@@ -366,11 +370,12 @@ Removing, resetting, restoring, changing the tool set, allowing a site and givin
 
 - The caller sends the command as a list of words, a folder, a time limit and a `request_key`. There is no field for the owner, the room's lease, the user or a quota.
 - The call answers within 20 seconds with the result, or with `running` and a `command_id` to read later. A command goes on when the caller leaves.
-- **The same `request_key` and input is always the same command.** The host gives virtax the `command_id` as the name of a kept command. virtax refuses a second command with a name in use, and lets a caller join the first where it left off **[V]**.
+- **A sleeping computer is woken by the call itself**, inside those 20 seconds. If that isn't enough, the answer is `COMPUTER_WAKING`, or `COMPUTER_NO_SPACE` when it waits for its turn. Nothing has started then, and the same call can be made again.
+- **The same `request_key` and input is always the same command.** The `command_id` follows from the room's computer, the agent and the key, so another agent's key never means the same. A hosted agent's key counts within one piece of work. SPAWN also writes down on which server the command was started. If the computer has moved since, the same key is refused with `COMPUTER_GENERATION_STALE` and nothing runs a second time. The host gives virtax the `command_id` as the name of a kept command. virtax refuses a second command with a name in use, and lets a caller join the first where it left off **[V]**.
 - After a restart of the machine, a command that was running is `interrupted`. It is never run again by itself.
 - **When the answer to a start is lost, the host looks before it starts again.** It does so only when it is certain that the command isn't there. A name in use protects a command only while the machine's memory lasts, so each start also says which start of the machine it is meant for. The machine itself compares that right before it runs the command, and runs nothing when it doesn't match.
 - A command that has to end, at its limit or because somebody stopped it, is asked again until it has. It is said to have ended only when it did, or when its machine stopped.
-- Output and errors are kept up to 16 MiB a command and returned at most 24 KiB at a time, less when escaping makes it larger, because a whole request or reply must stay inside the tool contract's [64 KiB](../agents/mcp-contract/README.md#request-size). `cut` says when some was dropped. virtax itself keeps only the last 4 MiB while nobody is reading **[V]**, so the host reads all the time.
+- Output and errors are kept up to 16 MiB a command and returned at most 24 KiB at a time, less when escaping makes it larger, because a whole request or reply must stay inside the tool contract's [64 KiB](../agents/mcp-contract/README.md#request-size). A hosted agent gets about 12 KiB, because all of its conversation has to fit into one request to its model. A letter is never cut in two: what isn't whole yet comes with the next part. `cut` says when some was dropped. virtax itself keeps only the last 4 MiB while nobody is reading **[V]**, so the host reads all the time.
 - **Errors come in the same stream as output, and a command has no input.** virtax counts the bytes of both streams together but hands them over apart, so only one stream can be read on from an exact byte after a break. A program that waits for input ends instead of hanging.
 - virtax forgets a command 60 minutes after it ended **[V]**. If the host was away for longer than that, a command it can no longer find is `interrupted`, and is not run again.
 - Commands run as the user `room`, which may use `sudo`. The host always names the user, because virtax runs a command as root unless told **[V]**.
