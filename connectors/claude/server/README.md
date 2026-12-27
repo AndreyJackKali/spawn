@@ -28,7 +28,7 @@ Claude's hosted apps can't use the pre-registered `claude` client by themselves.
 - **Fetching the document:** no redirects, a 5 second timeout and a 5 KiB cap. The response must be JSON. The document's `client_id` must equal its URL. It must declare `token_endpoint_auth_method` `none`, carry no secret, and use the `authorization_code` grant; SPAWN may also serve `refresh_token`. Claude’s hosted metadata advertises JWT bearer, which SPAWN ignores during discovery and rejects at token exchange.
 - **Callbacks:** `https://claude.ai/api/mcp/auth_callback`, for the hosted identity; the separate Claude Code identity may use loopback `http://localhost`, `http://127.0.0.1` or `http://[::1]` on its chosen port. Other callbacks in the document are dropped. A document with no allowed callback is refused.
 - **Scopes:** at most the 15 connector scopes. Markets, Bull and commission scopes are refused with `invalid_scope`. When the request names no scope, it gets the 15.
-- **Caching:** documents are cached per URL. The cache follows `Cache-Control` between 1 minute and 24 hours, defaults to 1 hour, and doesn't cache `no-store`.
+- **Caching:** documents are cached per URL. The cache keeps a document for the lifetime `Cache-Control` or `Expires` still leaves it (after `Age` and `Date`), up to 24 hours, defaults to 1 hour, and doesn't cache `no-store`.
 
 Dynamic Client Registration is left out on purpose. Claude prefers CIMD whenever the metadata advertises it, and an open registration endpoint would let anyone mint clients.
 

@@ -57,7 +57,6 @@ const WELL_KNOWN_PRM = "/.well-known/oauth-protected-resource";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const MAX_CIMD_BYTES = 5 * 1024;
 const CIMD_TIMEOUT_MS = 5000;
-const CIMD_TTL_MIN_MS = 60 * 1000;
 const CIMD_TTL_MAX_MS = 24 * 60 * 60 * 1000;
 const CIMD_TTL_DEFAULT_MS = 60 * 60 * 1000;
 
@@ -327,7 +326,7 @@ function isLoopbackRedirect(uri) {
 function varyForbidsReuse(vary) {
   if (vary === null) return false;
   for (const member of vary.split(",")) {
-    const name = member.trim();
+    const name = trimOws(member);
     if (!name) continue;
     if (name === "*") return true;
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) return true;
@@ -352,6 +351,13 @@ function parseMaxAge(cacheControl) {
       continue;
     }
     if (character === '"') inQuotes = !inQuotes;
+    // Non-OWS whitespace outside a quoted-string (VT, FF, NBSP, ...) is
+    // not directive padding a conforming parser strips: the list is
+    // malformed, so nothing is cached. Simply ignoring such a directive
+    // would also drop a padded no-store/no-cache and fall back to the
+    // default lifetime, so refuse the whole list like an unterminated
+    // quote below. Inside a quoted-string it is ordinary value bytes.
+    if (!inQuotes && /[^\S \t]/.test(character)) return 0;
     if (character === "," && !inQuotes) {
       directives.push(current);
       current = "";
@@ -363,10 +369,10 @@ function parseMaxAge(cacheControl) {
   directives.push(current);
   let maxAge = null;
   for (const directive of directives) {
-    const trimmed = directive.trim();
+    const trimmed = trimOws(directive);
     if (!trimmed) continue;
     const eq = trimmed.indexOf("=");
-    const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim().toLowerCase();
+    const name = trimOws(eq === -1 ? trimmed : trimmed.slice(0, eq)).toLowerCase();
     // no-cache (RFC 9111 §5.2.2.4) forbids reusing the stored response
     // without successful validation; this cache keeps no validator, so
     // the only compliant reuse is none — refetch, like no-store, even
@@ -399,9 +405,48 @@ function parseMaxAge(cacheControl) {
 // age unknown, so nothing is cached rather than assuming zero.
 function parseAgeMs(age) {
   if (age === null) return 0;
-  const value = age.trim();
+  const value = trimOws(age);
   if (!/^\d+$/.test(value)) return Infinity;
   return Number(value) * 1000;
+}
+
+const HTTP_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const HTTP_WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const HTTP_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function httpDatePartsMs(year, monthName, day, hour, minute, second, weekday) {
+  const month = HTTP_MONTHS.indexOf(monthName);
+  if (month === -1) return NaN;
+  const ms = Date.UTC(year, month, day, hour, minute, second);
+  const date = new Date(ms);
+  const matches = date.getUTCFullYear() === year && date.getUTCMonth() === month &&
+    date.getUTCDate() === day && date.getUTCHours() === hour &&
+    date.getUTCMinutes() === minute && date.getUTCSeconds() === second &&
+    HTTP_WEEKDAYS[date.getUTCDay()] === weekday;
+  return matches ? ms : NaN;
+}
+
+function parseDateMs(date, receivedAt) {
+  if (date === null) return 0;
+  let match = /^([A-Z][a-z]{2}), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(date);
+  let parsed;
+  if (match) {
+    parsed = httpDatePartsMs(Number(match[4]), match[3], Number(match[2]),
+      Number(match[5]), Number(match[6]), Number(match[7]), match[1]);
+  } else if ((match = /^([A-Z][a-z]+), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(date))) {
+    const weekday = HTTP_WEEKDAYS_LONG.indexOf(match[1]);
+    const receivedYear = new Date(receivedAt).getUTCFullYear();
+    let year = Math.floor(receivedYear / 100) * 100 + Number(match[4]);
+    if (year > receivedYear + 50) year -= 100;
+    parsed = weekday === -1 ? NaN : httpDatePartsMs(year, match[3], Number(match[2]),
+      Number(match[5]), Number(match[6]), Number(match[7]), HTTP_WEEKDAYS[weekday]);
+  } else if ((match = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) (\d{2}| \d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(date))) {
+    parsed = httpDatePartsMs(Number(match[7]), match[2], Number(match[3]),
+      Number(match[4]), Number(match[5]), Number(match[6]), match[1]);
+  } else {
+    return Infinity;
+  }
+  return Number.isFinite(parsed) ? Math.max(0, receivedAt - parsed) : Infinity;
 }
 
 /**
@@ -763,25 +808,32 @@ export function createClaudeOAuth(config = {}) {
     // Only the freshness the intermediary has not already spent remains,
     // whether the lifetime came from max-age or the local default; a
     // remainder of zero (already stale, or max-age=0/no-store/no-cache
-    // above) caches nothing. When Age was counted, the remainder is the
-    // exact freshness left, so the minimum TTL must not floor it back up
-    // past that lifetime; the bounds still apply when no Age was sent.
+    // above) caches nothing. The remainder is the exact freshness left:
+    // a short max-age the origin granted (max-age=30, no Age header) is
+    // the same freshness as a longer one an intermediary has mostly
+    // spent (max-age=600, Age: 570), so neither may be floored back up
+    // past that lifetime -- a rotated redirect_uris list would stay
+    // trusted after the origin said it goes stale. Only the upper bound
+    // still applies.
     const ageHeader = response.headers.get("age");
+    const ageMs = parseAgeMs(ageHeader);
+    const dateAgeMs = parseDateMs(response.headers.get("date"), now());
     const expiresHeader = maxAge === null ? response.headers.get("expires") : null;
     let remaining;
-    let exactLifetime = ageHeader !== null;
     if (expiresHeader !== null) {
-      exactLifetime = true;
-      const expiresValue = expiresHeader.trim();
+      // Expires is an absolute time, so the time since Date is already
+      // spent in "expiresAt - now()". Only an unreadable Date still counts:
+      // it leaves the age unknown, and nothing is cached.
+      const expiresValue = trimOws(expiresHeader);
       const expiresAt = Date.parse(expiresValue);
       remaining =
-        Number.isFinite(expiresAt) && new Date(expiresAt).toUTCString() === expiresValue
-          ? expiresAt - now() - parseAgeMs(ageHeader)
+        Number.isFinite(dateAgeMs) && Number.isFinite(expiresAt) && new Date(expiresAt).toUTCString() === expiresValue
+          ? expiresAt - now() - ageMs
           : 0;
     } else {
-      remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(ageHeader);
+      remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - Math.max(ageMs, dateAgeMs);
     }
-    const ttl = remaining <= 0 ? 0 : exactLifetime ? Math.min(remaining, CIMD_TTL_MAX_MS) : Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
+    const ttl = remaining <= 0 ? 0 : Math.min(remaining, CIMD_TTL_MAX_MS);
     return { doc, ttl };
   }
 
