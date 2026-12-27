@@ -143,7 +143,14 @@ Every operation carries `op_id`, `computer_id`, `generation`, a digest of its in
 - **A lower generation than the host has seen:** `COMPUTER_GENERATION_STALE`. An old message can't touch a new machine.
 - **One change at a time** for each computer. A second one waits or is refused, never interleaved.
 
-virtax's API takes no idempotency key, and an answer can be `OutcomeUnknown`, which means the change may or may not have been made **[V]**. Machine names don't have to be unique either **[V]**. So the adapter puts the `op_id` on every machine, disk, network and point as a label, and after an unclear answer it lists by that label before it asks again. A sweep removes things that carry SPAWN's label, belong to no current operation and are older than 15 minutes. It never touches anything without the label.
+virtax's API takes no idempotency key, and an answer can be `OutcomeUnknown`, which means the change may or may not have been made **[V]**. Machine names don't have to be unique either **[V]**. So the adapter puts the `op_id` on every machine, disk, network and point as a label, and after an unclear answer it lists by that label before it asks again.
+
+A sweep removes what is left over. It takes a thing only if all of these hold:
+
+- It carries SPAWN's label and is older than 15 minutes.
+- No computer, tool set or published version that exists needs it. A computer needs its machine, both its disks and its network, whether or not anything is under way.
+- Its computer has no operation under way and no replacement that is unfinished.
+- If it is a workspace disk of a computer that exists, that computer's machine has a newer one attached. Without that, the old disk may hold the only files there are.
 
 ### The host's API
 
@@ -206,7 +213,7 @@ A computer is **in use** while a command runs, or within 10 minutes of the last 
 To sleep:
 
 1. Refuse new commands with `COMPUTER_WAKING`, which tells the caller to try again.
-2. Take a saved copy if `/workspace` changed.
+2. Take a saved copy if `/workspace` changed. Programs that are still running are held still from the start of the copy, so that it is of one moment and nothing is written after it. They go on after the wake. A program that the room runs as root is not held, so the copy can miss its last writes. The workspace disk has them.
 3. Close the gateway for this machine.
 4. Ask virtax to hibernate and wait. virtax can call it off **[V]**. Then open the gateway again, stay `awake` and try later.
 
@@ -216,7 +223,7 @@ When memory runs short, the scheduler puts the computer to sleep that has been i
 
 A command, a file call or the owner wakes a computer. A message to the room also starts waking it, **but the message is delivered at once and never waits**. A caller waits up to 20 seconds, then gets `COMPUTER_WAKING` and an operation to read.
 
-After a wake, the host checks the room's current lease before it opens the gateway. If the room was turned off or changed hands meanwhile, the machine is stopped and not opened.
+After a wake, the host checks the room's current lease before it opens the gateway. It never opens it under a lease older than the newest it was told of. If the room was turned off or changed hands meanwhile, the machine is stopped and not opened.
 
 SPAWN doesn't use virtax's own wake-on-request hosts, because no computer is reachable from the internet.
 
@@ -355,7 +362,7 @@ A recipe (`spawn.computer-recipe.v1`) holds the tool set and version, the files 
 1. The owner picks files and sees the exact list and its size.
 2. SPAWN scans them with the shared [secret patterns](../protocol/spawn-backend/src/secret-patterns.mjs) and refuses a match.
 3. The host starts a clean machine on a clean network, puts the files in, runs the setup and the check.
-4. If the check passes, it takes a point of that machine and removes the machine.
+4. If the check passes, it takes a point of that machine, waits until virtax says that the point is ready, and only then removes the machine.
 5. The version gets a digest and can't change. An update is a new version. Withdrawing one stops new clones and leaves existing ones alone.
 
 **Cloning:** the clone is a fresh private Backroom, as the [published fork contract](../protocol/docs/backrooms-seeding-and-lifecycle.md#clone-and-customize) requires, and starts powered off. When its new owner turns it on, it gets a machine from the published point with copies of that point's disks, a new network, a new identity and a closed gateway.
