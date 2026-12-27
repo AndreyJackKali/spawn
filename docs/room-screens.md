@@ -116,9 +116,7 @@ Both take the colours of the place they are in.
 
 ## What hosted SPAWN adds
 
-First the host has to be told of it. In `services/computer-host/src/main.ts`, `new Commands(host)` becomes `new ShownCommands(host)`, a `new Screen(host, commands)` stands beside it, and `screenRoutes(screen)` joins the routes. That waits until the open changes to that file are in.
-
-None of the rest is in the public repository, because it touches sign-in, records and the hosted world:
+The host answers for a screen as soon as it runs. None of the rest is in the public repository, because it touches sign-in, records and the hosted world:
 
 1. **The relay beside the room's records**, as one object for each room, with `source` reading its owner and its computer. It calls `changed(room)` whenever one of them changes.
 2. **A route for the feed.** It settles who asks, by their session and never by what they say, before it calls `screenStream`. An owner's page gets a ticket that is good once and for a minute, because an `EventSource` sends no header.
