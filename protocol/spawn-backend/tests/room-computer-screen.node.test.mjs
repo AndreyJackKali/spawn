@@ -81,6 +81,11 @@ test("a command's words are looked through for keys however long they are, or no
   // A long script with lines of its own is still read.
   assert.match(commandLine(["python3", "-c", "print(1)\n".repeat(1500)]), /^python3 -c \$'print\(1\)\\nprint.*…$/);
   assert.equal(commandLine(["cat"], true), "cat …");
+  // What is shown is the beginning. A key that starts in it is found by all of its length, wherever the line is cut.
+  for (let at = 0; at < 200; at += 7) { const line = commandLine(["echo", "x ".repeat(at / 2), key, "\n", "y\n".repeat(9000)]); assert.ok(!line.includes("gh" + "p_"), String(at)); }
+  assert.equal(commandLine(["sh", "-c", `${"echo\n".repeat(33)}-----BEGIN PRIVATE KEY-----\n${"abcd\n".repeat(4000)}`]), HIDDEN_LINE);
+  const start = performance.now(); for (const text of ["a.", "a.a\n", "\u200ba\n", "123,\n", "1 abc\n", "\n"]) commandLine(Array(4).fill(text.repeat(8000 / text.length)));
+  assert.ok(performance.now() - start < 600, `${performance.now() - start} ms`);
   assert.equal(commandLine(["cat", "a\u3164\ufe0f\u2800b"]), "cat $'a\\u3164\\ufe0f\\u2800b'");
 });
 

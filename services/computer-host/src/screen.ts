@@ -12,18 +12,26 @@ import {
 
 /** Commands whose words a screen can show. They are kept in memory and never
  * written down, so after a restart of the host a screen has only the first one, and says that
- * there were more. */
+ * there were more. They never change, so the line for the screen is made once. */
 export class ShownCommands extends Commands {
-  private words = new Map<string, readonly string[]>();
+  private words = new Map<string, readonly string[] | string>();
   override async start(operation: ComputerOperation<CommandInput>): Promise<CommandView> {
     const view = await super.start(operation), { command_id, words } = operation.input;
-    this.words.delete(command_id);
-    this.words.set(command_id, [...words]);
+    // Asked for again, it is the same command.
+    if (!this.words.has(command_id)) this.words.set(command_id, [...words]);
     // The oldest go first. More than this are never on a screen.
     for (const id of this.words.keys()) { if (this.words.size <= 1000) break; this.words.delete(id); }
     return view;
   }
-  wordsOf(id: string): readonly string[] | null { return this.words.get(id) ?? null; }
+  /** Null when the words are gone. */
+  lineOf(id: string): string | null {
+    const kept = this.words.get(id);
+    if (kept === undefined || typeof kept === "string") return kept ?? null;
+    const line = this.line(kept);
+    this.words.set(id, line);
+    return line;
+  }
+  protected line(words: readonly string[]): string { return commandLine(words); }
 }
 
 export interface ScreenOptions {
@@ -130,9 +138,8 @@ export class Screen {
     return open.length > 0 ? open : journal.all<Row>(`${pick} AND ended_ms IS NOT NULL ORDER BY ended_ms DESC,rowid DESC LIMIT 1`, computer);
   }
   private command(row: Row): ScreenCommand {
-    const all = this.commands.wordsOf(row.command_id);
     return {
-      command_id: row.command_id, untrusted_words: all ? commandLine(all) : commandLine([row.first_word], true), asked_by: row.asked_by, state: row.state, exit_code: row.exit_code, started_at: iso(row.started_ms), ended_at: iso(row.ended_ms),
+      command_id: row.command_id, untrusted_words: this.commands.lineOf(row.command_id) ?? commandLine([row.first_word], true), asked_by: row.asked_by, state: row.state, exit_code: row.exit_code, started_at: iso(row.started_ms), ended_at: iso(row.ended_ms),
       untrusted_lines: this.lines(row),
     };
   }
