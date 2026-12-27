@@ -10,6 +10,9 @@ const seeds = Array.from({ length: many }, (_, index) => first + index);
 test("in any order of wishes, faults and restarts, no files are lost in silence", async () => {
   await tell((seed) => new World(seed));
 });
+test("the same for a clone, whose first files are the published ones", async () => {
+  await tell((seed) => new World(seed, undefined, { clone: true }));
+});
 test("in any order, a command runs once or not at all, and nothing runs that is said to have ended", async () => {
   await tell((seed) => new CommandWorld(seed));
 });

@@ -192,7 +192,8 @@ HTTPS, JSON, one name per server.
 | `GET /v1/computers/{id}/artifacts/{op}` | How such a copy went, with size and SHA-256 |
 | `POST /v1/computers/{id}/saves` | Take a saved copy now, and hold the programs still if the machine goes to sleep or away next |
 | `PUT /v1/leases` | What computers may use for the next minutes, up to 100 at once, with the values of their keys |
-| `POST /v1/publications` | Build a published computer from a recipe |
+| `POST /v1/computers/{id}/packs` | Pack picked files for others to start with, and list what was packed. Refused when a key is found in one |
+| `GET /v1/computers/{id}/packs/{op}` | How that went |
 | `GET /v1/computers/{id}/activity` | How full its memory and disks are, and which programs run. Good to show, and nothing is decided by it. Asking doesn't count as use |
 | `GET /v1/health` | Space, versions, and whether virtax answers |
 
@@ -200,7 +201,7 @@ Each request is signed by SPAWN over the method, path, body digest, time, a one-
 
 ### Refusals
 
-`COMPUTERS_OFF`, `COMPUTER_NOT_ALLOWED`, `COMPUTER_ROOM_OFF`, `COMPUTER_WAKING`, `COMPUTER_NO_SPACE`, `COMPUTER_LIMIT_REACHED`, `COMPUTER_UNREACHABLE`, `COMPUTER_GENERATION_STALE`, `COMPUTER_OPERATION_REUSED`, `COMPUTER_REMOVED`, `COMPUTER_COMMAND_UNKNOWN`, `COMPUTER_FILE_UNKNOWN`, `COMPUTER_FILE_CHANGED`, `COMPUTER_FILE_TOO_LARGE`, `COMPUTER_PATH_REFUSED`, `COMPUTER_DISK_FULL`, `COMPUTER_TOOLSET_RETIRED`, `COMPUTER_SAVE_FAILED`, `COMPUTER_REQUEST_INVALID`, `COMPUTER_REQUEST_UNSIGNED`.
+`COMPUTERS_OFF`, `COMPUTER_NOT_ALLOWED`, `COMPUTER_ROOM_OFF`, `COMPUTER_WAKING`, `COMPUTER_NO_SPACE`, `COMPUTER_LIMIT_REACHED`, `COMPUTER_UNREACHABLE`, `COMPUTER_GENERATION_STALE`, `COMPUTER_OPERATION_REUSED`, `COMPUTER_REMOVED`, `COMPUTER_COMMAND_UNKNOWN`, `COMPUTER_FILE_UNKNOWN`, `COMPUTER_FILE_CHANGED`, `COMPUTER_FILE_TOO_LARGE`, `COMPUTER_PATH_REFUSED`, `COMPUTER_DISK_FULL`, `COMPUTER_TOOLSET_RETIRED`, `COMPUTER_SAVE_FAILED`, `COMPUTER_SECRET_FOUND`, `COMPUTER_PICK_TOO_LARGE`, `COMPUTER_REQUEST_INVALID`, `COMPUTER_REQUEST_UNSIGNED`.
 
 Each says in plain words whether trying again can help.
 
@@ -432,25 +433,31 @@ The tar in a tool set has to be GNU tar.
 
 This changes what a clone carries, not who may clone. The rules on which Backrooms can be cloned stay as they are.
 
-**A live computer is never copied to another owner.** A point holds the memory of its machine, and so every secret and private file that was open in it **[V]**. A published computer is always built from a recipe on a clean machine.
+**A computer is never copied to another owner, live or not.** A point holds the memory of its machine, and so every secret and private file that was open in it **[V]**. A clone is made from a recipe and nothing else.
 
-A recipe (`spawn.computer-recipe.v1`) holds the tool set and version, the files under `/workspace` that the owner picked, `setup.sh`, the sites it needs, the names of keys a clone must supply, and a check that shows it works.
+A recipe (`spawn.computer-recipe.v1`) holds the tool set and version, the size, a list of the files under `/workspace` that the owner picked with their digests, the sites it needs, the names of keys a clone must supply, and a check that shows it works. A `setup.sh` is one of the files.
+
+**There is no point of a published computer.** An earlier version of this document had one, taken after the setup had run. It would carry whatever the setup left in memory and on the disks, which nobody listed and no owner agreed to. A tool set's own point still makes the start fast. A clone waits for its files and its setup, once.
 
 **Publishing:**
 
-1. The owner picks files and sees the exact list and its size.
-2. SPAWN scans them with the shared [secret patterns](../protocol/spawn-backend/src/secret-patterns.mjs) and refuses a match.
-3. The host starts a clean machine on a clean network, puts the files in, runs the setup and the check.
-4. If the check passes, it takes a point of that machine, waits until virtax says that the point is ready, and only then removes the machine.
-5. The version gets a digest and can't change. An update is a new version. Withdrawing one stops new clones and leaves existing ones alone.
+1. The owner picks files and folders, up to 2,000 files and 64 MiB. Links, `.git` and SPAWN's own folder apart from `setup.sh` are left out. So is every hidden file or folder inside a picked folder, because nobody who picks a folder sees those. One that is wanted is picked by its own name. The owner sees what was left out.
+2. The host reads each file, writes the archive itself and lists what it packed. Nothing in the machine has a say in that list.
+3. It searches every file and name for keys, with [one search](../protocol/spawn-backend/src/core/room-computer-secrets.ts) that knows the shared [secret patterns](../protocol/spawn-backend/src/secret-patterns.mjs), wallet keys, seed phrases, passwords and logins, and refuses files that are there to hold them, like `.env`, `wallet.json` or a shell's history. For wallets it is the search that also stands before what a computer shows. The recipe's own words go through it too. If it finds one, nothing leaves the host. In doubt it refuses: a hash without a word that says so can look like a key.
+   **This is a net and no promise.** It finds keys that are written as keys usually are, and not one that was packed or taken apart.
+4. The archive is encrypted and kept like a saved copy, under a key of its own.
+5. The owner sees every file with its size and kind (code, words, settings, data, log, media, other), and which ones to look at before saying yes: those that nobody could look into, and those with a long random text, many plain words in a row, an email address or somebody's home folder. These marks are for the owner alone and are not in the recipe. The yes is to the recipe's digest, and a changed recipe needs a new one.
+6. A trial computer is made as every clone will be, with the recipe's sites and no keys. Its setup and its check have to end well. Then it is removed, and the version is published.
 
-**Cloning:** the clone is a fresh private Backroom, as the [published fork contract](../protocol/docs/backrooms-seeding-and-lifecycle.md#clone-and-customize) requires, and starts powered off. When its new owner turns it on, it gets a machine from the published point with copies of that point's disks, a new network, a new identity and a closed gateway.
+A version can't change. An update is a new version. Withdrawing one stops new clones and leaves existing ones alone. Its files are kept as long as a room's row names them.
+
+**Cloning:** the clone is a fresh private Backroom, as the [published fork contract](../protocol/docs/backrooms-seeding-and-lifecycle.md#clone-and-customize) requires, and starts powered off. When its new owner turns it on and first uses it, it gets a computer like any new room. Before it is opened, the host checks the kept files against the digest in the room's row and puts them in. From then on they are the clone's own: a reset keeps them as they are by then.
 
 | Carried to the clone | Never carried |
 | --- | --- |
-| Tool set, picked files, setup, needed sites (the new owner approves them), names of needed keys | Keys, memory of the owner's machine, other files, command history, saved copies, allowed sites the owner added privately, leases, members, work, budgets |
+| Tool set, picked files, setup, needed sites (the new owner approves them), names of needed keys | Keys, memory and disks of the owner's machine, other files, who owned a file and when it was written, command history, saved copies, allowed sites the owner added privately, leases, members, work, budgets |
 
-If the published point is gone or was made for another virtax version, the clone is built from the recipe. It is slower and gives the same files. A catalogue Backroom has a recipe with its tool set and an empty workspace.
+A catalogue Backroom has a recipe with its tool set and an empty workspace.
 
 ## Isolation, keys and identity
 
@@ -541,7 +548,8 @@ An owner at their limit gets a clear refusal. Whoever runs SPAWN can set another
 | Which computers exist, wanted state, generation | SPAWN's room database | Nothing else. It has the room's own backups |
 | Operations | Both journals | Each other, and virtax's labels |
 | Files | The machine while awake, the saved copy otherwise | The other |
-| Tool set and published points | Image digest and recipe | Rebuilt |
+| Tool set points | Image digest | Rebuilt |
+| Published files | Encrypted in the object store, with their digest in the recipe | Put into a new clone from there |
 | Keys and site lists | SPAWN | Nothing on a server |
 | Memory of a sleeping computer | virtax's pool | Can't be. It is a convenience |
 
@@ -637,7 +645,7 @@ A result names its level. Level 1 or 2 never supports a claim about speed or saf
 1. Machine A can't reach machine B, the server, the host's API, virtax's API or a private address, by any port tried, also through the gateway and with a name that points to an internal address.
 2. 100 machines from one point have 100 different machine ids, tokens and random numbers, and none sent anything before its identity was new.
 3. A made-up key given to a room is found nowhere in its machine's memory, disk, saved copies, points or logs.
-4. Private words planted in an owner's room are absent from a published point's memory and disks.
+4. Private words planted in an owner's room are absent from a published version's files, and from a clone's memory and disks.
 5. Power is cut in the middle of each step of making, saving, sleeping and publishing. No computer is lost or doubled, and no key works for two.
 6. A server is cut off and its computers restored on another. The first loses keys before the second gets them.
 7. A machine that uses all its memory, disk, processes and output slows only itself.
@@ -665,7 +673,7 @@ Work top to bottom. A ticket can start when the ones in **Needs** are merged. **
 | **C12** | Saved copies and restore | Public, `services/computer-host/` | C09 | A copy cut short is never reported as taken. A hostile archive stays inside its own machine |
 | **C13** | Scheduler: idle, wake, space, fairness, storing | Public, `protocol/` | C02, C05, C12 | A simulated month with 5,000 rooms on two small servers never overfills, starves an owner or interrupts a command |
 | **C14** | Agent tools: MCP contract and native field | Public, `protocol/`, `agents/` | C08, C09 | Generated contract, scope and revoked-grant tests pass, and one recorded exchange is checked by both packages |
-| **C15** | Recipe, publishing and cloning | Public, `protocol/`, `services/computer-host/` | C07, C10, C12 | Planted secrets are refused. A clone has the picked files and nothing else, with and without the point |
+| **C15** | Recipe, publishing and cloning | Public, `protocol/`, `services/computer-host/` | C07, C10, C12 | Planted secrets are refused. A clone has the picked files and nothing else, whether its machine came from a point or from the image |
 | **C16** | Metrics, usage records and operator views | Public, `services/computer-host/` | C05, C13 | Each alert above can be set off in a test. No content or key is in any record |
 | **C17** | Server setup: virtax, host and gateway, backups, upgrade steps | Runbook public without addresses. The servers are private | C05, C11 | A second person sets up a server from the runbook alone |
 | **C18** | Hosted wiring: row at creation, controller, signing keys, switches | Private | C02, C04, C13 | Every way to create a room gives a row, and room creation is not slower or less reliable with the host off |

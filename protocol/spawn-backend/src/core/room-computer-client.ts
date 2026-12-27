@@ -1,7 +1,7 @@
 import {
   type ArtifactCopyInput, type ArtifactView, type CommandInput, type CommandView, type ComputerActivity, type ComputerLeases, type ComputerOperation, type ComputerReport, type CopyPlace,
-  type DesiredComputer, type FileChange, type FilePart, type FolderView, type HostHealth, type LeaseAnswers, type SaveInput, type WriteFileInput,
-  ComputerRefusal, isRefusalCode, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readLeaseAnswers, readReport, readReportPage,
+  type DesiredComputer, type FileChange, type FilePart, type FolderView, type HostHealth, type LeaseAnswers, type PackInput, type PackView, type SaveInput, type WriteFileInput,
+  ComputerRefusal, isRefusalCode, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readLeaseAnswers, readPackView, readReport, readReportPage,
 } from "./room-computer.ts";
 import { signRequest } from "./room-computer-signing.ts";
 import type { DueOperation, ObserveResult, RoomComputerStore } from "./room-computer-store.ts";
@@ -59,6 +59,8 @@ export class ComputerClient {
   remove(server: string, operation: ComputerOperation<{ path: string; if_digest: string }>): Promise<FileChange> { return this.call(server, "POST", `/v1/computers/${operation.computer_id}/files/remove`, operation, readFileChange); }
   copy(server: string, operation: ComputerOperation<ArtifactCopyInput>, waitSeconds: number): Promise<ArtifactView> { return this.call(server, "POST", `/v1/computers/${operation.computer_id}/artifacts?wait=${waitSeconds}`, operation, readArtifactView, waitSeconds); }
   copied(server: string, computer: string, operation: string, waitSeconds: number): Promise<ArtifactView> { return this.call(server, "GET", `/v1/computers/${computer}/artifacts/${operation}?wait=${waitSeconds}`, undefined, readArtifactView, waitSeconds); }
+  pack(server: string, operation: ComputerOperation<PackInput>, place: CopyPlace, waitSeconds: number): Promise<PackView> { return this.call(server, "POST", `/v1/computers/${operation.computer_id}/packs?wait=${waitSeconds}`, { operation, place }, readPackView, waitSeconds); }
+  packed(server: string, computer: string, operation: string, waitSeconds: number): Promise<PackView> { return this.call(server, "GET", `/v1/computers/${computer}/packs/${operation}?wait=${waitSeconds}`, undefined, readPackView, waitSeconds); }
   activity(server: string, computer: string): Promise<ComputerActivity> { return this.call(server, "GET", `/v1/computers/${computer}/activity`, undefined, readActivity); }
 }
 

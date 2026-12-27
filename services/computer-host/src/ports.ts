@@ -36,7 +36,9 @@ export interface CopiesPort {
    * stand still from before that until `release`, or until the machine stops. */
   take(target: Target, id: string, place: CopyPlace, options: { hold: boolean; signal: AbortSignal; begin: () => void }): Promise<{ digest: string }>;
   /** After a try that broke off it is called again, and starts by emptying what that one left. */
-  putBack(target: Target, copy: Pick<SavedCopyPin, "id" | "digest">, place: CopyPlace, signal: AbortSignal): Promise<void>;
+  putBack(target: Target, copy: Pick<SavedCopyPin, "id" | "digest">, place: CopyPlace, signal: AbortSignal, owner?: string): Promise<void>;
+  /** Keeps an archive that the host wrote itself in the same form, so that it can be put into a new computer. Resolves once it was read back. */
+  store(id: string, archive: AsyncIterable<Uint8Array>, place: CopyPlace, signal: AbortSignal): Promise<{ digest: string }>;
   /** Lets held programs go on. It must not fail because none is held. */
   release(target: Target): Promise<void>;
 }

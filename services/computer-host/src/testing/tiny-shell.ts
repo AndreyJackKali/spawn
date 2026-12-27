@@ -167,9 +167,25 @@ function copies(program: TinyProgram, [action, folder]: readonly string[], world
     const parts: Uint8Array[] = [];
     return program.onInput((part) => {
       if (part !== null) return void parts.push(part);
-      const text = Buffer.concat(parts).toString().replace(/\0+$/, "");
+      const all = Buffer.concat(parts), text = all.toString().replace(/\0+$/, "");
+      if (all.subarray(257, 262).toString() === "ustar") return untar(all, under, world), done(0);
       try { for (const { path, bytes, ...file } of JSON.parse(text)) world.files.set(under + path, { ...file, ...(bytes === undefined ? {} : { bytes: Buffer.from(bytes, "base64") }) }); done(0); } catch { done(4); }
     });
   }
   done(64);
+}
+
+/** As much of a real archive as the host writes. */
+function untar(all: Buffer, under: string, world: TinyWorld): void {
+  const field = (at: number, length: number) => all.subarray(at, at + length).toString().replace(/\0.*$/s, "");
+  for (let at = 0, name: string | null = null; all[at] !== undefined && all[at] !== 0;) {
+    const bytes = Number.parseInt(field(at + 124, 12), 8), type = field(at + 156, 1), content = all.subarray(at + 512, at + 512 + bytes);
+    if (type === "x") name = /^\d+ path=(.*)\n$/s.exec(content.toString())![1]!;
+    else {
+      const path = under + (name ?? field(at, 100)).replace(/^\.\//, "").replace(/\/$/, "");
+      world.files.set(path, type === "5" ? { type: "folder", modified_ms: 0 } : { type: "file", bytes: Uint8Array.from(content), modified_ms: 0 });
+      name = null;
+    }
+    at += 512 + Math.ceil(bytes / 512) * 512;
+  }
 }

@@ -22,6 +22,8 @@ export function dice(seed: number): () => number {
   return () => { state = (state + 0x6d2b79f5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
 }
 
+const PUBLISHED = `pub_${"1".repeat(24)}`, DIGEST = `sha256:${"1".repeat(64)}`;
+
 export class World {
   bench: HostBench;
   store: RoomComputerStore;
@@ -50,7 +52,7 @@ export class World {
   private last: string | null = null;
   private since = { wiped: false, restored: false, unsaved_restore: false, told_lost: false };
 
-  constructor(seed: number, wire: (host: ComputerHost, bench: HostBench) => void = () => {}) {
+  constructor(seed: number, wire: (host: ComputerHost, bench: HostBench) => void = () => {}, { clone = false } = {}) {
     this.roll = dice(seed);
     const pause = async () => { if (this.roll() < 0.25) for (let index = Math.floor(this.roll() * 6); index > 0; index--) await new Promise((resolve) => setImmediate(resolve)); };
     this.bench = new HostBench((server) => new (class extends MemoryProvider {
@@ -82,6 +84,7 @@ export class World {
         await this.bench.host.provider.files.remove(target, FILE);
         if (saved!.content !== null) await this.bench.host.provider.files.write(target, FILE, Buffer.from(saved!.content));
       },
+      store: () => assert.fail("nobody publishes here"),
       release: async (target) => { await pause(); this.mustRun(target); this.held.delete(nameOf(target.computer_id)); },
     };
     const { ports } = this.bench, { renew } = ports.agent, { open } = ports.gateway;
@@ -94,7 +97,9 @@ export class World {
       now: () => (this.bench.ms += 1),
       random: () => String(++this.serial).padStart(20, "0"),
     });
-    this.store.create({ room_id: ROOM, toolset: TOOLSET, size: "small", sites: ["github.com"], lease_generation: 1, powered: true, cloned_from: null });
+    this.store.create({ room_id: ROOM, toolset: TOOLSET, size: "small", sites: ["github.com"], lease_generation: 1, powered: true, cloned_from: clone ? { id: PUBLISHED, digest: DIGEST } : null });
+    // A clone has these from the start, also before anybody made its machine.
+    if (clone) { this.last = "published"; this.copies.set(PUBLISHED, { digest: DIGEST, content: this.last }); }
   }
   /** Answers get lost before and after the change. */
   private shake(bench: HostBench): void {
@@ -119,10 +124,10 @@ export class World {
   /** What the room would find if it were awake now. */
   private files(): string | null {
     const { record } = this, copy = (id: string | undefined) => (id === undefined ? null : this.copies.get(id)!.content);
-    if (record.server === null) return copy(record.saved_copy?.id);
+    if (record.server === null) return copy(record.saved_copy?.id ?? record.cloned_from?.id);
     if (this.bench.host.journal.computer(this.id)?.filled_generation === record.generation) return this.onDisk();
     const { workspace } = JSON.parse((this.db.prepare("SELECT body FROM room_computers_v1").get() as { body: string }).body) as { workspace: { from: string; saved_copy: { id: string } | null } };
-    return workspace.from === "keep" ? this.onDisk() : copy(workspace.saved_copy?.id);
+    return workspace.from === "keep" ? this.onDisk() : copy(workspace.saved_copy?.id ?? record.cloned_from?.id);
   }
   /** Whether a call for its files or programs would be let in now. */
   usable(): boolean {

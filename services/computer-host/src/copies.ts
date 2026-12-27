@@ -38,15 +38,33 @@ export class Copies implements CopiesPort {
   }
 
   async take(target: Target, id: string, place: CopyPlace, options: { hold: boolean; signal: AbortSignal; begin: () => void }): Promise<{ digest: string }> {
-    return this.turn(options.signal, async (signal) => {
+    return this.keep(place, options.signal, async (file, signal) => {
+      if (options.hold) await this.hold(target);
+      options.begin();
+      return this.pack(target, id, place, file, signal);
+    });
+  }
+
+  /** An archive that the host wrote itself, kept in the same form. */
+  store(id: string, archive: AsyncIterable<Uint8Array>, place: CopyPlace, signal: AbortSignal): Promise<{ digest: string }> {
+    return this.keep(place, signal, async (file, signal) => {
+      const packed = pipeline(Readable.from(until(signal, archive), { objectMode: false }), createGzip({ level: 6 }), () => {});
+      const { bytes, result } = measured(seal(packed, place.key, id));
+      let at = 0;
+      for await (const part of bytes) { await file.write(part, 0, part.byteLength, at); at += part.byteLength; }
+      return result();
+    });
+  }
+
+  /** Has it written to a file without a name, sends that, and reads it back. */
+  private keep(place: CopyPlace, given: AbortSignal, write: (file: FileHandle, signal: AbortSignal) => Promise<{ sha256: string; bytes: number }>): Promise<{ digest: string }> {
+    return this.turn(given, async (signal) => {
       // An object store wants to know the size first, and nobody does before it is packed.
       await mkdir(this.folder, { recursive: true, mode: 0o700 });
       const path = join(this.folder, `${randomBytes(12).toString("hex")}.copy`), file = await open(path, "wx+", 0o600);
       try {
         await unlink(path);
-        if (options.hold) await this.hold(target);
-        options.begin();
-        const packed = await this.pack(target, id, place, file, signal);
+        const packed = await write(file, signal);
         await this.transfer.put(place.put_address!, contents(file, packed.bytes), packed.bytes, signal);
         const back = measured(until(signal, this.transfer.get(place.get_address, packed.bytes, signal)));
         for await (const _ of back.bytes);
@@ -86,9 +104,9 @@ export class Copies implements CopiesPort {
     } finally { pipe.stop(); }
   }
 
-  async putBack(target: Target, copy: { id: string; digest: string }, place: CopyPlace, signal: AbortSignal): Promise<void> {
+  async putBack(target: Target, copy: { id: string; digest: string }, place: CopyPlace, signal: AbortSignal, owner?: string): Promise<void> {
     await this.turn(signal, async (signal) => {
-      const pipe = await this.provider.pipe(target, { words: ["sh", "-c", COPIES, "spawn-copies", "restore", WORKSPACE], user: "root" });
+      const pipe = await this.provider.pipe(target, { words: ["sh", "-c", COPIES, "spawn-copies", "restore", WORKSPACE, ...(owner === undefined ? [] : [owner])], user: "root" });
       try {
         const source = measured(until(signal, this.transfer.get(place.get_address, COMPUTER_LIMITS.savedCopyBytes, signal)));
         const files = pipeline(Readable.from(unseal(source.bytes, place.key, copy.id), { objectMode: false }), createGunzip(), () => {});

@@ -358,13 +358,13 @@ test("an error nobody thought of is tried again with pauses, and then given up",
   assert.equal((await done(b, id, 1, { wanted: "off", lease_generation: 2 })).seen, "off");
 });
 
-test("a workspace that was only half put back is not kept", async (t) => {
+for (const [what, first] of [["put back", { workspace: { from: "saved", saved_copy: saved } }], ["filled with published files", { cloned_from: { id: `pub_${"1".repeat(24)}`, digest: saved.digest } }]] as [string, Partial<DesiredComputer>][]) test(`a workspace that was only half ${what} is not kept`, async (t) => {
   const b = bench(t), id = newId("cmp");
   b.ports.fill = async (target) => { await b.host.provider.files.write(target, "/workspace/a.txt", Buffer.from("a")); throw new ProviderError("unreachable"); };
-  assert.equal((await done(b, id, 1, { workspace: { from: "saved", saved_copy: saved } })).operation?.state, "failed");
+  assert.equal((await done(b, id, 1, first)).operation?.state, "failed");
   assert.throws(() => b.host.accept("ensure", b.ensure(id, 2, KEEP)), refusal("COMPUTER_REQUEST_INVALID"));
   b.ports.fill = null;
-  assert.equal((await done(b, id, 2, { workspace: { from: "saved", saved_copy: saved } })).seen, "awake");
+  assert.equal((await done(b, id, 2, first)).seen, "awake");
   assert.equal((await done(b, id, 3, KEEP)).seen, "awake");
 });
 
@@ -554,6 +554,7 @@ test("a new machine is set up once, after it was opened, and a failure is tried 
 const STORIES: Record<string, { before: [number, Partial<DesiredComputer>][]; then: [number, Partial<DesiredComputer>]; seen: string }> = {
   make: { before: [], then: [1, {}], seen: "awake" },
   "make from a saved copy": { before: [], then: [1, { workspace: { from: "saved", saved_copy: saved } }], seen: "awake" },
+  "make a clone": { before: [], then: [1, { cloned_from: { id: `pub_${"1".repeat(24)}`, digest: saved.digest } }], seen: "awake" },
   sleep: { before: [[1, {}]], then: [1, { wanted: "asleep" }], seen: "asleep" },
   wake: { before: [[1, {}], [1, { wanted: "asleep" }]], then: [1, { lease_generation: 2 }], seen: "awake" },
   "turn off": { before: [[1, {}]], then: [1, { wanted: "off", lease_generation: 2 }], seen: "off" },
