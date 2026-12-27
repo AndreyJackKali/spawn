@@ -181,17 +181,17 @@ export class RoomComputerStore {
 
   /** What the scheduler has to know of every computer. Who owns a room is the caller's to add. */
   loads(): (Omit<ComputerLoad, "owner"> & { room_id: string })[] {
-    const open = new Map<string, { wakes: boolean; yields: boolean }>();
+    const open = new Map<string, { wakes: boolean; yields: boolean; stores: boolean }>();
     for (const op of this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE ${OPEN}`)) {
       const before = open.get(op.computer_id);
-      open.set(op.computer_id, { wakes: wakes(op) || (before?.wakes ?? false), yields: isForOthers(op) || (before?.yields ?? false) });
+      open.set(op.computer_id, { wakes: wakes(op) || (before?.wakes ?? false), yields: isForOthers(op) || (before?.yields ?? false), stores: isStore(op) || (before?.stores ?? false) });
     }
     return this.all<{ body: string }>("SELECT body FROM room_computers_v1 WHERE seen<>'removed' ORDER BY computer_id").map(({ body }) => {
       const row = parseRow(body), { record } = row, ops = open.get(row.computer_id), holds = isUp(record) || (ops?.wakes ?? false);
       // One that has a server, or that failed, waits only for as long as something is left to do for it.
       const waits = !holds && record.seen !== "unknown" && (ops !== undefined || (record.server === null && record.seen !== "failed"));
       return {
-        room_id: record.room_id, computer_id: row.computer_id, size: record.size, server: record.server, wanted: ops?.yields && record.wanted === "awake" ? "asleep" : record.wanted, seen: record.seen, powered: row.powered, holds_memory: holds, waits_ms: waits ? row.waits_ms : null,
+        room_id: record.room_id, computer_id: row.computer_id, size: record.size, server: record.server, wanted: ops?.stores && record.wanted !== "awake" ? "stored" : ops?.yields && record.wanted === "awake" ? "asleep" : record.wanted, seen: record.seen, powered: row.powered, holds_memory: holds, waits_ms: waits ? row.waits_ms : null,
         seen_ms: Date.parse(record.seen_at), last_used_ms: record.last_used_at === null ? null : Date.parse(record.last_used_at), commands_running: row.commands, stay_awake_until_ms: row.stay_until_ms, unsaved: isDirty(row), giving_way: row.giving_way,
       };
     });
@@ -852,7 +852,7 @@ export class RoomComputerStore {
   }
   private dropStores(computer: string): void {
     for (const op of this.all<OpRow>("SELECT * FROM room_computer_operations_v1 WHERE computer_id=? AND state='queued'", computer)) {
-      if ((JSON.parse(op.act) as ComputerAct).act === "store") this.finish(op, "dropped", new ComputerRefusal("COMPUTER_WAKING").toProblem());
+      if (isStore(op)) this.finish(op, "dropped", new ComputerRefusal("COMPUTER_WAKING").toProblem());
     }
   }
   private openCount(computer: string): number {
@@ -918,6 +918,7 @@ const isDirty = (row: ComputerRow) =>
 const isUp = ({ seen, last_known }: ComputerRecord) => ["awake", "preparing"].includes(last_known?.seen ?? seen);
 /** Whether an operation that was sent makes a computer awake. */
 const wakes = (op: OpRow) => op.state === "sent" && op.kind === "ensure" && (JSON.parse(op.wire!) as ComputerOperation<DesiredComputer>).input.wanted === "awake";
+const isStore = (op: OpRow) => (JSON.parse(op.act) as ComputerAct).act === "store";
 const isForOthers = (op: OpRow) => { const act = JSON.parse(op.act) as ComputerAct; return act.act === "rest" && act.for_others; };
 /** Only an awake machine can be read, so only there can a save be taken. */
 const canSave = (row: ComputerRow) => row.record.seen === "awake" && isDirty(row);

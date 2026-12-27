@@ -311,12 +311,19 @@ test("a host that closes waits for no command, whatever it was doing with it", a
     let go = () => {};
     const gate = new Promise<void>((resolve) => { go = resolve; });
     const b = open(t, starting(async (start) => { const stream = await start(); if (when === "starting") { await gate; return stream; } await stream.leave(); throw new ProviderError("unclear"); }), { againMs: [60_000] });
-    const id = await awake(b), operation = command(b, id, ["sh", "-c", "echo start; sleep 0.1; echo finish"]);
+    // It ends long after this test, so a host that is back can't have waited for it.
+    const id = await awake(b), operation = command(b, id, ["sh", "-c", "echo start; sleep 600; echo finish"]);
     await b.commands.start(operation); await nap(10);
-    const from = performance.now(), again = b.restart();
-    await nap(5); go(); await again;
-    assert.ok(performance.now() - from < 90, when);
-    assert.equal(text(await finished(b, id, operation.input.command_id)), "start\nfinish\n", when);
+    const again = b.restart().then(() => "back");
+    await nap(5); go();
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve("it waits"), 20_000); });
+    assert.equal(await Promise.race([again, late]), "back", when);
+    clearTimeout(timer!);
+    assert.deepEqual(programs(b).map((program) => program.end), [null], when);
+    b.commands.stop(id, operation.input.command_id);
+    const { state } = await finished(b, id, operation.input.command_id);
+    assert.deepEqual([state, text(b.commands.read(id, operation.input.command_id))], ["stopped", "start\n"], when);
   }
 });
 

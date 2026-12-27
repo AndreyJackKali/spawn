@@ -115,7 +115,13 @@ test("what nobody used for two weeks is stored, and more when the pool fills up"
   const all = [...young, unsaved, wanted, old, off];
   assert.deepEqual(plan(NOW, all, [server()]).store.map((one) => [one.computer_id, one.why]), [[off.computer_id, "unused"], [old.computer_id, "unused"]]);
   const short = plan(NOW, all, [server({ pool_used_bytes: 290 * GIB })]).store;
-  assert.deepEqual(short.filter((one) => one.why === "space").map((one) => one.computer_id), ids(young.slice(-SCHEDULE.storeAtOnce).reverse()));
+  assert.deepEqual(short.filter((one) => one.why === "space").map((one) => one.computer_id), ids(young.slice(-(SCHEDULE.storeAtOnce - 2)).reverse()), "the two that nobody used make space as well");
+  // It takes a while until a server has let go of anything. Until then no more are sent after them.
+  const slow = many(60, (index) => asleep({ last_used_ms: NOW - (index + 1) * HOUR, seen_ms: NOW - (index + 1) * HOUR }));
+  for (let round = 0; round < 12; round++) for (const { computer_id } of plan(NOW + round * 5 * SECOND, slow, [server({ pool_used_bytes: 281 * GIB })]).store) slow.find((one) => one.computer_id === computer_id).wanted = "stored";
+  assert.equal(slow.filter((one) => one.wanted === "stored").length, SCHEDULE.storeAtOnce);
+  for (const one of slow.filter((one) => one.wanted === "stored").slice(0, 2)) Object.assign(one, { seen: "stored", server: null });
+  assert.equal(plan(NOW + MINUTE, slow, [server({ pool_used_bytes: 281 * GIB })]).store.length, 2);
   assert.deepEqual(plan(NOW, all, [server({ pool_used_bytes: 290 * GIB, answers: false })]).store, []);
   assert.deepEqual(plan(NOW, [], [server({ pool_used_bytes: 385 * GIB })]).alerts, [{ server: "srv_one", why: "pool" }]);
 });

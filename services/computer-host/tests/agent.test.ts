@@ -61,7 +61,8 @@ test("host keys that a template brought are made anew", linux, async (t) => {
 });
 
 test("the tool set's programs are ended and started anew, and one that doesn't run is told", linux, async (t) => {
-  const machine = new FolderMachine(t), agent = new RoomAgent(machine.provider()), name = `spawn-test-${process.pid}`, program = join(machine.root, name), start = join(machine.root, "usr/local/lib/spawn/start", name);
+  const machine = new FolderMachine(t), agent = new RoomAgent(machine.provider()), name = `st-${process.pid}`, program = join(machine.root, name), start = join(machine.root, "usr/local/lib/spawn/start", name);
+  // The name is short, because Linux keeps 15 characters of it, and another run of this test beside this one has to have another.
   // A shell, since what stands for one of several small tools looks at its own name.
   copyFileSync("/bin/sh", program);
   writeFileSync(start, `#!/bin/sh\necho $$ >> ${machine.root}/started\nexec ${program} -c 'while :; do sleep 1; done'\n`, { mode: 0o755 });

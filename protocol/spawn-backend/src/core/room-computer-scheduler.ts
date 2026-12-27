@@ -22,7 +22,7 @@ export const SCHEDULE = Object.freeze({
   poolAlertAt: 0.95,
   /** What a new machine may write to the pool soon after it was made. */
   makeBytes: 2 * GIB,
-  /** How many are stored for space in one plan on one server. The next plan sees what that gave. */
+  /** How many are on their way to be stored for space on one server at the same time. Only when they are gone does anybody see what that gave. */
   storeAtOnce: 5,
   /** When others wait, an idle computer goes to sleep after this instead of `idleSeconds`. */
   shortIdleSeconds: 60,
@@ -205,9 +205,9 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
     const room = rooms.get(name);
     if (!room?.server.answers) continue;
     const old = all.filter(storable).sort((a, b) => usedAt(a) - usedAt(b) || (a.computer_id < b.computer_id ? -1 : 1));
-    let count = 0;
+    let count = all.filter((one) => one.wanted === "stored" && one.seen !== "stored").length;
     for (const one of old) {
-      if (now - usedAt(one) >= COMPUTER_LIMITS.storeAfterSeconds * 1000) out.store.push({ computer_id: one.computer_id, why: "unused" });
+      if (now - usedAt(one) >= COMPUTER_LIMITS.storeAfterSeconds * 1000) { out.store.push({ computer_id: one.computer_id, why: "unused" }); count++; }
       else if (room.pool >= rules.poolStoreAt * room.server.pool_bytes && count < rules.storeAtOnce) { out.store.push({ computer_id: one.computer_id, why: "space" }); count++; } else break;
     }
   }
