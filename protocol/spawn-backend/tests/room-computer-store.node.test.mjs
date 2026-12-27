@@ -696,3 +696,31 @@ test("a copy whose answer was lost still counts after a reset, and not after a r
     assert.equal(bench.store.get("room_1").saved_copy?.id, act.act === "reset" ? copy.id : act.saved_copy.id, act.act);
   }
 });
+
+test("a refusal takes everything back, however it was said, and the owner's newer sites stay", (t) => {
+  const act = { act: "change_toolset", toolset: { ...toolset, id: "other" }, size: "large", sites: ["example.com"] };
+  for (const how of ["report", "answer", "newer sites"]) {
+    const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+    const before = bench.store.rules("room_1"), { op_id } = bench.store.ask("room_1", "act", act, 1), [due] = bench.store.take();
+    if (how === "newer sites") bench.store.ask("room_1", "rules", { act: "set_rules", rules: { sites: ["github.com", "docs.example"], keys: [] } }, 1);
+    if (how === "answer") bench.store.refused(op_id, "COMPUTER_SAVE_FAILED"); else hears(bench, host, due, { operation: { op_id, state: "refused", problem: noCopy } });
+    assert.deepEqual([bench.store.get("room_1").generation, bench.store.get("room_1").toolset.id], [1, "base"], how);
+    assert.deepEqual(bench.store.rules("room_1").sites, how === "newer sites" ? ["github.com", "docs.example"] : before.sites, how);
+  }
+});
+
+test("a store never says that unsaved changes may go", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+  bench.store.ask("room_1", "store", { act: "store" }, 1);
+  assert.equal(bench.store.take()[0].operation.input.lose_unsaved, false);
+});
+
+test("whoever wanted it awake last gets that, also when the machine went before it could be asked", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+  bench.store.ask("room_1", "restart", { act: "restart" }, 1); const [first] = bench.store.take();
+  bench.store.ask("room_1", "sleep", { act: "sleep" }, 1); bench.store.ask("room_1", "wake", { act: "wake" }, 1);
+  const problem = faultProblem("COMPUTER_LOST");
+  hears(bench, host, first, { seen: "none", problem, operation: { op_id: first.operation.op_id, state: "failed", problem } });
+  assert.equal(bench.store.get("room_1").wanted, "awake");
+  bench.store.place("room_1", host.server);
+});

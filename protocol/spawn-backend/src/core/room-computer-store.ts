@@ -80,7 +80,7 @@ interface ComputerRow {
   /** The generation whose workspace these files began in. Every later one kept them. */
   files_since: number;
   /** What the record said before an act that a host can still refuse because of changes that nobody saved. */
-  undo: { generation: number; row: string } | null;
+  undo: { generation: number; row: string; /** The sites that came with the act. */ sites: string[] | null } | null;
   /** The newest generation that was ever sent, and where its files were to come from. After an act was taken
    * back it is above the record's own, and a slow message can still bring it to the host. */
   highest: { generation: number; workspace: DesiredComputer["workspace"] };
@@ -300,6 +300,7 @@ export class RoomComputerStore {
   private onPaper(row: ComputerRow, act: ComputerAct | { act: "reconcile" }): void {
     const { record } = row;
     if (act.act === "sleep") record.wanted = "off";
+    if ((act.act === "wake" || act.act === "restart") && row.powered) record.wanted = "awake";
     if (act.act === "restore") record.saved_copy = act.saved_copy;
     if (act.act === "set_rules") row.rules = act.rules;
     this.begin(row, act);
@@ -447,7 +448,8 @@ export class RoomComputerStore {
       const act = JSON.parse(op.act) as ComputerAct | { act: "reconcile" };
       const before = act.act === "reset" || act.act === "change_toolset" || ((act.act === "restore" || act.act === "remove") && !act.without_saving) ? printRow({ ...row, undo: null }) : null;
       const { restart } = this.begin(row, act);
-      if (before !== null) row.undo ??= { generation: row.record.generation, row: before };
+      if (before !== null) row.undo ??= { generation: row.record.generation, row: before, sites: null };
+      if (row.undo !== null && act.act === "change_toolset") row.undo.sites = act.sites;
       wire = makeOperation("ensure", { op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, expires_at: iso(now + OPERATION_LIFE_MS), input: this.desired(row, restart) });
       readEnsure(wire);
       this.save(row);
@@ -475,7 +477,7 @@ export class RoomComputerStore {
     const { record } = row;
     return {
       wanted: record.wanted, restart, lease_generation: record.lease_generation, toolset: record.toolset, size: record.size, rules: row.rules,
-      workspace: row.workspace, cloned_from: row.workspace.from === "empty" ? record.cloned_from : null, lose_unsaved: row.lose_unsaved,
+      workspace: row.workspace, cloned_from: row.workspace.from === "empty" ? record.cloned_from : null, lose_unsaved: row.lose_unsaved && record.wanted !== "stored",
     };
   }
 
@@ -555,6 +557,7 @@ export class RoomComputerStore {
       this.finish(op, "refused", refusal.toProblem());
       const row = this.row(op.computer_id)!;
       row.failures += 1;
+      if (refusal.code === "COMPUTER_SAVE_FAILED") this.undo(row, op);
       this.save(row);
     });
   }
@@ -567,9 +570,14 @@ export class RoomComputerStore {
     if (state === "done" && op.kind === "ensure" && op.wire !== null && (JSON.parse(op.wire) as ComputerOperation<DesiredComputer>).input.restart) row.must_restart = false;
     this.finish(op, state, problem);
     // Something was written after the copy was taken. The host did nothing, so the computer is what it was.
-    if (state === "refused" && problem?.code === "COMPUTER_SAVE_FAILED" && op.kind === "ensure" && row.undo !== null) { this.takeBack(row, parseRow(row.undo.row)); row.undo = null; }
+    if (state === "refused" && problem?.code === "COMPUTER_SAVE_FAILED") this.undo(row, op);
   }
-  private takeBack(row: ComputerRow, before: ComputerRow): void {
+  private undo(row: ComputerRow, op: OpRow): void {
+    if (op.kind !== "ensure" || row.undo === null) return;
+    const before = parseRow(row.undo.row), { sites } = row.undo;
+    row.undo = null;
+    // The sites came with the other tool set. What the owner chose since then stays.
+    if (sites !== null && canonical(row.rules.sites) === canonical(sites)) row.rules = { ...row.rules, sites: before.rules.sites };
     Object.assign(row.record, { generation: before.record.generation, saved_copy: before.record.saved_copy, toolset: before.record.toolset, size: before.record.size, wanted: row.record.wanted === "removed" ? before.record.wanted : row.record.wanted });
     Object.assign(row, { workspace: before.workspace, filled: before.filled, placed: before.placed, opened_lease: before.opened_lease, changed_ms: before.changed_ms, lose_unsaved: before.lose_unsaved, files_since: before.files_since });
     if (!row.powered && row.record.wanted === "awake") row.record.wanted = "off";
