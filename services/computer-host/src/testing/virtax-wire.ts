@@ -132,6 +132,8 @@ export async function wireBench(): Promise<Bench> {
     get(_, key) {
       const value = thing[key], path = name ? `${name}.${String(key)}` : String(key);
       if (typeof value === "function") return !CHANGES.test(path) ? value.bind(thing) : async (...given: any[]) => {
+        // A command without a name only looks something up here, so it is no change that a test would cut off.
+        if (path === "machine.spawn" && given[2]?.as === undefined) return value.apply(thing, given);
         between("before");
         if (full && PLACES.has(path)) throw new FakeError("exhausted", "no-room");
         const answer = await value.apply(thing, given);
@@ -159,6 +161,10 @@ export async function wireBench(): Promise<Bench> {
       return () => lost;
     },
     pass: (by) => { ms += by; },
+    async spareBootDisk(computer) {
+      const [boot] = await real.disk.list({ labels: { "spawn.computer": computer, "spawn.part": "boot" }, frozen: false });
+      await real.disk.create({ size: 1024 ** 3, labels: { ...boot!.labels } });
+    },
     fill: async () => { full = true; },
     close: async () => { await real.close(); await plane.close(); },
   };

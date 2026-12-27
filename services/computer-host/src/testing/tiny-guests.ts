@@ -21,7 +21,7 @@ export class TinyGuests {
 
   private guest(machine: string) {
     let guest = this.guests.get(machine);
-    if (!guest) this.guests.set(machine, (guest = { memory: {}, boot: `boot-${++this.boots}`, programs: new Map() }));
+    if (!guest) this.guests.set(machine, (guest = { memory: {}, boot: `00000000-0000-4000-8000-${String(++this.boots).padStart(12, "0")}`, programs: new Map() }));
     return guest;
   }
   /** Its memory is gone, as after a stop or when it is removed. */

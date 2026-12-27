@@ -30,6 +30,10 @@ export function virtaxBench(make: (server: FakeVirtax, now: () => number) => Com
       return () => lost;
     },
     pass: (by) => { ms += by; },
+    async spareBootDisk(computer) {
+      const own = [...server.disks.values()].find((disk) => !disk.frozen && disk.labels?.["spawn.computer"] === computer && disk.labels["spawn.part"] === "boot")!;
+      await server.client().disk.create({ size: 1, labels: { ...own.labels } });
+    },
     fill: async () => { server.memory = 0; },
     close: async () => {},
   };

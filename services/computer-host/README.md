@@ -7,7 +7,8 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | Part | File | State |
 | --- | --- | --- |
 | What every provider must do | [`src/provider.ts`](src/provider.ts) | Written |
-| The suite that a provider has to pass | [`src/conformance.ts`](src/conformance.ts) | 18 cases. It fails on each of 12 deliberately broken providers |
+| The suite that a provider has to pass | [`src/conformance.ts`](src/conformance.ts) | It also fails on each of a set of deliberately broken providers |
+| What a clean-up may take, the same for every provider | [`src/sweep.ts`](src/sweep.ts) | Part of the suite |
 | A provider for tests, kept in memory | [`src/providers/memory.ts`](src/providers/memory.ts) | Passes. It isolates nothing and runs no real program |
 | The provider for virtax | [`src/providers/virtax.ts`](src/providers/virtax.ts) | Passes on a small fake of ours and on virtax's own test control plane, over gRPC. Never run on a real server |
 | The host: takes operations, carries them out, picks them up after a crash | [`src/host.ts`](src/host.ts), [`src/journal.ts`](src/journal.ts) | Passes with the in-memory provider |

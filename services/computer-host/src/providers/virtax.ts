@@ -4,6 +4,7 @@ import {
   ProviderError, isFault, type CommandEnd, type CommandSpec, type CommandStream, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFault, type ProviderFiles,
   type Target, type TemplateSpec, type TemplateView,
 } from "../provider.ts";
+import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
 
 /** Runs computers on virtax. This is the only file that knows virtax.
  *
@@ -38,6 +39,8 @@ export interface VirtaxOptions {
 
 const L = {
   computer: "spawn.computer", generation: "spawn.generation", op: "spawn.op", part: "spawn.part", made: "spawn.made",
+  /** On a workspace that a computer was given. Only such a one can hold files. */
+  used: "spawn.used",
   toolset: "spawn.toolset", toolsetId: "spawn.toolset-id", toolsetVersion: "spawn.toolset-version", size: "spawn.size", build: "spawn.virtax",
 } as const;
 type Part = "machine" | "network" | "boot" | "workspace" | "point" | "template-boot";
@@ -72,6 +75,7 @@ export class VirtaxProvider implements ComputerProvider {
   private tested: readonly string[];
   private now: () => number;
   private waitMs: number;
+  private turns = new Turns();
 
   constructor(client: VirtaxClient, options: VirtaxOptions = {}) {
     this.client = client;
@@ -124,6 +128,7 @@ export class VirtaxProvider implements ComputerProvider {
     const neighbours = nets[0] ? await say(this.client.machine.list({ network: nets[0].network })) : [];
     const workspace = machine.devices.find((device) => device.kind === "block" && device.name === "workspace");
     const wanted = COMPUTER_SIZES[size];
+    const own = workspace?.kind === "block" && workspace.mountAt === WORKSPACE && (await this.disks(labelOf(machine, L.computer), "workspace")).some((disk) => disk.id === workspace.disk);
     return {
       computer_id: labelOf(machine, L.computer), generation: generationOf(machine),
       state: machine.phase !== machine.wanted ? "moving" : machine.phase === "running" ? "running" : machine.phase === "hibernated" ? "asleep" : machine.phase === "stopped" ? "stopped" : "moving",
@@ -132,7 +137,7 @@ export class VirtaxProvider implements ComputerProvider {
         networks: nets.length, shares_network: neighbours.length > 1,
         // Anything but a plain "nothing" counts as something: what no rule matches is allowed.
         may_reach: nets.every((net) => net.egress === false) ? "nothing" : "something",
-        workspace_attached: workspace?.kind === "block" && workspace.mountAt === WORKSPACE,
+        workspace_attached: own,
         sized: wanted !== undefined && machine.cpus === wanted.cpus && machine.memory === wanted.memory,
       },
       boot: machine.phase === "running" ? await this.boot(machine) : null,
@@ -141,19 +146,38 @@ export class VirtaxProvider implements ComputerProvider {
   /** Linux makes a new one at each start. Machines from one point share it, so the machine's own id goes with it. */
   private async boot(machine: OciMachine): Promise<string | null> {
     try {
-      const { code, output } = await this.client.machine.exec(machine.id, ["cat", "/proc/sys/kernel/random/boot_id"], { user: "root", signal: AbortSignal.timeout(5_000) });
-      return code === 0 ? `${machine.id}:${Buffer.from(output).toString().trim()}` : null;
+      const { code, text } = await this.ask(machine, ["cat", "/proc/sys/kernel/random/boot_id"], 5_000);
+      // Whatever answers runs inside the machine, so only what looks like an id counts as one.
+      return code === 0 && /^[0-9a-f-]{36}\n?$/.test(text) ? `${machine.id}:${text.trim()}` : null;
     } catch { return null; }
+  }
+
+  /** Runs a short command as root and takes no more of its answer than one needs.
+   * virtax's own `exec` would gather whatever a machine cares to send. */
+  private async ask(machine: OciMachine, words: string[], ms: number): Promise<{ code: number; text: string }> {
+    const process = await say(this.client.machine.spawn(machine.id, [...PLAIN, ...words], { user: "root", signal: AbortSignal.timeout(ms) }));
+    process.exit.catch(() => {});
+    try {
+      let text = "";
+      for await (const part of process.output) {
+        text += Buffer.from(part).toString();
+        if (text.length > 4_096) throw new ProviderError("unreachable", `${words[0]} said too much`);
+      }
+      const end = await process.exit;
+      return { code: "code" in end ? end.code : 128, text };
+    } catch (error) { throw translated(error); } finally { await process.close().catch(() => {}); }
   }
 
   /* ----------------------------------------------------- making things -- */
 
   private signal(): AbortSignal { return AbortSignal.timeout(this.waitMs); }
 
-  async ensure(spec: MachineSpec, op: string): Promise<MachineView> {
-    const machine = await this.make(spec, op, true);
-    await this.clean(spec, (generation) => generation < spec.generation);
-    return this.view(machine);
+  ensure(spec: MachineSpec, op: string): Promise<MachineView> {
+    return this.turns.take(spec.computer_id, async () => {
+      const machine = await this.make(spec, op, true);
+      await this.clean(spec, (generation) => generation < spec.generation);
+      return this.view(machine);
+    });
   }
 
   private async make(spec: MachineSpec, op: string, withWorkspace: boolean): Promise<OciMachine> {
@@ -210,7 +234,9 @@ export class VirtaxProvider implements ComputerProvider {
     const { client } = this;
     let attached = machine.devices.find((device) => device.kind === "block" && device.name === "workspace");
     if (!attached) {
-      const disks = (await this.disks(spec.computer_id, "workspace")).sort((a, b) => generationOf(b) - generationOf(a));
+      // One that a late answer left can look like the right one. The one that was used before is.
+      const used = (disk: Disk) => (labelOf(disk, L.used) ? 1 : 0);
+      const disks = (await this.disks(spec.computer_id, "workspace")).sort((a, b) => generationOf(b) - generationOf(a) || used(b) - used(a));
       let disk = disks.find((one) => generationOf(one) === spec.generation || spec.workspace === "keep");
       if (!disk) {
         if (spec.workspace === "keep") throw new ProviderError("refused", "there is no workspace to keep");
@@ -218,7 +244,7 @@ export class VirtaxProvider implements ComputerProvider {
       }
       disk = await say(client.waitForReady(disk, { signal: this.signal() }));
       // Its new generation comes first, so that a sweep never takes a disk that is about to be used.
-      if (generationOf(disk) !== spec.generation) await say(client.disk.update(disk, { labels: { ...disk.labels, [L.generation]: String(spec.generation) } }));
+      if (generationOf(disk) !== spec.generation || !used(disk)) await say(client.disk.update(disk, { labels: { ...disk.labels, [L.generation]: String(spec.generation), [L.used]: "yes" } }));
       machine = await letGo(() => client.machine.addDevice(machine.id, client.machine.device.block({ name: "workspace", disk: disk!, mountAt: WORKSPACE }))) as OciMachine;
       attached = machine.devices.find((device) => device.kind === "block" && device.name === "workspace");
     }
@@ -227,8 +253,8 @@ export class VirtaxProvider implements ComputerProvider {
     return machine;
   }
   private async inside(machine: OciMachine, words: string[]): Promise<void> {
-    const { code, errors } = await say(this.client.machine.exec(machine.id, words, { user: "root", signal: AbortSignal.timeout(30_000) }));
-    if (code !== 0) throw new ProviderError("unreachable", `${words[0]} ended with ${code}: ${Buffer.from(errors).toString().slice(0, 200)}`);
+    const { code, text } = await this.ask(machine, words, 30_000);
+    if (code !== 0) throw new ProviderError("unreachable", `${words[0]} ended with ${code}: ${text.slice(0, 200)}`);
   }
 
   private async toPhase(machine: OciMachine, phase: "running" | "stopped" | "hibernated", force = false): Promise<OciMachine> {
@@ -275,13 +301,15 @@ export class VirtaxProvider implements ComputerProvider {
     if (machine.wanted !== "hibernated") await this.toPhase(machine, "stopped", true);
     await gone(this.client.machine.remove(machine.id));
   }
-  async discard(target: Target, _op: string): Promise<void> {
+  discard(target: Target, _op: string): Promise<void> { return this.turns.take(target.computer_id, () => this.throwAway(target)); }
+  private async throwAway(target: Target): Promise<void> {
     const machines = await this.machines(target.computer_id);
     if (machines[0] && generationOf(machines[0]) !== target.generation) throw new ProviderError("stale");
     for (const machine of machines) await this.removeMachine(machine);
     await this.clean(target, (generation) => generation === target.generation, ["boot"]);
   }
-  async remove(target: Target, _op: string): Promise<void> {
+  remove(target: Target, _op: string): Promise<void> { return this.turns.take(target.computer_id, () => this.takeAway(target)); }
+  private async takeAway(target: Target): Promise<void> {
     const machines = await this.machines(target.computer_id);
     if (machines[0] && generationOf(machines[0]) > target.generation) throw new ProviderError("stale");
     for (const machine of machines) await this.removeMachine(machine);
@@ -308,10 +336,11 @@ export class VirtaxProvider implements ComputerProvider {
   }
   async buildTemplate(spec: TemplateSpec, op: string, check: (target: Target) => Promise<void>): Promise<TemplateView> {
     const kept = await this.template(spec.toolset);
-    if (kept) return kept;
     const target: Target = { computer_id: `cmp_template${spec.toolset.digest.slice(7, 31)}`, generation: 1 };
-    // What an earlier try left could be half built.
+    // What an earlier try left could be half built. An answer can also have been lost after the point was ready.
     await this.remove(target, op);
+    if (kept) return kept;
+    await this.dropUnready(spec.toolset);
     try {
       const machine = await this.makeTemplateMachine({ ...target, ...spec, workspace: "empty", workspace_bytes: 0 }, op);
       await check(target);
@@ -319,11 +348,21 @@ export class VirtaxProvider implements ComputerProvider {
       const labels = this.labels(target, op, "point", { [L.toolset]: spec.toolset.digest, [L.toolsetId]: spec.toolset.id, [L.toolsetVersion]: String(spec.toolset.version), [L.build]: version });
       const point: Point = await say(this.client.machine.capture(machine, { name: `${spec.toolset.id}-${spec.toolset.version}`, labels }));
       // The machine has to run until all of the point is kept.
-      try { await say(this.client.waitForReady(point, { signal: this.signal() })); } catch (error) { await gone(this.client.point.remove(point.id)).catch(() => {}); throw error; }
+      await say(this.client.waitForReady(point, { signal: this.signal() }));
       return { toolset: spec.toolset, ready: true, provider_version: version };
+    } catch (error) {
+      // Looked up and not remembered, since the answer that would have named it can be what was lost.
+      await this.dropUnready(spec.toolset).catch(() => {});
+      throw error;
     } finally {
       await this.remove(target, op);
     }
+  }
+  /** Takes away points that can't become a template any more: whoever built them is gone or gave up. */
+  private async dropUnready(toolset: ToolsetPin): Promise<void> {
+    const { version } = await this.version();
+    const points = await say(this.client.point.list({ labels: { [L.part]: "point", [L.toolset]: toolset.digest, [L.build]: version } }));
+    for (const point of points) if (!point.ready || point.failed || point.doubtful) await gone(this.client.point.remove(point.id));
   }
   private async makeTemplateMachine(spec: MachineSpec, op: string): Promise<OciMachine> {
     const { client } = this;
@@ -352,18 +391,29 @@ export class VirtaxProvider implements ComputerProvider {
     return views.sort((a, b) => (a.computer_id < b.computer_id ? -1 : 1));
   }
 
-  async sweep(keep: { computer_id: string; generation: number }[], olderThanMs: number): Promise<number> {
-    const kept = new Map(keep.map((one) => [one.computer_id, one.generation])), before = this.now() - olderThanMs;
-    // Without both labels it isn't ours, or nobody can say how old it is. It stays.
-    const stray = (thing: Labelled) => {
-      const computer = labelOf(thing, L.computer), made = Number(labelOf(thing, L.made));
-      return computer !== "" && made > 0 && made < before && kept.get(computer) !== generationOf(thing) && labelOf(thing, L.part) !== "point";
-    };
+  async sweep(keep: SweepRule, olderThanMs: number): Promise<number> {
+    const { client } = this, machines = (await say(client.machine.list())) as OciMachine[], disks = await say(client.disk.list({ frozen: false })), networks = await say(client.network.list());
+    // Without all of these labels it isn't ours, or nobody can say how old it is. It stays, and so does what it uses.
+    const thing = (one: Labelled, kind: Thing["kind"]): Thing | null => (labelOf(one, L.computer) !== "" && generationOf(one) > 0 && Number(labelOf(one, L.made)) > 0
+      ? { id: one.id, kind, computer_id: labelOf(one, L.computer), generation: generationOf(one), made_ms: Number(labelOf(one, L.made)), worked_in: labelOf(one, L.used) !== "" } : null);
+    const things: Thing[] = [], elsewhere = new Set<string>();
+    for (const machine of machines) {
+      const own = thing(machine, "machine"), uses = machine.devices.flatMap((device): string[] => (device.kind === "block" ? [device.disk] : device.kind === "net" ? [device.network] : []));
+      if (own) things.push({ ...own, uses }); else uses.forEach((id) => elsewhere.add(id));
+    }
+    for (const disk of disks) { const part = labelOf(disk, L.part), own = part === "boot" || part === "workspace" ? thing(disk, part) : null; if (own) things.push(own); }
+    for (const network of networks) { const own = thing(network, "network"); if (own) things.push(own); }
+
+    const asked = new Map(things.map(({ computer_id }) => [computer_id, keep(computer_id)]));
+    const find = <T extends { readonly id: string }>(all: readonly T[], id: string) => all.find((one) => one.id === id)!;
     let count = 0;
-    for (const machine of ((await say(this.client.machine.list())) as OciMachine[]).filter(stray)) { await this.removeMachine(machine); count++; }
-    const used = new Set(((await say(this.client.machine.list())) as OciMachine[]).flatMap((machine) => machine.devices.map((device) => (device.kind === "block" ? device.disk : device.network) as string)));
-    for (const disk of (await say(this.client.disk.list({ frozen: false }))).filter((one) => stray(one) && !used.has(one.id))) { await gone(letGo(() => this.client.disk.remove(disk))); count++; }
-    for (const network of (await say(this.client.network.list())).filter((one) => stray(one) && !used.has(one.id))) { await gone(this.client.network.remove(network)); count++; }
+    for (const { id, kind, computer_id } of strays(things, (computer) => asked.get(computer)!, this.now() - olderThanMs)) {
+      if (elsewhere.has(id) || keep(computer_id) !== asked.get(computer_id)) continue;
+      if (kind === "machine") await this.removeMachine(find(machines, id));
+      else if (kind === "network") await gone(client.network.remove(find(networks, id)));
+      else await gone(letGo(() => client.disk.remove(find(disks, id))));
+      count++;
+    }
     return count;
   }
 
@@ -465,24 +515,25 @@ const entry = (one: { name: string; type: string; size: number; modified: Date }
 });
 
 function streamOf(process: Process): CommandStream {
-  let left = false;
+  let left = false, wake = () => {}, go = () => {};
+  const gone = new Promise<void>((resolve) => { go = resolve; });
   async function* read(): AsyncGenerator<Uint8Array> {
-    const parts = process.output[Symbol.asyncIterator](), over = Symbol();
+    const parts = process.output[Symbol.asyncIterator]();
     try {
-      for (;;) {
-        const next = await Promise.race([parts.next(), gone.then(() => over)]);
-        if (typeof next === "symbol" || next.done) return;
+      while (!left) {
+        // Each wait can be ended by itself. Racing them all against one promise that
+        // lasts as long as the command would keep everything it ever wrote.
+        const next = await new Promise<IteratorResult<Uint8Array> | null>((resolve, reject) => { wake = () => resolve(null); parts.next().then(resolve, reject); });
+        if (next === null || next.done) return;
         yield next.value;
       }
     } catch (error) { if (!left) throw new ProviderError("lost", codeOf(error)); }
   }
-  let go = () => {};
-  const gone = new Promise<void>((resolve) => { go = resolve; });
   const ended = Promise.race([process.exit, gone.then(() => ({ taken: true }) as const)]).then((exit): CommandEnd => {
     // The SDK says this when the call ended without a word about the command.
     if ("signal" in exit && exit.signal === "lost") throw new ProviderError("lost");
     return exit;
-  }, (error: unknown) => { throw new ProviderError("lost", codeOf(error)); });
+  }, (error: unknown): CommandEnd => { if (left) return { taken: true }; throw new ProviderError("lost", codeOf(error)); });
   ended.catch(() => {});
   return {
     output: read(), ended, missed: () => process.missed(),
@@ -492,6 +543,6 @@ function streamOf(process: Process): CommandStream {
       kill.unref();
       process.exit.catch(() => {}).finally(() => clearTimeout(kill));
     },
-    async leave() { left = true; go(); process.exit.catch(() => {}); await process.close().catch(() => {}); },
+    async leave() { left = true; wake(); go(); process.exit.catch(() => {}); await process.close().catch(() => {}); },
   };
 }

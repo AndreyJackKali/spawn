@@ -222,13 +222,18 @@ export class FakeVirtax {
           while (!program.end) await new Promise<void>((resolve) => program.onChange(resolve));
           return { code: "code" in program.end ? program.end.code : 128, output: program.since(0), errors: new Uint8Array() };
         },
-        spawn: (ref: string, words: readonly string[], options: { cwd?: string; user?: string; env?: Record<string, string>; as?: string; keep?: boolean }) => fake.change("machine.spawn", () => {
-          const { machine, files } = fake.inside(ref);
-          if (options.as !== undefined && fake.guests.kept(machine.id, options.as)) throw new FakeError("conflict", "exec-name-taken");
-          // Unless it is told to keep it, virtax ends a command whose caller goes away, and nobody can join it.
-          fake.guests.run(machine.id, files, { words, cwd: options.cwd ?? "/", user: options.user ?? "root", env: options.env ?? {}, as: options.keep ? options.as : undefined });
-          return { machine: machine.id, as: options.as! };
-        }).then(({ machine, as }) => processOf(fake.guests.kept(machine, as)!, 0)),
+        spawn: async (ref: string, words: readonly string[], options: { cwd?: string; user?: string; env?: Record<string, string>; as?: string; keep?: boolean }) => {
+          const run = () => {
+            const { machine, files } = fake.inside(ref);
+            if (options.as !== undefined && fake.guests.kept(machine.id, options.as)) throw new FakeError("conflict", "exec-name-taken");
+            // Unless it is told to keep it, virtax ends a command whose caller goes away, and nobody can join it.
+            return fake.guests.run(machine.id, files, { words, cwd: options.cwd ?? "/", user: options.user ?? "root", env: options.env ?? {}, as: options.keep ? options.as : undefined });
+          };
+          // One without a name only looks something up here, so it is no change that a test would cut off.
+          let program = options.as === undefined ? run() : null;
+          if (!program) await fake.change("machine.spawn", () => { program = run(); });
+          return processOf(program!, 0);
+        },
         join: async (ref: string, as: string, options: { had?: number } = {}) => {
           const program = fake.guests.kept(fake.running(ref).id, as);
           if (!program) throw new FakeError("missing", "no-such-exec");

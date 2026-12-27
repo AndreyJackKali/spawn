@@ -434,15 +434,6 @@ export const CONFORMANCE: Case[] = [
       await provider.buildTemplate(template, newOp(), async (target) => { built = target.computer_id; await runCommand(provider, target, ["ln", "-s", "/", "/from-template"], "/", "root"); });
       assert.equal((await provider.template(template.toolset))!.ready, true);
       assert.equal((await bench.left(built)).machines, 0);
-      for (let nth = 1; ; nth++) {
-        // Once it is kept, asking again also takes away what a lost answer left of the machine.
-        const cut = await open(), other = { ...template, toolset: { ...TOOLSET, digest: "sha256:" + randomBytes(32).toString("hex") } }, lost = cut.loseAnswer(nth, "before");
-        let machine = "";
-        const check = async (target: Target) => { machine = target.computer_id; };
-        try { await cut.provider.buildTemplate(other, newOp(), check); } catch (error) { faulty("unclear", "unreachable")(error); await cut.provider.buildTemplate(other, newOp(), check); }
-        if (!lost()) break;
-        assert.deepEqual(await cut.left(machine), nothing, `answer ${nth} lost`);
-      }
       const spec = machineSpec({ toolset: template.toolset, size: "large" }), made = await provider.ensure(spec, newOp());
       assert.deepEqual(made.facts, { networks: 1, shares_network: false, may_reach: "nothing", workspace_attached: true, sized: true });
       assert.deepEqual(await bench.left(spec.computer_id), whole);
@@ -451,6 +442,20 @@ export const CONFORMANCE: Case[] = [
       await provider.removeTemplate(template.toolset, newOp());
       assert.equal(await provider.template(template.toolset), null);
       assert.equal((await provider.observe(spec.computer_id))!.state, "running", "removing a template broke a computer made from it");
+    },
+  },
+  {
+    name: "a lost answer while building a template leaves no machine",
+    async run(open) {
+      for (let nth = 1; ; nth++) {
+        // Once it is kept, asking again also takes away what a lost answer left of the machine.
+        const cut = await open(), other = { toolset: TOOLSET, image: IMAGE, size: "small" as const, boot_disk_bytes: 8 * GIB }, lost = cut.loseAnswer(nth, "before");
+        let machine = "";
+        const check = async (target: Target) => { machine = target.computer_id; };
+        try { await cut.provider.buildTemplate(other, newOp(), check); } catch (error) { faulty("unclear", "unreachable")(error); await cut.provider.buildTemplate(other, newOp(), check); }
+        if (!lost()) break;
+        assert.deepEqual(await cut.left(machine), nothing, `answer ${nth} lost`);
+      }
     },
   },
 ];

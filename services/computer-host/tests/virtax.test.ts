@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { Device } from "virtax";
 import { CONFORMANCE, machineSpec, runCommand, type Bench, type Case } from "../src/conformance.ts";
 import { isFault, type ComputerProvider, type ProviderFault } from "../src/provider.ts";
 import { VirtaxProvider, translated, type VirtaxClient } from "../src/providers/virtax.ts";
 import { virtaxBench } from "../src/testing/virtax-bench.ts";
-import { FakeError, type FakeVirtax } from "../src/testing/virtax-fake.ts";
+import { FakeError, outcomeUnknown, type FakeVirtax } from "../src/testing/virtax-fake.ts";
 
 type Make = (server: FakeVirtax, now: () => number) => ComputerProvider;
 async function runCase(one: Case, make?: Make): Promise<void> {
@@ -149,6 +151,84 @@ test("things without SPAWN's date are never swept", async () => {
   const { server, provider, pass } = virtaxBench();
   await server.client().network.create({ labels: { "spawn.computer": "cmp_x" } });
   pass(10 ** 9);
-  assert.equal(await provider.sweep([], 0), 0);
+  assert.equal(await provider.sweep(() => null, 0), 0);
   assert.equal(server.networks.size, 1);
+});
+
+/* ---- faults that a review found, each repeated here ---- */
+
+test("what a command wrote isn't kept once it was read", async () => {
+  const { server, provider } = virtaxBench(), client = server.client() as any, spec = machineSpec(), MIB = 1024 ** 2;
+  await provider.ensure(spec, "op_1");
+  let given = 0, last = () => {};
+  const seen: WeakRef<Uint8Array>[] = [], more = new Promise<void>((resolve) => { last = resolve; });
+  client.machine.spawn = async () => ({
+    output: (async function* () { while (given < 64) { given++; await new Promise((resolve) => setImmediate(resolve)); const part = Buffer.alloc(MIB); seen.push(new WeakRef(part)); yield part; } await more; })(),
+    exit: new Promise(() => {}), missed: () => 0, signal: async () => {}, close: async () => { last(); },
+  });
+  const stream = await new VirtaxProvider(client).startCommand(spec, { command_id: "cmd_" + "1".repeat(24), words: ["yes"], cwd: "/workspace", user: "room" });
+  let had = 0;
+  for (const parts = stream.output[Symbol.asyncIterator](); had < 64 * MIB;) had += (await parts.next()).value.byteLength;
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  for (let round = 0; round < 5; round++) { await new Promise((resolve) => setImmediate(resolve)); collect(); }
+  const held = seen.filter((part) => part.deref() !== undefined).length;
+  assert.ok(held < 8, `${held} of ${seen.length} MiB are still held`);
+  await stream.leave();
+});
+
+test("leaving a command that says nothing ends the reading", async () => {
+  const { provider } = virtaxBench(), spec = machineSpec();
+  await provider.ensure(spec, "op_1");
+  const stream = await provider.startCommand(spec, { command_id: "cmd_" + "1".repeat(24), words: ["sleep", "600"], cwd: "/workspace", user: "room" });
+  const reading = (async () => { for await (const _ of stream.output); })();
+  await new Promise((resolve) => setImmediate(resolve));
+  await stream.leave(); await reading;
+  assert.deepEqual(await stream.ended, { taken: true });
+});
+
+test("a machine can't make its mark of a start as long as it likes", async () => {
+  const { server } = virtaxBench(), client = server.client() as any, provider = new VirtaxProvider(client), spec = machineSpec(), { spawn } = client.machine;
+  await provider.ensure(spec, "op_1");
+  let sent = 0, closed = 0;
+  const saying = (parts: () => Iterable<string>) => { client.machine.spawn = async () => ({ output: (async function* () { for (const part of parts()) { sent += part.length; yield Buffer.from(part); } })(), exit: Promise.resolve({ code: 0 }), missed: () => 0, close: async () => { closed++; } }); };
+  saying(function* () { for (let n = 0; n < 20_000; n++) yield "A".repeat(1_000); });
+  assert.equal((await provider.observe(spec.computer_id))!.boot, null);
+  assert.ok(sent < 10_000 && closed === 1, `${sent} bytes were taken in`);
+  saying(() => ["not an id at all\n"]);
+  assert.equal((await provider.observe(spec.computer_id))!.boot, null);
+  client.machine.spawn = spawn;
+  assert.match((await provider.observe(spec.computer_id))!.boot!, /^mch.*:[0-9a-f-]{36}$/);
+});
+
+test("another computer's workspace doesn't pass for its own", async () => {
+  const { server, provider } = virtaxBench(), spec = machineSpec(), other = machineSpec();
+  await provider.ensure(spec, "op_1"); await provider.ensure(other, "op_2");
+  const workspace = (computer: string) => [...server.machines.values()].find((machine) => machine.labels!["spawn.computer"] === computer)!.devices.find((device) => device.kind === "block" && device.name === "workspace") as { disk: string };
+  workspace(spec.computer_id).disk = workspace(other.computer_id).disk;
+  assert.deepEqual([(await provider.observe(spec.computer_id))!.facts.workspace_attached, (await provider.observe(other.computer_id))!.facts.workspace_attached], [false, true]);
+});
+
+test("a point whose answer was lost doesn't stay for ever", async () => {
+  const { server, provider } = virtaxBench(), spec = machineSpec(), template = { toolset: spec.toolset, image: spec.image, size: "small" as const, boot_disk_bytes: 1 };
+  let lost = false;
+  server.between = (call, when) => { if (call === "machine.capture" && when === "after" && !lost) { lost = true; throw outcomeUnknown(); } };
+  await assert.rejects(provider.buildTemplate(template, "op_t", async () => {}), (error) => isFault(error, "unclear"));
+  assert.deepEqual([lost, server.points.size, server.disks.size], [true, 0, 0]);
+  await provider.buildTemplate(template, "op_t", async () => {});
+  assert.equal(server.points.size, 1);
+});
+
+test("an empty workspace that a late answer left never takes the place of the one with the files", async () => {
+  const { server, provider, pass, left } = virtaxBench(), spec = machineSpec();
+  await provider.ensure(spec, "op_1");
+  await provider.files.write(spec, "/workspace/kept.txt", Buffer.from("kept"));
+  const own = [...server.disks.values()].find((disk) => disk.labels!["spawn.part"] === "workspace")!, { "spawn.used": _, ...labels } = own.labels!;
+  await server.client().disk.create({ size: 1, labels: { ...labels, "spawn.made": String(Number(labels["spawn.made"]) - 5) } });
+  await provider.discard(spec, "op_2"); await provider.ensure(spec, "op_3");
+  assert.equal((await provider.files.stat(spec, "/workspace/kept.txt"))?.bytes, 4);
+  pass(20 * 60_000);
+  await provider.sweep(() => 1, 15 * 60_000);
+  assert.deepEqual(await left(spec.computer_id), { machines: 1, disks: 2, networks: 1 });
+  assert.equal((await provider.files.stat(spec, "/workspace/kept.txt"))?.bytes, 4);
 });
