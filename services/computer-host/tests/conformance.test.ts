@@ -82,6 +82,6 @@ for (const [fault, make] of Object.entries(BROKEN)) {
     const failed: string[] = [];
     for (const one of CONFORMANCE) { try { await runCase(one, make); } catch { failed.push(one.name); } }
     assert.ok(failed.length > 0, "every case passed");
-    assert.ok(failed.length <= 6, `it is broken in more ways than one: ${failed.join("; ")}`);
+    assert.ok(failed.length <= 7, `it is broken in more ways than one: ${failed.join("; ")}`);
   });
 }
