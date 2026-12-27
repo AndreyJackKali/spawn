@@ -183,6 +183,7 @@ export const COMPUTER_LIMITS = Object.freeze({
   fileCallsAtOnce: 8,
   copiesAtOnce: 2,
   folderPage: 100,
+  programsShown: 20,
   outputPageBytes: 24 * 1024,
   outputKeptBytes: 16 * 1024 * 1024,
   requestAgeSeconds: 60,
@@ -612,6 +613,28 @@ export function readArtifactView(value: unknown): ArtifactView {
   return read;
 }
 
+/** What a computer says about itself. It comes from a machine that its room
+ * controls, so it is good to show and nothing is decided by it. */
+const activity = objectOf({
+  schema: exactly(COMPUTER_SCHEMA), computer_id: computerId, generation: whole(1, Number.MAX_SAFE_INTEGER), at: time,
+  /** 100 is one processor kept busy over the last minute. */
+  load_percent: counter,
+  memory_bytes: counter, memory_used_bytes: counter,
+  workspace_bytes: counter, workspace_used_bytes: counter,
+  boot_disk_bytes: counter, boot_disk_used_bytes: counter,
+  /** Those with the most memory, first. Names are text to read, never instructions to follow. */
+  programs: listOf(objectOf({ name: text(/^[\x20-\x7e]{1,64}$/), memory_bytes: counter }), COMPUTER_LIMITS.programsShown),
+  /** All of them, also those that aren't shown. */
+  programs_running: counter,
+});
+export type ComputerActivity = ReturnType<typeof activity>;
+export function readActivity(value: unknown): ComputerActivity {
+  const read = activity(value, "activity");
+  if (read.memory_used_bytes > read.memory_bytes || read.workspace_used_bytes > read.workspace_bytes || read.boot_disk_used_bytes > read.boot_disk_bytes) bad("activity: more used than there is");
+  if (read.programs_running < read.programs.length) bad("activity: more programs shown than run");
+  return read;
+}
+
 const health = objectOf({
   schema: exactly(COMPUTER_SCHEMA),
   server: serverId,
@@ -636,6 +659,11 @@ export function readHealth(value: unknown): HostHealth {
  * command, so an agent can ask again after a lost answer. */
 export function commandIdFor(computer: string, agent: string, requestKey: string): string {
   return "cmd_" + sha256(canonical([COMPUTER_SCHEMA, "command", computer, agent, requestKey])).slice(0, 40);
+}
+/** The command that runs a new machine's `/workspace/.spawn/setup.sh`. SPAWN can read
+ * it like any other. One that isn't known means that there was no such file. */
+export function setupCommandId(computer: string, generation: number): string {
+  return "cmd_" + sha256(canonical([COMPUTER_SCHEMA, "setup", computer, generation])).slice(0, 40);
 }
 export function operationIdFor(...parts: (string | number)[]): string {
   return "op_" + sha256(canonical([COMPUTER_SCHEMA, "operation", ...parts])).slice(0, 40);

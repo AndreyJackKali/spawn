@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readEnsure, readFileRemove, readFileWrite, workspacePath } from "./contract.ts";
+import type { RoomAgent } from "./agent.ts";
 import type { Files } from "./files.ts";
 import type { Commands } from "./commands.ts";
 import type { ComputerHost } from "./host.ts";
@@ -101,6 +102,14 @@ export function commandRoutes(commands: Commands): Route[] {
       },
     },
   ];
+}
+
+export function activityRoutes(host: ComputerHost, agent: Pick<RoomAgent, "activity">): Route[] {
+  return [{
+    method: "GET", path: new RegExp(`^/v1/computers/${ID}/activity$`),
+    // Asking what it does is no use of it, so it falls asleep all the same.
+    handle: ({ parts, query }) => (only(query), agent.activity(host.usable(parts[0]!, null), new Date(host.now()))),
+  }];
 }
 
 export function fileRoutes(files: Files): Route[] {

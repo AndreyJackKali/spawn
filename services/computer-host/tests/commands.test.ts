@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { Commands, type CommandsOptions } from "../src/commands.ts";
-import { ComputerRefusal, makeOperation, type CommandInput, type CommandView } from "../src/contract.ts";
+import { Commands, RUN_SETUP, type CommandsOptions } from "../src/commands.ts";
+import { ComputerRefusal, makeOperation, setupCommandId, type CommandInput, type CommandView } from "../src/contract.ts";
 import type { CommandSpec, CommandStream, Target } from "../src/provider.ts";
 import { ProviderError } from "../src/provider.ts";
 import { MemoryProvider, type MemoryServer } from "../src/providers/memory.ts";
@@ -366,4 +368,27 @@ test("the journal holds the first word and not the rest, and forgets after a wee
   b.host.journal.run("PRAGMA wal_checkpoint(TRUNCATE)");
   assert.ok(readFileSync(join(b.dir, "journal.db")).length > 0);
   assert.throws(() => b.commands.read(id, operation.input.command_id), refuses("COMPUTER_COMMAND_UNKNOWN"));
+});
+
+test("the workspace's setup runs once in each new machine, as the room, and is read like any command", async (t) => {
+  const b = open(t), id = await awake(b), keep = { workspace: { from: "keep" as const, saved_copy: null } };
+  await b.host.idle();
+  assert.throws(() => b.commands.read(id, setupCommandId(id, 1)), refuses("COMPUTER_COMMAND_UNKNOWN"), "there is no such file yet");
+  await b.host.provider.files.write({ computer_id: id, generation: 1 }, "/workspace/.spawn/setup.sh", Buffer.from("echo ran >> count\n"));
+  b.host.accept("ensure", b.ensure(id, 1, { restart: true })); await b.settle(); await b.host.look();
+  assert.equal(count(b), "", "the file came later than the machine");
+  b.host.accept("ensure", b.ensure(id, 2, keep)); await b.settle(); await b.host.idle();
+  assert.deepEqual([(await finished(b, id, setupCommandId(id, 2))).state, count(b)], ["exited", "ran\n"]);
+  await b.restart(); await b.host.look();
+  b.host.accept("ensure", b.ensure(id, 2, { ...keep, restart: true })); await b.settle(); await b.host.idle();
+  assert.equal(count(b), "ran\n");
+});
+
+test("what runs the setup lets a program say what runs it", { skip: process.platform !== "linux" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "setup-")), file = join(dir, ".spawn/setup.sh"), run = () => execFileSync("sh", ["-c", RUN_SETUP], { cwd: dir, encoding: "utf8" });
+  try {
+    mkdirSync(join(dir, ".spawn"));
+    writeFileSync(file, "#!/usr/bin/env node\necho plain\n"); assert.equal(run(), "plain\n");
+    writeFileSync(file, `#!${process.execPath}\nconsole.log("node");\n`); chmodSync(file, 0o755); assert.equal(run(), "node\n");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

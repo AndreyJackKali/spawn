@@ -37,7 +37,7 @@ export class FileToolsets implements ToolsetPort {
   }
   find(digest: string) {
     const set = this.byDigest.get(digest);
-    return set ? { image: set.image, boot_disk_bytes: set.boot_disk_gib * GIB, retired: set.review.state === "retired" } : null;
+    return set ? { image: set.image, boot_disk_bytes: set.boot_disk_gib * GIB, retired: set.review.state === "retired", restart: set.restart } : null;
   }
   /** Those that new computers may get. */
   current(): Toolset[] { return [...this.byDigest.values()].filter((set) => set.review.state === "reviewed"); }

@@ -126,7 +126,7 @@ export class ComputerHost {
     if (entry && !newer && putAway(entry) && desired.wanted !== "stored" && desired.wanted !== "removed") throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "this machine was taken away. Another one needs a new generation");
     if (entry && newer && desired.workspace.from === "keep" && entry.filling_generation > entry.filled_generation) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "its workspace is only half put back");
     const base: ComputerEntry = entry ?? {
-      computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null,
+      computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: null,
       filled_generation: 0, filling_generation: 0, made: false, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, problem: null,
     };
     this.journal.putComputer({
@@ -166,6 +166,10 @@ export class ComputerHost {
   commandsRunning: (computer: string) => number = () => 0;
   /** Told whenever only programs of this start of the machine can still run, or none at all. */
   programsGone: (computer: string, boot: string | null) => void = () => {};
+  /** Replaced by the same part. Runs what a new machine needs besides its tool set. */
+  firstOpened: (target: Target) => Promise<void> = async () => {};
+  /** Runs before a machine that was never set up is opened. What was kept of the setup of an earlier one goes. */
+  beforeSetUp: (target: Target) => Promise<void> = async () => {};
 
   page(after: string, most = 100): { computers: ComputerReport[]; next: string | null } {
     const entries = this.journal.computers(after, most);
@@ -202,7 +206,7 @@ export class ComputerHost {
       const view = there.get(computer) ?? null, entry = this.journal.computer(computer)!;
       if (entry.revision !== revision || this.working.has(computer) || this.journal.openOperation(computer)) continue;
       // Held, so that an operation that comes in meanwhile waits for it.
-      await this.hold(computer, () => this.noticed(entry, view));
+      await this.hold(computer, async () => { await this.noticed(entry, view); await this.setUp(computer); });
     }
     for (const view of there.values()) {
       if (isTemplateMachine(view.computer_id) || this.journal.computer(view.computer_id)) continue;
@@ -212,7 +216,7 @@ export class ComputerHost {
         if (this.journal.computer(view.computer_id)) return;
         this.log("found_without_record", { computer: view.computer_id, generation: view.generation });
         this.journal.putComputer({
-          computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null,
+          computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: view.machine,
           filled_generation: view.generation, filling_generation: 0, made: true, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), problem: null,
         }, this.now());
       });
@@ -239,6 +243,16 @@ export class ComputerHost {
     await this.ports.gateway.close(entry);
     this.log("machine_changed", { computer: entry.computer_id, from: entry.seen, to: now });
     this.set(entry.computer_id, { seen: now, open_lease: 0, boot: view.boot });
+  }
+
+  /** Once for each new machine, right after it was first opened. What fails is tried again when the host looks around. */
+  private async setUp(computer: string): Promise<void> {
+    const entry = this.journal.computer(computer)!;
+    if (entry.seen !== "awake" || entry.setup_machine === entry.identity_machine || this.journal.openOperation(computer)) return;
+    try {
+      await this.firstOpened(entry);
+      this.set(computer, { setup_machine: entry.identity_machine });
+    } catch (error) { this.log("setup_not_started", { computer, error: error instanceof ComputerRefusal ? error.code : error instanceof Error ? error.name : "unknown" }); }
   }
 
   /** Lets the operation of a computer go on, if there is one and nobody works on it. */
@@ -282,6 +296,7 @@ export class ComputerHost {
       else if (operation.kind === "ensure") await this.converge(operation);
       else throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "this host doesn't know such an operation");
       if (this.counts(operation)) this.end(operation, "done", null);
+      await this.setUp(computer);
     } catch (error) {
       if (this.counts(operation)) this.failed(operation, error);
     }
@@ -361,7 +376,7 @@ export class ComputerHost {
     this.set(entry.computer_id, { seen: "preparing", open_lease: 0 });
 
     if (desired.restart) await this.restart(operation, target);
-    const spec = this.spec(entry, desired);
+    const { spec, programs } = this.spec(entry, desired);
     this.go(operation);
     let machine: MachineView;
     try { machine = await this.provider.ensure(spec, op); } catch (error) {
@@ -383,7 +398,13 @@ export class ComputerHost {
         this.set(entry.computer_id, { filled_generation: entry.generation, ...(desired.workspace.from === "keep" ? {} : { changed_ms: null }) });
       }
       this.set(entry.computer_id, { made: true });
-      if (this.journal.computer(entry.computer_id)!.identity_machine === machine.machine || await this.ports.agent.renew(target)) break;
+      const known = this.journal.computer(entry.computer_id)!;
+      if (known.identity_machine === machine.machine) {
+        // Its identity is on its disk. The tool set's programs were in its memory, and that may be new.
+        if (programs.length > 0 && known.programs_boot !== machine.boot && !await this.ports.agent.start(target, programs)) this.log("programs_not_started", { computer: entry.computer_id });
+        break;
+      }
+      if (await this.ports.agent.renew(target, programs)) break;
       // It may be the copy that is wrong and not the computer, so it is made once more, with its files kept.
       // Only once it is certain that the first one went does a second failure count.
       if (operation.note["replaced"] === true) throw failed("COMPUTER_IDENTITY_NOT_RENEWED");
@@ -394,7 +415,10 @@ export class ComputerHost {
       machine = await this.provider.ensure(spec, op);
     }
     this.go(operation);
-    this.set(entry.computer_id, { identity_machine: machine.machine });
+    // The setup of a machine that is gone says nothing about this one.
+    if (this.journal.computer(entry.computer_id)!.setup_machine !== machine.machine) await this.beforeSetUp(target);
+    this.go(operation);
+    this.set(entry.computer_id, { identity_machine: machine.machine, programs_boot: machine.boot });
 
     // Read back what the provider really has. Anything else than asked keeps it shut.
     const view = await this.provider.observe(entry.computer_id);
@@ -426,13 +450,16 @@ export class ComputerHost {
     this.note(operation, "stopped", true);
   }
 
-  private spec(entry: ComputerEntry, desired: DesiredComputer): MachineSpec {
+  private spec(entry: ComputerEntry, desired: DesiredComputer): { spec: MachineSpec; programs: readonly string[] } {
     const toolset = this.ports.toolsets.find(desired.toolset.digest);
     if (!toolset) throw new ComputerRefusal("COMPUTER_TOOLSET_RETIRED");
     return {
-      computer_id: entry.computer_id, generation: entry.generation, toolset: desired.toolset, image: toolset.image, size: desired.size, boot_disk_bytes: toolset.boot_disk_bytes,
-      workspace_bytes: COMPUTER_LIMITS.workspaceBytes, // Once it was filled it is never made anew. If it isn't there then, it was lost, and that has to be said.
-      workspace: desired.workspace.from === "keep" || entry.filled_generation === entry.generation ? "keep" : "empty",
+      programs: toolset.restart,
+      spec: {
+        computer_id: entry.computer_id, generation: entry.generation, toolset: desired.toolset, image: toolset.image, size: desired.size, boot_disk_bytes: toolset.boot_disk_bytes,
+        workspace_bytes: COMPUTER_LIMITS.workspaceBytes, // Once it was filled it is never made anew. If it isn't there then, it was lost, and that has to be said.
+        workspace: desired.workspace.from === "keep" || entry.filled_generation === entry.generation ? "keep" : "empty",
+      },
     };
   }
 

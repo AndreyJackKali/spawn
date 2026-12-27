@@ -1,5 +1,5 @@
 import {
-  COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, commandHasEnded, inputDigest, readCommandView,
+  COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, commandHasEnded, inputDigest, makeOperation, operationIdFor, readCommandView, setupCommandId,
   type CommandInput, type CommandState, type CommandView, type ComputerOperation,
 } from "./contract.ts";
 import type { ComputerHost } from "./host.ts";
@@ -40,6 +40,10 @@ const PART = 64 * 1024;
 const KEPT_PER_COMPUTER = 64 * 1024 * 1024;
 const AGAIN_MS = [100, 500, 2_000, 5_000, 15_000, 30_000];
 const START_TRIES = 5;
+const SETUP = ".spawn/setup.sh";
+const SETUP_SECONDS = 1800;
+/** One that may be run as a program says itself what runs it. */
+export const RUN_SETUP = `if [ -x ${SETUP} ]; then exec ./${SETUP}; else exec sh ${SETUP}; fi`;
 
 export interface CommandsOptions {
   /** Joined writes, so that a chatty program doesn't sync the disk for each line. */
@@ -84,6 +88,8 @@ export class Commands {
       CREATE INDEX IF NOT EXISTS commands_ended ON commands(computer_id, ended_ms);
       CREATE TABLE IF NOT EXISTS command_output(command_id TEXT NOT NULL, at INTEGER NOT NULL, size INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(command_id, at)) STRICT, WITHOUT ROWID;`);
     host.commandsRunning = (computer) => this.open(computer).length;
+    host.firstOpened = (target) => this.setUp(target);
+    host.beforeSetUp = (target) => this.forgetSetUp(target);
     host.beforeRest.push((target) => this.rest(target));
     host.programsGone = (computer, boot) => this.gone(computer, boot);
     host.recovered.push(() => this.resume());
@@ -164,6 +170,34 @@ export class Commands {
       if (error instanceof ProviderError) throw new ComputerRefusal(isFault(error, "stale", "missing", "wrong_state") ? "COMPUTER_WAKING" : "COMPUTER_UNREACHABLE");
       throw error;
     }
+  }
+
+  /** Runs the workspace's own setup in a machine whose boot disk is new. It is a command
+   * like any other, with a name that follows from the machine, so it never runs twice. */
+  private async setUp({ computer_id, generation }: Target): Promise<void> {
+    const command_id = setupCommandId(computer_id, generation), { files } = this.host.provider, target = { computer_id, generation };
+    if (this.row(command_id)) return;
+    const real = await files.realpath(target, `/workspace/${SETUP}`);
+    if (real === null || (await files.stat(target, real))?.type !== "file") return;
+    await this.start(makeOperation("command", {
+      op_id: operationIdFor("setup", computer_id, generation), computer_id, generation, expires_at: new Date(this.host.now() + 60_000).toISOString(),
+      input: { command_id, words: ["sh", "-c", RUN_SETUP], folder: "", time_limit_seconds: SETUP_SECONDS, asked_by: "setup" },
+    }));
+  }
+
+  /** A machine was made in the place of one that was lost. Its boot disk is new, so its setup is another run under the same name. */
+  private async forgetSetUp({ computer_id, generation }: Target): Promise<void> {
+    const id = setupCommandId(computer_id, generation);
+    if (!this.row(id)) return;
+    this.ended(id, null);
+    const { stream, done } = this.following.get(id) ?? {};
+    stream?.leave().catch(() => {});
+    this.hurry(id);
+    await done;
+    this.host.journal.atomic(() => {
+      this.host.journal.run("DELETE FROM command_output WHERE command_id=?", id);
+      this.host.journal.run("DELETE FROM commands WHERE command_id=?", id);
+    });
   }
 
   stop(computer: string, id: string): CommandView {

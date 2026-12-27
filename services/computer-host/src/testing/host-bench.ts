@@ -31,13 +31,19 @@ export class PortsBench implements HostPorts {
     },
     close: async (target: Target) => { this.step(); this.said.push("close"); this.open.delete(target.computer_id); this.step(); },
   };
-  agent = { install: async (_target: Target) => {}, renew: async (target: Target) => { this.step(); this.said.push(this.open.has(target.computer_id) ? "renew while open" : "renew"); const answer = this.agentAnswers.shift() ?? true; this.step(); return answer; } };
+  agent = {
+    start: async (_target: Target, programs: readonly string[]) => { this.step(); this.said.push(`start ${programs.join()}`); this.step(); return this.programsStart; },
+    renew: async (target: Target, _programs: readonly string[]) => { this.step(); this.said.push(this.open.has(target.computer_id) ? "renew while open" : "renew"); const answer = this.agentAnswers.shift() ?? true; this.step(); return answer; },
+  };
+  /** The programs that the tool set wants started, and whether they do. */
+  programs: string[] = [];
+  programsStart = true;
   restore = { restore: async (target: Target, copy: { id: string }) => { this.step(); this.said.push(`restore ${copy.id.slice(0, 7)}`); await this.fill?.(target); this.step(); } };
   fill: ((target: Target) => Promise<void>) | null = null;
   toolsets = {
     current: (): Toolset[] => [],
     find: (digest: string) => digest === TOOLSET.digest || digest === RETIRED.digest
-      ? { image: `registry.example/toolset@${digest}`, boot_disk_bytes: 8 * 1024 ** 3, retired: digest === RETIRED.digest } : null,
+      ? { image: `registry.example/toolset@${digest}`, boot_disk_bytes: 8 * 1024 ** 3, retired: digest === RETIRED.digest, restart: this.programs } : null,
   };
 }
 

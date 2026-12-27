@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   COMMAND_CHANGES, COMMAND_STATES, COMPUTER_FAULTS, COMPUTER_LIMITS, COMPUTER_REFUSALS, COMPUTER_SCHEMA, ComputerRefusal, SEEN_CHANGES, SEEN_STATES, WANTED_STATES,
-  canonical, commandIdFor, faultProblem, inputDigest, isSettled, makeOperation, readArtifactCopy, readArtifactView, readCommandStart, readCommandView, readComputerRecord,
-  readEnsure, readFileChange, readFileRemove, readFileView, readFileWrite, readHealth, readReport, readReportPage, readSave, seenCanBecome, siteName, wantedCanBecome, workspacePath,
+  canonical, commandIdFor, faultProblem, inputDigest, isSettled, makeOperation, readActivity, readArtifactCopy, readArtifactView, readCommandStart, readCommandView, readComputerRecord,
+  readEnsure, readFileChange, readFileRemove, readFileView, readFileWrite, readHealth, readReport, readReportPage, readSave, seenCanBecome, setupCommandId, siteName, wantedCanBecome, workspacePath,
 } from "../src/core/room-computer.ts";
 
 const sha = (letter) => "sha256:" + letter.repeat(64);
@@ -199,4 +199,15 @@ test("what a host says of a file follows from itself, and names are ones that th
   const copy = (over) => ({ schema: COMPUTER_SCHEMA, op_id: id.op, state: "done", sha256: sha("a"), bytes: 1, problem: null, ...over });
   assert.deepEqual(readArtifactView(copy()), copy());
   for (const over of [{ sha256: null }, { state: "running" }, { state: "failed", sha256: null, bytes: null }]) assert.throws(() => readArtifactView(copy(over)), invalid);
+});
+
+test("what a computer says of itself fits together, and its setup has one name for each machine", () => {
+  const said = (over) => ({
+    schema: COMPUTER_SCHEMA, computer_id: id.computer, generation: 1, at: "2027-01-04T18:00:00.000Z", load_percent: 125, memory_bytes: 10, memory_used_bytes: 5, workspace_bytes: 10, workspace_used_bytes: 10,
+    boot_disk_bytes: 10, boot_disk_used_bytes: 0, programs: [{ name: "node", memory_bytes: 3 }], programs_running: 4, ...over,
+  });
+  assert.deepEqual(readActivity(said()), said());
+  for (const over of [{ memory_used_bytes: 11 }, { programs_running: 0 }, { programs: [{ name: "a\nb", memory_bytes: 1 }] }, { programs: Array(21).fill({ name: "a", memory_bytes: 1 }), programs_running: 21 }]) assert.throws(() => readActivity(said(over)), invalid);
+  assert.match(setupCommandId(id.computer, 1), /^cmd_[0-9a-f]{40}$/);
+  assert.equal(new Set([setupCommandId(id.computer, 1), setupCommandId(id.computer, 2), commandIdFor(id.computer, "setup", "1")]).size, 3);
 });

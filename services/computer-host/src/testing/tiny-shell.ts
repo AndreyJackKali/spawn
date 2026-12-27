@@ -87,6 +87,8 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
   if (name === "sh" && given[0] === "-c") {
     const script = given[1] ?? "";
     let match: RegExpExecArray | null;
+    // The workspace's own setup is a file with one of these scripts in it.
+    if (script.includes(".spawn/setup.sh")) return runTinyShell(["sh", "-c", Buffer.from(file(".spawn/setup.sh")?.bytes ?? []).toString().trim()], world);
     if ((match = /^exit (\d+)$/.exec(script))) return done(Number(match[1])), program;
     if ((match = /^echo out; echo err >&2$/.exec(script))) return program.write("out\n"), program.write("err\n"), done(), program;
     // Adds one line to a file each time it runs, so that a second run shows.
