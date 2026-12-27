@@ -57,7 +57,6 @@ const WELL_KNOWN_PRM = "/.well-known/oauth-protected-resource";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const MAX_CIMD_BYTES = 5 * 1024;
 const CIMD_TIMEOUT_MS = 5000;
-const CIMD_TTL_MIN_MS = 60 * 1000;
 const CIMD_TTL_MAX_MS = 24 * 60 * 60 * 1000;
 const CIMD_TTL_DEFAULT_MS = 60 * 60 * 1000;
 
@@ -781,15 +780,17 @@ export function createClaudeOAuth(config = {}) {
     // Only the freshness the intermediary has not already spent remains,
     // whether the lifetime came from max-age or the local default; a
     // remainder of zero (already stale, or max-age=0/no-store/no-cache
-    // above) caches nothing. When Age was counted, the remainder is the
-    // exact freshness left, so the minimum TTL must not floor it back up
-    // past that lifetime; the bounds still apply when no Age was sent.
+    // above) caches nothing. The remainder is the exact freshness left:
+    // a short max-age the origin granted (max-age=30, no Age header) is
+    // the same freshness as a longer one an intermediary has mostly
+    // spent (max-age=600, Age: 570), so neither may be floored back up
+    // past that lifetime -- a rotated redirect_uris list would stay
+    // trusted after the origin said it goes stale. Only the upper bound
+    // still applies.
     const ageHeader = response.headers.get("age");
     const expiresHeader = maxAge === null ? response.headers.get("expires") : null;
     let remaining;
-    let exactLifetime = ageHeader !== null;
     if (expiresHeader !== null) {
-      exactLifetime = true;
       const expiresValue = trimOws(expiresHeader);
       const expiresAt = Date.parse(expiresValue);
       remaining =
@@ -799,7 +800,7 @@ export function createClaudeOAuth(config = {}) {
     } else {
       remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(ageHeader);
     }
-    const ttl = remaining <= 0 ? 0 : exactLifetime ? Math.min(remaining, CIMD_TTL_MAX_MS) : Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
+    const ttl = remaining <= 0 ? 0 : Math.min(remaining, CIMD_TTL_MAX_MS);
     return { doc, ttl };
   }
 

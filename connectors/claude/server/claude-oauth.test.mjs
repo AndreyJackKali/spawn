@@ -679,6 +679,29 @@ test("the cache honours max-age within bounds and no-store", async () => {
   assert.equal(calls.length, 3);
 });
 
+test("a short max-age is not floored up past the freshness the origin granted", async () => {
+  // max-age=30 with no Age header leaves the same 30s of freshness as
+  // max-age=600 with Age: 570 (which the Age test below already refuses
+  // to floor up to a 60s minimum). Flooring only the former trusted a
+  // rotated redirect_uris list for twice the lifetime the origin granted.
+  let clock = 0;
+  const calls = [];
+  const fetch = async (url) => {
+    calls.push(url);
+    return new Response(JSON.stringify(hostedDoc()), {
+      headers: { "content-type": "application/json", "cache-control": "max-age=30" },
+    });
+  };
+  const oauth = createClaudeOAuth({ fetch, now: () => clock });
+  await oauth.resolveMetadataClient(HOSTED_ID);
+  clock = 29_000;
+  await oauth.resolveMetadataClient(HOSTED_ID);
+  assert.equal(calls.length, 1);
+  clock = 31_000;
+  await oauth.resolveMetadataClient(HOSTED_ID);
+  assert.equal(calls.length, 2);
+});
+
 test("a no-cache metadata document is refetched instead of reused", async () => {
   // RFC 9111 §5.2.2.4: no-cache forbids satisfying a later request from the
   // stored response without successful validation, and this cache has no
