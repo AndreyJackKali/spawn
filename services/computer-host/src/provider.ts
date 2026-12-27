@@ -87,7 +87,9 @@ export interface ProviderCan {
 export interface ProviderSpace {
   memory_bytes: number;
   memory_free_bytes: number;
+  /** As far as computers can write to it. What the provider keeps back for itself isn't in it. */
   pool_bytes: number;
+  /** Never more than that. */
   pool_used_bytes: number;
 }
 
