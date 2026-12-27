@@ -1,0 +1,25 @@
+name: Bull Solana public deployment observation
+# Started by hand only: it depends on two public servers, and one of them has
+# not served the block of the last deployment.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  solana-public-read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: protocol
+      - name: Bounded public RPC deployment observation (no signing or transactions)
+        working-directory: protocol
+        env:
+          BULL_SOLANA_PUBLIC_OBSERVE: "1"
+        run: npx --no-install vitest run spawn-backend/tests/bull-solana-public-observation.test.ts
