@@ -335,7 +335,7 @@ export class RoomComputerStore {
         record.wanted = "awake";
         if (record.seen === "awake") record.last_used_at = this.iso();
         // Whoever wants it awake now doesn't want it stored any more.
-        this.dropStores(row.computer_id);
+        this.dropQueued(row.computer_id, isStore);
         this.save(row);
         this.enqueue(row, opId, "ensure", asked, null);
         // Awake already, with nothing else under way: there is nothing to send.
@@ -351,10 +351,13 @@ export class RoomComputerStore {
       }
       case "restart":
         record.wanted = "awake";
-        this.dropStores(row.computer_id);
+        this.dropQueued(row.computer_id, isStore);
         this.save(row);
         return this.enqueue(row, opId, "ensure", asked, null);
       case "store":
+        this.backFromWaiting(row);
+        // A wake that still waits for its turn would hold this one up for ever. Whoever asked for it asks again, and then it can go to any server.
+        if (record.wanted === "awake" && (record.seen === "asleep" || record.seen === "off")) { record.wanted = record.seen; this.dropQueued(row.computer_id, (op) => (JSON.parse(op.act) as ComputerAct).act === "wake"); }
         this.save(row);
         return this.enqueue(row, opId, "ensure", asked, saveFirst());
       case "save":
@@ -890,9 +893,9 @@ export class RoomComputerStore {
   private waitedForByRemoval(save: OpRow): boolean {
     return this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE after_op=? AND ${OPEN}`, save.op_id).some((op) => this.isRemoval(op));
   }
-  private dropStores(computer: string): void {
+  private dropQueued(computer: string, which: (op: OpRow) => boolean): void {
     for (const op of this.all<OpRow>("SELECT * FROM room_computer_operations_v1 WHERE computer_id=? AND state='queued'", computer)) {
-      if (isStore(op)) this.finish(op, "dropped", new ComputerRefusal("COMPUTER_WAKING").toProblem());
+      if (which(op)) this.finish(op, "dropped", new ComputerRefusal("COMPUTER_WAKING").toProblem());
     }
   }
   private openCount(computer: string): number {

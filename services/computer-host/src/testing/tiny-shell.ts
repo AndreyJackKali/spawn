@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { CommandEnd } from "../provider.ts";
 
@@ -99,6 +100,9 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
   const [name, ...given] = wrapped ? words.slice(4) : words;
   if (name === "sh" && given[0] === "-c") {
     const script = given[1] ?? "";
+    if (script.startsWith("# The room agent.") && given[3] === "renew") {
+      return program.write(`spawn-agent 1 renewed ${given[4]} ${createHash("sha256").update(`machine-id ${given[5]}`).digest("hex").slice(0, 32)}\n`), done(), program;
+    }
     if (script.startsWith("# Saved copies.")) return copies(program, given.slice(3), world), program;
     let match: RegExpExecArray | null;
     // The workspace's own setup is a file with one of these scripts in it.
@@ -107,7 +111,7 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
     if ((match = /^echo out; echo err >&2$/.exec(script))) return program.write("out\n"), program.write("err\n"), done(), program;
     // Adds one line to a file each time it runs, so that a second run shows.
     if ((match = /^echo ran >> ([\w./-]+)$/.exec(script))) return put(match[1]!, Buffer.concat([file(match[1]!)?.bytes ?? Buffer.alloc(0), Buffer.from("ran\n")])), done(), program;
-    if ((match = /^echo (\w+) > \/run\/(\w+)$/.exec(script))) return (world.memory[match[2]!] = match[1]!), done(), program;
+    if ((match = /^echo (\w+) > \/run\/(\w+)$/.exec(script))) return world.user === "root" ? (world.memory[match[2]!] = match[1]!, done()) : done(2), program;
     if ((match = /^echo start; sleep (\d+(?:\.\d+)?); echo finish$/.exec(script))) {
       program.write("start\n");
       program.after(Number(match[1]) * 1000, () => { program.write("finish\n"); done(); });
@@ -133,7 +137,7 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
   if (name === "head" && given[0] === "-c" && given[2] === "/dev/zero") return program.write(Buffer.alloc(Number(given[1]))), done(), program;
   if (name === "ln" && given[0] === "-s") return world.files.set(path(given[2]!), { type: "link", to: given[1]!, modified_ms: world.now() }), done(), program;
   if (name === "mkdir" && given[0] === "-p") return world.files.set(path(given[1]!), { type: "folder", modified_ms: world.now() }), done(), program;
-  if (name === "test" && given[0] === "-e") return done(world.files.has(path(given[1]!)) || path(given[1]!) === "/workspace" ? 0 : 1), program;
+  if (name === "test" && given[0] === "-e") return done(path(given[1]!).startsWith("/run/") ? (world.memory[path(given[1]!).slice(5)] === undefined ? 1 : 0) : world.files.has(path(given[1]!)) || path(given[1]!) === "/workspace" ? 0 : 1), program;
   return program.write(`tiny shell: ${name}\n`), done(127), program;
 }
 

@@ -126,6 +126,27 @@ test("what nobody used for two weeks is stored, and more when the pool fills up"
   assert.deepEqual(plan(NOW, [], [server({ pool_used_bytes: 385 * GIB })]).alerts, [{ server: "srv_one", why: "pool" }]);
 });
 
+test("a server that is to be empty finishes what runs, stores what is there, and gets nothing new", () => {
+  const going = server({ emptying: true }), other = server({ server: "srv_two" });
+  const busy = computer({ commands_running: 1 }), idle = computer({ last_used_ms: NOW - SECOND, stay_awake_until_ms: NOW + HOUR }), rests = asleep(), off = asleep({ wanted: "off", seen: "off", powered: false }), waiting = waits(), told = waits({ seen: "waiting" });
+  const dirty = asleep({ unsaved: true }), dirtyWaits = waits({ unsaved: true }), made = fresh(), elsewhere = [computer({ server: "srv_two" }), asleep({ server: "srv_two" })];
+  const found = plan(NOW, [busy, idle, rests, off, waiting, told, dirty, dirtyWaits, made, ...elsewhere], [going, other]);
+  assert.deepEqual(found.sleep, [{ computer_id: idle.computer_id, why: "emptying" }], "also one that was asked to stay awake");
+  assert.deepEqual(found.give_way, [busy.computer_id]);
+  assert.deepEqual(found.store, [rests, off, waiting, told].map((each) => ({ computer_id: each.computer_id, why: "emptying" })));
+  assert.deepEqual(found.place, [{ computer_id: made.computer_id, server: "srv_two" }]);
+  // Its changes can only be read while it runs, and it runs where its disk is.
+  assert.deepEqual([found.wake, found.wait], [[dirtyWaits.computer_id], []]);
+  assert.deepEqual(plan(NOW, [fresh()], [going]).place, []);
+  // Until its commands end, it gets its hourly copy like any other. One that goes to sleep is read then anyway.
+  const old = { unsaved: true, seen_ms: NOW - 2 * HOUR, saved_ms: NOW - 2 * HOUR }, runs = computer({ ...old, commands_running: 1 }), ends = computer(old);
+  assert.deepEqual([plan(NOW, [runs, ends], [going]).save, plan(NOW, [runs, ends], [{ ...going, emptying: false }]).save.length], [[runs.computer_id], 2]);
+  // A few at a time, and none on a server that doesn't answer.
+  const all = many(9, (index) => asleep({ wanted: index < 3 ? "stored" : "asleep" }));
+  assert.equal(plan(NOW, all, [going]).store.length, SCHEDULE.storeAtOnce - 3);
+  assert.deepEqual(plan(NOW, all, [{ ...going, answers: false }]).store, []);
+});
+
 test("a round writes the plan down, lets in only whom it chose, and goes on when something can't be done", () => {
   const busy = many(12, () => computer({ commands_running: 1 })), idle = computer({ last_used_ms: NOW - HOUR }), short = computer({ last_used_ms: NOW - 5 * MINUTE }), one = waits({ size: "large", waits_ms: NOW - 9 * MINUTE });
   const placed = fresh({ waits_ms: NOW - MINUTE }), old = asleep({ last_used_ms: NOW - 20 * DAY, seen_ms: NOW - 20 * DAY }), all = [...busy, idle, short, one, placed, old], done = [], nameOf = (room) => room.slice(5);
@@ -154,7 +175,7 @@ function dice(seed) {
 
 /** Rooms with their records in a real database, and two servers that take a while over everything,
  * lose answers, go silent, and refuse nothing that would overfill them: that is what is looked for. */
-function records({ rooms, owners, days, seed }) {
+function records({ rooms, owners, days, seed, emptyFrom = Infinity }) {
   const roll = dice(seed), between = (low, high) => low + roll() * (high - low), db = new DatabaseSync(":memory:");
   let now = NOW, count = 0;
   const store = new RoomComputerStore({
@@ -162,7 +183,7 @@ function records({ rooms, owners, days, seed }) {
     atomic: (act) => { db.exec("BEGIN IMMEDIATE"); try { const result = act(); db.exec("COMMIT"); return result; } catch (error) { db.exec("ROLLBACK"); throw error; } },
   });
   const hosts = many(2, (index) => ({ name: `srv_${index}`, memory: 11 * GIB, silent_until: 0, machines: new Map() })), events = [];
-  const seen = { awake: 0, over_memory: 0, interrupted: 0, stayed: 0, commands: 0, silent: 0, stored: 0, slept: 0, longest: 0, lost: 0, gave_way: 0 };
+  const seen = { awake: 0, over_memory: 0, interrupted: 0, stayed: 0, commands: 0, silent: 0, stored: 0, slept: 0, longest: 0, lost: 0, gave_way: 0, moved: 0, empty_after: null };
   const people = many(rooms, (index) => { const { computer_id } = store.create({ room_id: `room_${index}`, toolset: { id: "base", version: 1, digest: "sha256:" + "1".repeat(64) }, size: index % 9 === 0 ? "large" : "small", sites: [], lease_generation: 1, powered: true, cloned_from: null }); return { room: `room_${index}`, id: computer_id, next: NOW + between(0, 8) * HOUR, left: 0, asked: null, asks: 0 }; });
   const hog = (one) => one.room === "room_1" || one.room === "room_41" || one.room === "room_2" || one.room === "room_42", byId = new Map(people.map((one) => [one.id, one]));
   const at = (ms, act) => { events.push({ ms, act, order: ++count }); };
@@ -226,7 +247,7 @@ function records({ rooms, owners, days, seed }) {
       say(host, machine);
       one.next = hog(one) ? now + 5 * MINUTE : one.left > 0 ? Math.max(...machine.runs) + between(0, 14) * MINUTE : now + (one.id.endsWith("7") ? between(14, 20) : between(1, 30)) * (one.id.endsWith("7") ? DAY : HOUR);
     }
-    const servers = hosts.map((host) => ({ server: host.name, answers: host.silent_until <= now, open: true, memory_bytes: host.memory, memory_free_bytes: host.memory - host.used, pool_bytes: 400 * GIB, pool_used_bytes: (now % DAY < DAY / 2 ? 20 : 290) * GIB }));
+    const servers = hosts.map((host) => ({ server: host.name, answers: host.silent_until <= now, open: true, emptying: host === hosts[0] && now >= NOW + emptyFrom, memory_bytes: host.memory, memory_free_bytes: host.memory - host.used, pool_bytes: 400 * GIB, pool_used_bytes: (now % DAY < DAY / 2 ? 20 : 290) * GIB }));
     for (const due of schedule(store, now, servers, { ownerOf: (room) => `owner_${Number(room.slice(5)) % owners}` }).due) {
       const host = hosts.find((one) => one.name === due.server);
       if (host.silent_until > now || roll() < 0.03) { seen.lost++; continue; }
@@ -235,6 +256,10 @@ function records({ rooms, owners, days, seed }) {
       if (due.operation.generation < machine.generation) continue;
       machine.ops.set(op, { state: "running", problem: null }); machine.waiting.push(due);
       if (!machine.busy) begin(host, machine);
+    }
+    if (now >= NOW + emptyFrom) {
+      const there = store.list().filter((one) => one.server === hosts[0].name).length;
+      if (there === 0) seen.empty_after ??= now - NOW - emptyFrom; else if (seen.empty_after !== null) seen.moved++;
     }
     if (now % HOUR === 0) store.forget(now - DAY);
   }
@@ -248,4 +273,15 @@ test("the same with the real records, and with answers that are lost and servers
   assert.ok(seen.longest < 5 * HOUR, `somebody waited ${Math.round(seen.longest / MINUTE)} minutes`);
   assert.ok(seen.commands > 400 && seen.slept > 100 && seen.stored > 0 && seen.gave_way > 0 && seen.silent > 0 && seen.stayed > 0 && seen.lost > 0 && seen.awake > 0.85, "nothing much happened");
   assert.ok(people.every(({ room }) => store.get(room).seen !== "failed"));
+});
+
+test("a server is emptied while people work, and nobody's command is interrupted", (t) => {
+  for (const seed of [3, 4, 5, 6]) {
+    const { store, people, ...seen } = records({ rooms: 24, owners: 18, days: 0.8, seed, emptyFrom: 12 * HOUR });
+    t.diagnostic(JSON.stringify(seen));
+    assert.deepEqual([seen.over_memory, seen.interrupted, seen.moved], [0, 0, 0]);
+    assert.ok(seen.empty_after !== null && seen.empty_after < 3 * HOUR, `it took ${seen.empty_after === null ? "for ever" : `${Math.round(seen.empty_after / MINUTE)} minutes`}`);
+    assert.ok(people.every(({ room }) => store.get(room).seen !== "failed" && store.get(room).server !== "srv_0"));
+    assert.ok(seen.commands > 100, "nothing much happened");
+  }
 });

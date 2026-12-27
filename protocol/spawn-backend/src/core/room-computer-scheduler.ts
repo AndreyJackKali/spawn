@@ -69,6 +69,8 @@ export interface ServerLoad {
   /** Whether its host answers and knows its virtax, and whether new computers may go there. */
   answers: boolean;
   open: boolean;
+  /** It is about to be upgraded or taken away. What is there finishes, is saved and stored, and nothing new goes there. */
+  emptying?: boolean;
   memory_bytes: number;
   memory_free_bytes: number;
   pool_bytes: number;
@@ -81,10 +83,10 @@ export interface Plan {
   place: { computer_id: string; server: string }[];
   /** They wait, and this is why. */
   wait: { computer_id: string; why: "no_space" | "own_limit" }[];
-  sleep: { computer_id: string; why: "idle" | "space" | "gave_way" | "own_limit" }[];
+  sleep: { computer_id: string; why: "idle" | "space" | "gave_way" | "own_limit" | "emptying" }[];
   /** They finish the commands that run, take no new ones, and then go to sleep, because others waited long enough. */
   give_way: string[];
-  store: { computer_id: string; why: "unused" | "space" }[];
+  store: { computer_id: string; why: "unused" | "space" | "emptying" }[];
   /** Awake for long with changes that no saved copy has. They stay awake and in use. Few at a time on each server. */
   save: string[];
   /** For a person. */
@@ -151,12 +153,20 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
   /* idle */
   for (const one of computers) if (mayRest(one) && !isInUse(one, now)) putToSleep(one, "idle");
 
+  /* a server that is to be empty */
+  const giveWay = new Set<string>(), leaves = (one: ComputerLoad) => rooms.get(one.server ?? "")?.server.emptying === true;
+  for (const one of computers) {
+    if (!leaves(one) || one.seen !== "awake" || one.wanted !== "awake" || sleeping.has(one.computer_id)) continue;
+    if (one.commands_running === 0) putToSleep(one, "emptying"); else giveWay.add(one.computer_id);
+  }
+
   /* those who wait: whoever has the fewest awake first, and then whoever waited longest */
-  const waiting = computers.filter((one) => one.waits_ms !== null && one.powered && one.wanted === "awake" && !one.holds_memory);
+  const waiting = computers.filter((one) => one.waits_ms !== null && one.powered && one.wanted === "awake" && !one.holds_memory
+    // It is stored, and goes elsewhere when it is asked for again. Only one with changes that no copy has runs there once more, because that is how they are read.
+    && !(leaves(one) && !one.unsaved));
   const idleLongest = (some: readonly ComputerLoad[], owner: string | null) => some
     .filter((one) => mayRest(one) && (owner === null || one.owner === owner) && now - usedAt(one) >= rules.shortIdleSeconds * 1000 && !(one.stay_awake_until_ms !== null && now < one.stay_awake_until_ms))
     .sort((a, b) => usedAt(a) - usedAt(b) || (a.computer_id < b.computer_id ? -1 : 1));
-  const giveWay = new Set<string>();
   while (waiting.length > 0) {
     let first = 0;
     for (let index = 1; index < waiting.length; index++) {
@@ -173,7 +183,7 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
     }
     const more = bytes + (one.server === null ? rules.makeBytes : 0);
     const could = one.server !== null ? [rooms.get(one.server)].filter((room) => room !== undefined && room.server.answers) as Room[]
-      : [...rooms.values()].filter((room) => room.server.answers && room.server.open);
+      : [...rooms.values()].filter((room) => room.server.answers && room.server.open && !room.server.emptying);
     const fits = could.filter((room) => !room.taken && room.memory >= bytes && !poolIsFull(room, more)).sort((a, b) => b.memory - a.memory || (a.server.server < b.server.server ? -1 : 1))[0];
     if (fits) {
       fits.memory -= bytes; fits.pool += more;
@@ -222,9 +232,15 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
 
   /* what nobody used for long, and what takes space */
   const storable = (one: ComputerLoad) => one.server !== null && (one.seen === "asleep" || one.seen === "off") && !one.holds_memory && one.waits_ms === null && !one.unsaved && one.wanted !== "stored" && one.wanted !== "removed";
+  const movable = (one: ComputerLoad) => storable({ ...one, waits_ms: null, seen: one.seen === "waiting" ? "asleep" : one.seen });
   for (const [name, all] of here) {
     const room = rooms.get(name);
     if (!room?.server.answers) continue;
+    if (room.server.emptying) {
+      const under = all.filter((one) => one.wanted === "stored" && one.seen !== "stored").length;
+      for (const one of all.filter(movable).slice(0, Math.max(0, rules.storeAtOnce - under))) out.store.push({ computer_id: one.computer_id, why: "emptying" });
+      continue;
+    }
     const old = all.filter(storable).sort((a, b) => usedAt(a) - usedAt(b) || (a.computer_id < b.computer_id ? -1 : 1));
     let count = all.filter((one) => one.wanted === "stored" && one.seen !== "stored").length;
     for (const one of old) {

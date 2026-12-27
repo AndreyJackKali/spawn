@@ -31,7 +31,8 @@ export interface Case {
 
 const GIB = 1024 ** 3, MINUTE = 60_000;
 const TOOLSET = { id: "base", version: 1, digest: "sha256:" + "1".repeat(64) };
-const IMAGE = "registry.example/toolset-base@sha256:" + "1".repeat(64);
+/** The image that the suite asks for. On a real server the bench puts a real one in its place. */
+export const IMAGE = "registry.example/toolset-base@sha256:" + "1".repeat(64);
 const newComputer = () => `cmp_${randomBytes(12).toString("hex")}`;
 const newOp = () => `op_${randomBytes(12).toString("hex")}`;
 export const machineSpec = (over: Partial<MachineSpec> = {}): MachineSpec => ({
@@ -78,7 +79,7 @@ export const CONFORMANCE: Case[] = [
     async run(open) {
       const bench = await open(), spec = machineSpec(), op = newOp();
       const first = await bench.provider.ensure(spec, op);
-      await runCommand(bench.provider, spec, ["sh", "-c", "echo here > /run/mark"]);
+      await runCommand(bench.provider, spec, ["sh", "-c", "echo here > /run/mark"], "/", "root");
       for (const provider of [bench.provider, await bench.again()]) assert.deepEqual(await provider.ensure(spec, op), first);
       assert.equal(await says(bench.provider, spec, ["cat", "/run/mark"]), "here", "it was started anew");
       assert.deepEqual(await bench.left(spec.computer_id), whole);
@@ -107,7 +108,7 @@ export const CONFORMANCE: Case[] = [
     async run(open) {
       const bench = await open(), { provider } = bench, spec = machineSpec();
       const made = await provider.ensure(spec, newOp());
-      await runCommand(provider, spec, ["sh", "-c", "echo here > /run/mark"]);
+      await runCommand(provider, spec, ["sh", "-c", "echo here > /run/mark"], "/", "root");
       const id = `cmd_${randomBytes(12).toString("hex")}`;
       const had = await until(await provider.startCommand(spec, { command_id: id, words: ["sh", "-c", "echo start; sleep 0.3; echo finish"], cwd: "/workspace", user: "room" }), "start");
       assert.equal((await provider.sleep(spec, newOp())).state, "asleep");
@@ -126,7 +127,7 @@ export const CONFORMANCE: Case[] = [
     async run(open) {
       const { provider } = await open(), spec = machineSpec();
       const made = await provider.ensure(spec, newOp());
-      await runCommand(provider, spec, ["sh", "-c", "echo here > /run/mark"]);
+      await runCommand(provider, spec, ["sh", "-c", "echo here > /run/mark"], "/", "root");
       await provider.files.write(spec, "/workspace/kept.txt", Buffer.from("kept"));
       assert.equal((await provider.stop(spec, newOp())).state, "stopped");
       assert.equal((await provider.stop(spec, newOp())).state, "stopped", "stopped already");
@@ -134,7 +135,7 @@ export const CONFORMANCE: Case[] = [
       const started = await provider.start(spec, newOp());
       assert.equal(started.state, "running");
       assert.ok(started.boot !== null && started.boot !== made.boot, "nobody can tell that its programs ended");
-      assert.equal(await says(provider, spec, ["cat", "/run/mark"]), "");
+      assert.deepEqual((await runCommand(provider, spec, ["test", "-e", "/run/mark"])).end, { code: 1 });
       assert.equal(await says(provider, spec, ["cat", "/workspace/kept.txt"]), "kept");
       assert.equal(started.facts.may_reach, "nothing");
     },

@@ -63,7 +63,7 @@ test("the boot disk gets the size of its tool set, from the image and from a tem
 test("a second machine that a late answer made goes, and the older one stays", async () => {
   const { server, provider, left } = virtaxBench(), spec = machineSpec();
   await provider.ensure(spec, "op_1");
-  await runCommand(provider, spec, ["sh", "-c", "echo here > /run/mark"]);
+  await runCommand(provider, spec, ["sh", "-c", "echo here > /run/mark"], "/", "root");
   const [first] = [...server.machines.values()], client = server.client();
   const network = [...server.networks.values()][0]!, boot = await client.disk.fromImage("x", { labels: { ...first!.labels, "spawn.part": "boot", "spawn.made": String(Number(first!.labels!["spawn.made"]) + 5) } });
   await client.waitForReady(boot);

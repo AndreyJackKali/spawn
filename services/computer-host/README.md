@@ -19,6 +19,10 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | Saved copies of `/workspace`: pack, encrypt, send, read back, put back | [`guest/copies.sh`](guest/copies.sh), [`src/copies.ts`](src/copies.ts) | The real script passes with GNU tar in folders on a Linux machine, hostile archives included. Its bytes went over virtax's own test control plane, and to a stand-in for the object store |
 | Picked files, packed for others to start with | [`src/packs.ts`](src/packs.ts), [`src/tar.ts`](src/tar.ts), [`src/secrets.ts`](src/secrets.ts) | Passes with the in-memory provider, and a real GNU tar unpacks the archive as it was. Keys, wallet keys, seed phrases and passwords are found where they are written as they usually are, never one that was packed or taken apart. Its owner is told which files to look at first |
 | Figures for whoever runs it: how long work takes, what went wrong, what the gateway refused | [`src/measures.ts`](src/measures.ts) | Passes. It reads the host's own log and holds no room, file, site or key |
+| The host on virtax, started from one settings file | [`src/start.ts`](src/start.ts), [`deploy/`](deploy) | Passes over virtax's own test control plane |
+| The suite above on a real server | [`src/qualify.ts`](src/qualify.ts), [`src/testing/server-bench.ts`](src/testing/server-bench.ts) | Passes over virtax's own test control plane, all cases on one server, and leaves nothing there |
+| How long things take on a server, how many fit, and whether a computer is alone, also from the server's own ports | [`src/measure.ts`](src/measure.ts), [`src/reach.ts`](src/reach.ts) | Runs to its end. Whether something is reached is tried with real sockets, once with and once without a wall. Its figures mean something only on a real server |
+| Using a computer from a terminal, with SPAWN's own signed requests | [`src/drive.ts`](src/drive.ts) | Passes over real TLS |
 | The signed API | [`src/server.ts`](src/server.ts) | Passes over real HTTP and TLS |
 | The gateway's side of the host: open, shut, agree again after a restart, pass leases on | [`src/gateway.ts`](src/gateway.ts) | Passes with [the gateway's](../computer-gateway/README.md) own book, over its socket |
 | What the host needs beside it: gateway, room agent, saved copies, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces |
@@ -43,6 +47,8 @@ The contract with SPAWN is not copied here: [`src/contract.ts`](src/contract.ts)
 - **It refuses a version it wasn't tested with.** The one it was tested with is 0.1.23, with virtax's [SDK](https://www.npmjs.com/package/virtax).
 
 What virtax's test control plane can't show, and a real server has to: that labels show at once after a lost answer, that a disk is let go in time, how long anything takes, and that a machine really is alone.
+
+[Set up a server](../../docs/virtax-server.md) says how to find out, step by step.
 
 ## Add a provider
 

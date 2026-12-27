@@ -136,7 +136,7 @@ export class FakeVirtax {
         point: async (point: Point, options: { disk: Disk }) => ({ kind: "oci", point: point.id, disk: idOf(options.disk) }),
       },
       disk: {
-        create: (given: { size: number } & Described) => fake.change("disk.create", () => fake.newDisk(given.size, given)),
+        create: (given: { size: number } & Described) => fake.change("disk.create", () => { const disk = fake.newDisk(given.size, given); fake.guests.emptyDisk(disk.id); return disk; }),
         copy: (ref: string | Disk, given?: Described) => fake.change("disk.copy", () => {
           const from = fake.need(fake.disks, ref, "disk"), copy = fake.newDisk(from.size, given, from);
           fake.guests.copyDisk(from.id, copy.id);
