@@ -253,6 +253,24 @@ export const CONFORMANCE: Case[] = [
     },
   },
   {
+    name: "files that are gone are said to be, and no empty ones take their place",
+    async run(open) {
+      const bench = await open(), { provider } = bench, spec = machineSpec();
+      assert.equal(await provider.hasWorkspace(spec.computer_id), false);
+      await assert.rejects(provider.ensure({ ...spec, workspace: "keep" }, newOp()), faulty("gone"));
+      assert.deepEqual(await bench.left(spec.computer_id), nothing);
+      const { machine } = await provider.ensure(spec, newOp());
+      assert.equal(await provider.hasWorkspace(spec.computer_id), true);
+      assert.equal((await provider.ensure({ ...spec, workspace: "keep" }, newOp())).machine, machine);
+      await provider.discard(spec, newOp());
+      assert.deepEqual([await provider.hasWorkspace(spec.computer_id), await provider.hasWorkspace(machineSpec().computer_id)], [true, false]);
+      assert.notEqual((await provider.ensure({ ...spec, workspace: "keep" }, newOp())).machine, machine, "another machine has another name");
+      await provider.remove(spec, newOp());
+      assert.equal(await provider.hasWorkspace(spec.computer_id), false);
+      await assert.rejects(provider.ensure({ ...spec, generation: 2, workspace: "keep" }, newOp()), faulty("gone"));
+    },
+  },
+  {
     name: "a sweep never takes the files of a computer whose replacement is unfinished",
     async run(open) {
       for (const when of ["before", "after"] as const) {

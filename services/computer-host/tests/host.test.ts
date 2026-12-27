@@ -189,7 +189,10 @@ test("a server that lost power is noticed, and nothing is opened by itself", asy
   assert.equal((await done(b, awake, 1)).lease_generation, 1);
   b.server.machines.clear();
   await b.host.look();
-  assert.deepEqual([b.host.report(awake)!.seen, b.ports.open.size], ["none", 0]);
+  assert.deepEqual([b.host.report(awake)!.seen, b.ports.open.size], ["off", 0], "its files are there");
+  b.server.disks.clear();
+  await b.host.look();
+  assert.equal(b.host.report(awake)!.seen, "none");
 });
 
 test("a lost journal is filled from the server, with everything shut", async (t) => {
@@ -228,7 +231,7 @@ const workspaceOf = (b: HostBench) => [...b.server.disks.values()].filter((disk)
 const write = (b: HostBench, id: string, generation = 1) => b.host.provider.files.write({ computer_id: id, generation }, "/workspace/mine.txt", Buffer.from("mine"));
 const read = async (b: HostBench, id: string, generation: number) => Buffer.from(await b.host.provider.files.read({ computer_id: id, generation }, "/workspace/mine.txt", 0, 100)).toString();
 /** Lets the test act at one moment inside a call to the provider. */
-function during(b: HostBench, call: "list" | "ensure" | "observe" | "discard" | "stop", act: (go: () => Promise<unknown>, nth: number) => Promise<unknown>): void {
+function during(b: HostBench, call: "list" | "ensure" | "observe" | "discard" | "stop" | "remove" | "sleep", act: (go: () => Promise<unknown>, nth: number) => Promise<unknown>): void {
   const provider = b.host.provider as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>, real = provider[call]!.bind(provider);
   let nth = 0;
   provider[call] = (...args) => act(() => real(...args), ++nth);
@@ -428,6 +431,89 @@ test("a machine without an identity is replaced once, also when the first word a
   assert.equal((await done(b, id, 1)).seen, "awake");
 });
 
+/* What the second review found, and what lies next to it. */
+const SAVED = { workspace: { from: "saved" as const, saved_copy: saved } };
+const wipe = (b: HostBench, what: "all" | "machines" = "all") => { b.server.machines.clear(); if (what === "all") { b.server.disks.clear(); b.server.networks.clear(); } };
+const workspaces = (b: HostBench) => [...b.server.disks.values()].filter((disk) => disk.kind === "workspace").length;
+
+test("files that the server lost are never replaced by empty ones", async (t) => {
+  for (const from of [{}, SAVED]) for (const story of [["off", "awake"], ["awake"], ["asleep", "awake"], ["look", "awake"], ["off", "look", "awake"]] as const) {
+    const b = bench(t), id = newId("cmp");
+    await done(b, id, 1, from);
+    wipe(b); b.ports.said = [];
+    let lease = 1, report = b.host.report(id)!;
+    for (const step of story) {
+      if (step === "look") { await b.host.look(); report = b.host.report(id)!; } else report = await done(b, id, 1, { ...from, wanted: step, lease_generation: ++lease });
+      assert.deepEqual([report.seen, workspaces(b), b.server.machines.size], ["none", 0, 0], `${story.join()} at ${step}`);
+      if (step !== "look") assert.deepEqual([report.operation?.state, report.operation?.problem?.code], ["failed", "COMPUTER_LOST"], `${story.join()} at ${step}`);
+    }
+    assert.equal(b.ports.said.some((what) => what.startsWith("restore")), false, "the same generation isn't filled a second time");
+    // The next generation starts from what SPAWN has.
+    assert.equal((await done(b, id, 2, { ...SAVED, lease_generation: 9 })).seen, "awake");
+  }
+});
+
+test("a machine that is gone while its files are there is off, and the next one gets an identity of its own", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1); await write(b, id);
+  for (const look of [true, false]) {
+    wipe(b, "machines"); b.ports.said = [];
+    if (look) { await b.host.look(); assert.equal(b.host.report(id)!.seen, "off"); }
+    assert.equal((await done(b, id, 1)).seen, "awake");
+    assert.equal(await read(b, id, 1), "mine");
+    assert.ok(b.ports.said.includes("renew"), "it is another machine");
+  }
+});
+
+/** Lets one call to the provider begin, and holds it there. */
+function hold(b: HostBench, name: "remove" | "sleep" | "stop"): { reached: Promise<void>; go: () => void } {
+  let go = () => {}, at = () => {};
+  const gate = new Promise<void>((resolve) => { go = resolve; }), reached = new Promise<void>((resolve) => { at = resolve; });
+  during(b, name, async (act) => { at(); await gate; return act(); });
+  return { reached, go };
+}
+
+test("what is being taken away is taken away, and comes back only as a new machine", async (t) => {
+  for (const wanted of ["stored", "removed"] as const) {
+    const b = bench(t), id = newId("cmp");
+    await done(b, id, 1);
+    b.host.set(id, { saved_copy: { ...saved, taken_at: new Date(b.ms + 1).toISOString() }, changed_ms: b.ms });
+    const { reached, go } = hold(b, "remove");
+    b.host.accept("ensure", b.ensure(id, 1, { wanted })); await reached;
+    for (const other of ["awake", "off", "asleep"] as const) assert.throws(() => b.host.accept("ensure", b.ensure(id, 1, { wanted: other, lease_generation: 3 })), refusal("COMPUTER_GENERATION_STALE"));
+    assert.throws(() => b.host.accept("ensure", b.ensure(id, 2, { ...SAVED, lease_generation: 3 })), refusal("COMPUTER_WAKING"), "that one can come a little later");
+    go(); await b.settle();
+    assert.equal(b.host.report(id)!.seen, wanted);
+    assert.throws(() => b.host.accept("ensure", b.ensure(id, 1, { lease_generation: 3 })), refusal("COMPUTER_GENERATION_STALE"));
+    assert.equal((await done(b, id, 2, { ...SAVED, lease_generation: 3 })).seen, "awake");
+    assert.ok(b.ports.said.some((what) => what.startsWith("restore")));
+  }
+});
+
+test("a removal takes the place of a store that is under way", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1);
+  const { reached, go } = hold(b, "remove");
+  b.host.accept("ensure", b.ensure(id, 1, { wanted: "stored" })); await reached;
+  b.host.accept("ensure", b.ensure(id, 1, { wanted: "removed", lease_generation: 2 }));
+  go(); await b.settle();
+  assert.equal(b.host.report(id)!.seen, "removed");
+});
+
+test("what was overtaken writes nothing more about the computer", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1);
+  let go = () => {}, at = () => {};
+  const gate = new Promise<void>((resolve) => { go = resolve; }), reached = new Promise<void>((resolve) => { at = resolve; });
+  b.ports.fill = async () => { at(); await gate; };
+  b.host.accept("ensure", b.ensure(id, 2, SAVED)); await reached;
+  b.host.accept("ensure", b.ensure(id, 3, { ...SAVED, wanted: "off", lease_generation: 2 }));
+  go(); await b.settle();
+  assert.deepEqual([b.host.report(id)!.seen, b.host.journal.computer(id)!.made, b.host.journal.computer(id)!.filled_generation], ["off", false, 1]);
+  await b.host.look();
+  assert.equal(b.host.report(id)!.seen, "off");
+});
+
 /** Each story is told once without a fault, and then once for every step at which the host can die. */
 const STORIES: Record<string, { before: [number, Partial<DesiredComputer>][]; then: [number, Partial<DesiredComputer>]; seen: string }> = {
   make: { before: [], then: [1, {}], seen: "awake" },
@@ -495,3 +581,19 @@ for (const [name, story] of Object.entries(STORIES)) {
     }
   });
 }
+
+test("a machine with unsaved changes isn't given up unless it was said that they may go", async (t) => {
+  for (const [generation, over] of [[2, SAVED], [2, { workspace: { from: "empty" } }], [1, { wanted: "removed" }]] as const) {
+    const b = bench(t), id = newId("cmp");
+    await done(b, id, 1);
+    b.host.set(id, { changed_ms: b.ms });
+    const machines = [...b.server.machines.keys()], careful = b.ensure(id, generation, { ...over, lose_unsaved: false } as Partial<DesiredComputer>);
+    b.host.accept("ensure", careful); await b.settle();
+    const said = b.host.report(id, careful.op_id)!;
+    assert.deepEqual([said.operation?.state, said.operation?.problem?.code, said.generation, said.seen], ["refused", "COMPUTER_SAVE_FAILED", 1, "awake"]);
+    assert.deepEqual([...b.server.machines.keys()], machines);
+    b.host.set(id, { saved_copy: { ...saved, taken_at: new Date(b.ms + 1).toISOString() } });
+    assert.equal(b.host.accept("ensure", careful).operation?.state, "refused", "the same request keeps its answer");
+    assert.equal((await done(b, id, generation, { ...over, lose_unsaved: false } as Partial<DesiredComputer>)).operation?.state, "done");
+  }
+});

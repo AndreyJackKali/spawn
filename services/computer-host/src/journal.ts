@@ -17,8 +17,8 @@ export interface ComputerEntry {
   open_lease: number;
   /** The newest room lease SPAWN ever named for it. Nothing is opened under an older one. */
   newest_lease: number;
-  /** The generation whose machine took on an identity of its own. */
-  identity_generation: number;
+  /** The provider's name of the machine that took on an identity of its own. One that is made in its place needs another. */
+  identity_machine: string | null;
   /** The generation whose workspace was filled from a saved copy, or needed none. */
   filled_generation: number;
   /** The generation whose workspace a saved copy was being put into. Newer than the filled one while that is half done. */

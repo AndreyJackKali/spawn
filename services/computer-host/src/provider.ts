@@ -23,6 +23,8 @@ export interface ComputerProvider {
   ensure(spec: MachineSpec, op: string): Promise<MachineView>;
   /** Null when there is no machine, whatever else is left of the computer. */
   observe(computer: string): Promise<MachineView | null>;
+  /** Whether its files are here: a workspace that a machine of it was given, also when that machine is gone. */
+  hasWorkspace(computer: string): Promise<boolean>;
 
   /** Keeps the memory and frees the server. `called_off` when the machine runs on. */
   sleep(target: Target, op: string): Promise<MachineView>;
@@ -89,11 +91,13 @@ export interface MachineSpec extends Target {
   size: ComputerSize;
   boot_disk_bytes: number;
   workspace_bytes: number;
-  /** Whether the workspace disk that is already there goes on being used. */
+  /** Whether the workspace disk that is already there goes on being used. Without one, `keep` ends with `gone` and makes none. */
   workspace: "keep" | "empty";
 }
 export type MachineState = "running" | "asleep" | "stopped" | "moving";
 export interface MachineView extends Target {
+  /** The provider's own name for it. No two machines ever share one, whatever else they have in common. */
+  machine: string;
   state: MachineState;
   toolset: ToolsetPin;
   size: ComputerSize;
@@ -168,6 +172,8 @@ export type ProviderFault =
   /** The generation is not the one that is there. */
   | "stale"
   | "missing"
+  /** The files that should go on being used aren't there. */
+  | "gone"
   /** A command with this id was started before. */
   | "taken"
   /** The machine isn't in a state for this. */

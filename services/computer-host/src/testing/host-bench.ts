@@ -88,7 +88,7 @@ export class HostBench {
     throw new Error("the host never came to rest");
   }
   desired(over: Partial<DesiredComputer> = {}): DesiredComputer {
-    return { wanted: "awake", restart: false, lease_generation: 1, toolset: TOOLSET, size: "small", rules: { sites: ["github.com"], keys: [] }, workspace: { from: "empty", saved_copy: null }, cloned_from: null, ...over };
+    return { wanted: "awake", restart: false, lease_generation: 1, toolset: TOOLSET, size: "small", rules: { sites: ["github.com"], keys: [] }, workspace: { from: "empty", saved_copy: null }, cloned_from: null, lose_unsaved: true, ...over };
   }
   ensure(computer: string, generation: number, over: Partial<DesiredComputer> = {}, op = newId("op")): ComputerOperation<DesiredComputer> {
     return makeOperation("ensure", { op_id: op, computer_id: computer, generation, expires_at: new Date(this.ms + 15 * 60_000).toISOString(), input: this.desired(over) });

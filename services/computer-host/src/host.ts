@@ -86,16 +86,28 @@ export class ComputerHost {
     const lease = kind === "ensure" ? (operation.input as DesiredComputer).lease_generation : null, open = this.journal.openOperation(operation.computer_id);
     if (entry && lease !== null && lease < entry.newest_lease) throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "an older room lease");
     if (open) {
+      // Its files may be gone already. Whoever wants it back needs a new machine, with the files from the saved copy.
+      if (open.note["taking"] === true && !["stored", "removed"].includes((operation.input as Partial<DesiredComputer>).wanted!)) throw operation.generation > open.generation ? new ComputerRefusal("COMPUTER_WAKING", "it is being taken away") : new ComputerRefusal("COMPUTER_GENERATION_STALE", "this machine is being taken away. Another one needs a new generation");
       if (lease === null || open.kind !== "ensure" || lease <= (open.input as DesiredComputer).lease_generation) throw new ComputerRefusal("COMPUTER_WAKING", "another change is under way");
-      this.journal.putOperation({ ...open, state: "failed", problem: new ComputerRefusal("COMPUTER_ROOM_OFF").toProblem() });
-      this.log("overtaken", { computer: operation.computer_id, lease });
     }
     const made: OperationEntry = {
       op_id: operation.op_id, computer_id: operation.computer_id, generation: operation.generation, kind, input_digest: operation.input_digest, input: operation.input,
       state: "accepted", problem: null, note: {}, attempts: 0, due_ms: now, made_ms: now,
     };
-    if (kind === "ensure") this.want(entry, made, operation.input as DesiredComputer);
-    else if (!entry || entry.generation !== operation.generation) throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "no such machine");
+    if (kind === "ensure") {
+      const desired = operation.input as DesiredComputer, takes = desired.wanted === "removed" || (entry !== null && operation.generation > entry.generation && desired.workspace.from !== "keep");
+      if (entry && takes && !desired.lose_unsaved && !putAway(entry) && this.unsaved(entry)) {
+        // Written down, so that the same request gets the same answer once everything is saved.
+        Object.assign(made, { state: "refused", problem: new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem() });
+        this.journal.putOperation(made);
+        return made;
+      }
+      if (open) {
+        this.journal.putOperation({ ...open, state: "failed", problem: new ComputerRefusal("COMPUTER_ROOM_OFF").toProblem() });
+        this.log("overtaken", { computer: operation.computer_id, lease });
+      }
+      this.want(entry, made, desired);
+    } else if (!entry || entry.generation !== operation.generation) throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "no such machine");
     this.journal.putOperation(made);
     return made;
   }
@@ -111,13 +123,14 @@ export class ComputerHost {
     if (entry && !newer && putAway(entry) && desired.wanted !== "stored" && desired.wanted !== "removed") throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "this machine was taken away. Another one needs a new generation");
     if (entry && newer && desired.workspace.from === "keep" && entry.filling_generation > entry.filled_generation) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "its workspace is only half put back");
     const base: ComputerEntry = entry ?? {
-      computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_generation: 0,
+      computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null,
       filled_generation: 0, filling_generation: 0, made: false, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, problem: null,
     };
     this.journal.putComputer({
       ...base, desired, generation: operation.generation, newest_lease: Math.max(base.newest_lease, desired.lease_generation),
       // A new generation is a new machine. What was said of the old one doesn't hold for it.
-      ...(newer ? { made: false, boot: null, open_lease: 0, ...this.before(entry, desired), ...(desired.workspace.from === "keep" ? {} : { changed_ms: null }) } : {}),
+      ...(newer ? { made: false, boot: null, open_lease: 0, ...this.before(entry, desired), // Files that come from elsewhere have nothing to do with the copies of these.
+        ...(desired.workspace.from === "keep" ? {} : { changed_ms: null, saved_copy: null }) } : {}),
     }, this.now());
   }
 
@@ -136,7 +149,7 @@ export class ComputerHost {
     return readReport({
       schema: COMPUTER_SCHEMA, computer_id: entry.computer_id, generation: entry.generation, revision: entry.revision, lease_generation: entry.open_lease, seen: entry.seen,
       seen_at: iso(entry.seen_ms), server: this.server, saved_copy: entry.saved_copy, last_used_at: isoOrNull(entry.last_used_ms), changed_at: isoOrNull(entry.changed_ms),
-      commands_running: this.commandsRunning(computer), operation: operation && { op_id: operation.op_id, state: operation.state, problem: operation.problem }, problem: entry.problem,
+      commands_running: this.commandsRunning(computer), filled: entry.filled_generation === entry.generation, operation: operation && { op_id: operation.op_id, state: operation.state, problem: operation.problem }, problem: entry.problem,
     });
   }
   /** Replaced by the part that runs commands. */
@@ -186,7 +199,7 @@ export class ComputerHost {
         if (this.journal.computer(view.computer_id)) return;
         this.log("found_without_record", { computer: view.computer_id, generation: view.generation });
         this.journal.putComputer({
-          computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_generation: 0,
+          computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null,
           filled_generation: view.generation, filling_generation: 0, made: true, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), problem: null,
         }, this.now());
       });
@@ -199,11 +212,12 @@ export class ComputerHost {
     const view = listed?.generation === entry.generation ? listed : await this.provider.observe(entry.computer_id);
     if (view?.state === "moving") return;
     if (view?.generation !== entry.generation) {
-      // Turned off after a replacement that didn't work out: there is no machine of this generation, or not yet.
-      if (entry.seen === "off" && !entry.made) return;
+      const files = await this.provider.hasWorkspace(entry.computer_id);
+      // Turned off, and there is no machine of this generation, or not yet. Its files are what counts.
+      if (entry.seen === "off" && !entry.made && files) return;
       await this.ports.gateway.close(entry);
-      this.log("machine_gone", { computer: entry.computer_id, generation: entry.generation });
-      this.set(entry.computer_id, { seen: "none", open_lease: 0, made: false, boot: null });
+      this.log("machine_gone", { computer: entry.computer_id, generation: entry.generation, files: files ? "kept" : "gone" });
+      this.set(entry.computer_id, { seen: files ? "off" : "none", open_lease: 0, made: false, boot: null, problem: files ? null : faultProblem("COMPUTER_LOST") });
       return;
     }
     const now = seenOf(view), restarted = view.boot !== null && entry.boot !== null && view.boot !== entry.boot;
@@ -279,6 +293,7 @@ export class ComputerHost {
       // An asleep machine stays as it is. A new one was not made. Both wait.
       return this.end(operation, "failed", new ComputerRefusal("COMPUTER_NO_SPACE").toProblem(), "waiting");
     }
+    if (isFault(error, "gone")) return this.end(operation, "failed", faultProblem("COMPUTER_LOST"), "none");
     if (isFault(error, "called_off") || isFault(error, "refused")) return this.end(operation, "failed", faultProblem("COMPUTER_CANNOT_START"), "failed");
     if (!(error instanceof ProviderError)) this.log("fault", { computer: operation.computer_id, error: error instanceof Error ? error.name : "unknown" });
     // The answer was lost, nothing answers, or something broke that nobody thought of. What was done can be done again.
@@ -332,19 +347,25 @@ export class ComputerHost {
     if (desired.restart) await this.restart(operation, target);
     const spec = this.spec(entry, desired);
     this.go(operation);
-    let machine = await this.provider.ensure(spec, op);
+    let machine: MachineView;
+    try { machine = await this.provider.ensure(spec, op); } catch (error) {
+      // A machine without its files is of no use. What takes it away leaves every workspace alone, in case that was only a wrong answer.
+      if (isFault(error, "gone")) await this.provider.discard(target, op);
+      throw error;
+    }
     for (;;) {
       this.go(operation);
       if (this.journal.computer(entry.computer_id)!.filled_generation !== entry.generation) {
         if (desired.workspace.from === "saved") {
           this.set(entry.computer_id, { filling_generation: entry.generation });
           await this.ports.restore.restore(target, desired.workspace.saved_copy!);
+          this.go(operation);
         }
         // Files that came with the machine are not a change to them.
         this.set(entry.computer_id, { filled_generation: entry.generation, ...(desired.workspace.from === "keep" ? {} : { changed_ms: null }) });
       }
       this.set(entry.computer_id, { made: true, boot: machine.boot });
-      if (this.journal.computer(entry.computer_id)!.identity_generation === entry.generation || await this.ports.agent.renew(target)) break;
+      if (this.journal.computer(entry.computer_id)!.identity_machine === machine.machine || await this.ports.agent.renew(target)) break;
       // It may be the copy that is wrong and not the computer, so it is made once more, with its files kept.
       // Only once it is certain that the first one went does a second failure count.
       if (operation.note["replaced"] === true) throw failed("COMPUTER_IDENTITY_NOT_RENEWED");
@@ -354,7 +375,8 @@ export class ComputerHost {
       this.note(operation, "replaced", true);
       machine = await this.provider.ensure(spec, op);
     }
-    this.set(entry.computer_id, { identity_generation: entry.generation });
+    this.go(operation);
+    this.set(entry.computer_id, { identity_machine: machine.machine });
 
     // Read back what the provider really has. Anything else than asked keeps it shut.
     const view = await this.provider.observe(entry.computer_id);
@@ -391,7 +413,8 @@ export class ComputerHost {
     if (!toolset) throw new ComputerRefusal("COMPUTER_TOOLSET_RETIRED");
     return {
       computer_id: entry.computer_id, generation: entry.generation, toolset: desired.toolset, image: toolset.image, size: desired.size, boot_disk_bytes: toolset.boot_disk_bytes,
-      workspace_bytes: COMPUTER_LIMITS.workspaceBytes, workspace: desired.workspace.from === "keep" ? "keep" : "empty",
+      workspace_bytes: COMPUTER_LIMITS.workspaceBytes, // Once it was filled it is never made anew. If it isn't there then, it was lost, and that has to be said.
+      workspace: desired.workspace.from === "keep" || entry.filled_generation === entry.generation ? "keep" : "empty",
     };
   }
 
@@ -407,14 +430,17 @@ export class ComputerHost {
       const lease = entry.open_lease, rules = entry.desired?.rules;
       await this.ports.gateway.close(target);
       this.set(entry.computer_id, { open_lease: 0 });
+      this.go(operation);
       try { await this.provider.sleep(target, operation.op_id); } catch (error) {
         if (!isFault(error, "called_off")) throw error;
         // It runs on, so it has to be usable again.
+        this.go(operation);
         if (lease > 0 && rules) await this.ports.gateway.open(target, { lease_generation: lease, rules });
         this.set(entry.computer_id, { seen: "awake", open_lease: lease });
         throw new Ended("failed", faultProblem("COMPUTER_STAYED_AWAKE"));
       }
     } else await this.ports.gateway.close(target);
+    this.go(operation);
     this.set(entry.computer_id, { seen: view.state === "stopped" ? "off" : "asleep", open_lease: 0 });
   }
 
@@ -423,28 +449,41 @@ export class ComputerHost {
     await this.ports.gateway.close(target);
     this.set(entry.computer_id, { open_lease: 0 });
     const view = await this.provider.observe(entry.computer_id);
-    // Its files can be there without a machine: the old one went, and the new one couldn't be made.
-    if (!view) return void this.set(entry.computer_id, { seen: entry.filled_generation > 0 ? "off" : "none", made: false, boot: null });
+    this.go(operation);
+    if (!view) {
+      // Its files can be there without a machine: the old one went, and the new one couldn't be made.
+      const files = await this.provider.hasWorkspace(entry.computer_id);
+      this.go(operation);
+      this.set(entry.computer_id, { seen: files ? "off" : "none", made: false, boot: null });
+      if (!files && (entry.filled_generation === entry.generation || (entry.desired?.workspace.from === "keep" && entry.filled_generation > 0))) throw new ProviderError("gone");
+      return;
+    }
     // The one that is there can be older, when the one that should have replaced it wasn't made.
     const there: Target = { computer_id: entry.computer_id, generation: view.generation };
     if (there.generation !== entry.generation) await this.ports.gateway.close(there);
-    if (view.state !== "stopped") { await this.rest(there); this.go(operation); await this.provider.stop(there, operation.op_id); }
+    if (view.state !== "stopped") { await this.rest(there); this.go(operation); await this.provider.stop(there, operation.op_id); this.go(operation); }
     this.set(entry.computer_id, { seen: "off", boot: null });
   }
 
   private async toStored(operation: OperationEntry, entry: ComputerEntry): Promise<void> {
-    const unsaved = entry.changed_ms !== null && (entry.saved_copy === null || entry.changed_ms > Date.parse(entry.saved_copy.taken_at));
+    // What the server lost wasn't put away. The saved copy may be older than what was there.
+    if (operation.note["taking"] !== true && entry.filled_generation === entry.generation && !await this.provider.hasWorkspace(entry.computer_id)) throw new ProviderError("gone");
     // SPAWN has it saved first. Should it ever not have, the files count for more than the space.
-    if (unsaved) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "there are changes that no saved copy has");
+    if (this.unsaved(entry)) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "there are changes that no saved copy has");
     await this.toGone(operation, entry, entry.saved_copy ? "stored" : "none");
   }
 
+  /** Whether there may be changes that no saved copy has. What runs can change something at any moment. */
+  private unsaved(entry: ComputerEntry): boolean {
+    return entry.seen !== "none" && ((entry.changed_ms !== null && (entry.saved_copy === null || entry.changed_ms > Date.parse(entry.saved_copy.taken_at))) || this.commandsRunning(entry.computer_id) > 0);
+  }
   private async toGone(operation: OperationEntry, entry: ComputerEntry, as: SeenState): Promise<void> {
     const target: Target = entry;
     await this.ports.gateway.close(target);
     this.set(entry.computer_id, { open_lease: 0 });
     await this.rest(target);
-    this.go(operation);
+    // Whatever wants it back from here on would find it half gone.
+    this.note(operation, "taking", true);
     await this.provider.remove(target, operation.op_id);
     if (await this.provider.observe(entry.computer_id)) throw new ProviderError("unclear", "it is still there");
     this.set(entry.computer_id, { seen: as, made: false, boot: null, filled_generation: 0, filling_generation: 0 });
