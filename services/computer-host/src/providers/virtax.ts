@@ -128,9 +128,9 @@ export class VirtaxProvider implements ComputerProvider {
     const neighbours = nets[0] ? await say(this.client.machine.list({ network: nets[0].network })) : [];
     const workspace = machine.devices.find((device) => device.kind === "block" && device.name === "workspace");
     const wanted = COMPUTER_SIZES[size];
-    const own = workspace?.kind === "block" && workspace.mountAt === WORKSPACE && (await this.disks(labelOf(machine, L.computer), "workspace")).some((disk) => disk.id === workspace.disk);
+    const own = workspace?.kind === "block" && workspace.mountAt === WORKSPACE && (await this.disks(labelOf(machine, L.computer), "workspace")).some((disk) => disk.id === workspace.disk && !disk.lost);
     return {
-      computer_id: labelOf(machine, L.computer), generation: generationOf(machine),
+      machine: machine.id, computer_id: labelOf(machine, L.computer), generation: generationOf(machine),
       state: machine.phase !== machine.wanted ? "moving" : machine.phase === "running" ? "running" : machine.phase === "hibernated" ? "asleep" : machine.phase === "stopped" ? "stopped" : "moving",
       toolset: { id: labelOf(machine, L.toolsetId), version: Number(labelOf(machine, L.toolsetVersion)), digest: labelOf(machine, L.toolset) }, size,
       facts: {
@@ -170,6 +170,12 @@ export class VirtaxProvider implements ComputerProvider {
 
   /* ----------------------------------------------------- making things -- */
 
+  /** Only one that a machine was given counts, since a new one that a late answer
+   * left is empty. And virtax never uses one again whose newest writes were lost. */
+  async hasWorkspace(computer: string): Promise<boolean> {
+    return (await this.disks(computer, "workspace")).some((disk) => labelOf(disk, L.used) !== "" && !disk.lost);
+  }
+
   private signal(): AbortSignal { return AbortSignal.timeout(this.waitMs); }
 
   ensure(spec: MachineSpec, op: string): Promise<MachineView> {
@@ -181,11 +187,17 @@ export class VirtaxProvider implements ComputerProvider {
   }
 
   private async make(spec: MachineSpec, op: string, withWorkspace: boolean): Promise<OciMachine> {
+    if (withWorkspace && spec.workspace === "keep" && !await this.hasWorkspace(spec.computer_id)) throw new ProviderError("gone", "there is no workspace to keep");
     const [first, ...others] = await this.machines(spec.computer_id);
     if (first && generationOf(first) > spec.generation) throw new ProviderError("stale");
     let machine: OciMachine | undefined = first && generationOf(first) === spec.generation ? first : undefined;
     // An answer that came late can have left a second one. The oldest counts, since work may have been done in it.
     for (const other of machine ? others : [first, ...others]) if (other) await this.removeMachine(other);
+    if (machine && await this.isBroken(machine)) {
+      await this.removeMachine(machine);
+      await this.clean(spec, (generation) => generation === spec.generation, ["boot"]);
+      machine = undefined;
+    }
     machine ??= await this.create(spec, op);
     machine = await this.toPhase(machine, "running");
     const wanted = COMPUTER_SIZES[spec.size];
@@ -193,6 +205,12 @@ export class VirtaxProvider implements ComputerProvider {
       machine = await say(this.client.machine.resize(machine.id, { cpus: wanted.cpus, memory: wanted.memory })) as OciMachine;
     }
     return withWorkspace ? this.attach(machine, spec, op) : machine;
+  }
+
+  /** Without a disk it was made with, it can never start again. Its workspace isn't one of those: that can go to another machine. */
+  private async isBroken(machine: OciMachine): Promise<boolean> {
+    const disks = new Map((await this.disks(labelOf(machine, L.computer))).map((disk) => [disk.id as string, disk]));
+    return machine.devices.some((device) => device.kind === "block" && device.name !== "workspace" && (disks.get(device.disk)?.lost !== undefined || !disks.has(device.disk)));
   }
 
   private async create(spec: MachineSpec, op: string): Promise<OciMachine> {
@@ -236,10 +254,10 @@ export class VirtaxProvider implements ComputerProvider {
     if (!attached) {
       // One that a late answer left can look like the right one. The one that was used before is.
       const used = (disk: Disk) => (labelOf(disk, L.used) ? 1 : 0);
-      const disks = (await this.disks(spec.computer_id, "workspace")).sort((a, b) => generationOf(b) - generationOf(a) || used(b) - used(a));
+      const disks = (await this.disks(spec.computer_id, "workspace")).filter((one) => !one.lost).sort((a, b) => generationOf(b) - generationOf(a) || used(b) - used(a));
       let disk = disks.find((one) => generationOf(one) === spec.generation || spec.workspace === "keep");
       if (!disk) {
-        if (spec.workspace === "keep") throw new ProviderError("refused", "there is no workspace to keep");
+        if (spec.workspace === "keep") throw new ProviderError("gone", "there is no workspace to keep");
         disk = await say(client.disk.create({ size: spec.workspace_bytes, name: `${spec.computer_id}-workspace`, labels: this.labels(spec, op, "workspace") }));
       }
       disk = await say(client.waitForReady(disk, { signal: this.signal() }));
@@ -480,7 +498,7 @@ const FAULTS: Readonly<Record<string, ProviderFault>> = {
   "wrong-phase": "wrong_state",
   // Something isn't there yet, or not let go yet. It comes by itself.
   "not-ready": "unclear", "disk-not-let-go": "unclear", "disk-in-use": "unclear", "network-in-use": "unclear", "name-in-use": "unclear", "disk-not-whole": "unclear", "not-settled": "unclear", "disks-not-said": "unclear",
-  "disk-lost": "refused", "disk-in-doubt": "refused", "never-ready": "refused", "point-failed": "refused",
+  "disk-lost": "unclear", "disk-in-doubt": "refused", "never-ready": "refused", "point-failed": "refused",
   denied: "refused",
 };
 const BY_CLASS: Readonly<Record<string, ProviderFault>> = { invalid: "refused", missing: "missing", conflict: "refused", exhausted: "no_space", forbidden: "refused", unavailable: "unreachable" };

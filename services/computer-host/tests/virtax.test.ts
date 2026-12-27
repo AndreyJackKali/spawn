@@ -112,17 +112,34 @@ test("a point that failed is never started from", async () => {
 
 test("each failure of virtax becomes the one thing that the host should do", async () => {
   const expected: Record<ProviderFault, [string, string][]> = {
-    unclear: [["unavailable", "outcome-unknown"], ["unavailable", "connection-lost"], ["unavailable", "timed-out"], ["conflict", "not-ready"], ["conflict", "disk-in-use"], ["conflict", "network-in-use"], ["conflict", "disk-not-let-go"]],
+    unclear: [["unavailable", "outcome-unknown"], ["unavailable", "connection-lost"], ["unavailable", "timed-out"], ["conflict", "not-ready"], ["conflict", "disk-in-use"], ["conflict", "network-in-use"], ["conflict", "disk-not-let-go"], ["conflict", "disk-lost"]],
     unreachable: [["unavailable", "api-unreachable"], ["unavailable", "unreachable"], ["unavailable", "no-leader"], ["unavailable", "something-new"]],
     no_space: [["exhausted", "no-room"], ["exhausted", "pool-full"]], disk_full: [["exhausted", "no-space"]],
     missing: [["missing", "no-such-machine"], ["missing", "no-such-exec"], ["missing", "not-found"]],
     taken: [["conflict", "exec-name-taken"]], wrong_state: [["conflict", "wrong-phase"]],
-    refused: [["forbidden", "denied"], ["invalid", "over-limit"], ["conflict", "disk-lost"], ["conflict", "never-ready"], ["forbidden", "unproven"], ["conflict", "something-new"]],
-    lost: [["unavailable", "cut-short"]], stale: [], called_off: [],
+    refused: [["forbidden", "denied"], ["invalid", "over-limit"], ["conflict", "never-ready"], ["forbidden", "unproven"], ["conflict", "something-new"]],
+    lost: [["unavailable", "cut-short"]], gone: [], stale: [], called_off: [],
   };
   for (const [fault, failures] of Object.entries(expected)) for (const [cls, code] of failures) assert.equal(translated(new FakeError(cls, code)).fault, fault, code);
   assert.equal(translated(new DOMException("too long", "TimeoutError")).fault, "unclear");
   assert.throws(() => translated(new TypeError("a mistake of ours")), TypeError);
+});
+
+test("a disk that virtax lost writes of is never gone on with", async () => {
+  const { server, provider } = virtaxBench(), spec = machineSpec(), keep = { ...spec, workspace: "keep" as const };
+  const { machine } = await provider.ensure(spec, "op_1");
+  const lose = (name: string) => { const [id, disk] = [...server.disks].find(([, one]) => one.name === `${spec.computer_id}-${name}`)!; server.disks.set(id, { ...disk, lost: "worker-1" } as never); };
+  lose("boot");
+  const other = await provider.ensure(keep, "op_2");
+  assert.notEqual(other.machine, machine, "another machine, with the same files");
+  assert.deepEqual([await provider.hasWorkspace(spec.computer_id), other.facts.workspace_attached, server.machines.size], [true, true, 1]);
+  lose("workspace");
+  assert.equal(await provider.hasWorkspace(spec.computer_id), false);
+  assert.equal((await provider.observe(spec.computer_id))!.facts.workspace_attached, false);
+  await assert.rejects(provider.ensure(keep, "op_3"), (error) => isFault(error, "gone"));
+  await provider.discard(spec, "op_3");
+  await provider.ensure({ ...spec, generation: 2 }, "op_4");
+  assert.equal(await provider.hasWorkspace(spec.computer_id), true);
 });
 
 test("a full disk is told apart from a full server", async () => {
