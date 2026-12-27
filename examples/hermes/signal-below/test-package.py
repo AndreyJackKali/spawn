@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline packaging/consistency tests; generated native-shaped exports are test doubles."""
-import argparse, copy, hashlib, importlib.util, json, subprocess, tempfile, zipfile
+import argparse, copy, hashlib, importlib.util, io, json, os, subprocess, sys, tempfile, zipfile
+from unittest.mock import patch
 from pathlib import Path
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output-dir',type=Path,help='Retain both generated test-only candidate ZIPs for cross-repository inspector tests.')
@@ -46,6 +47,23 @@ with tempfile.TemporaryDirectory() as tmp:
     candidate=tmp/'candidate.zip'
     subprocess.run(['python3',str(root/'build.py'),'--mode','candidate','--art',str(root/'fixture-art.json'),'--art-receipt',str(arp),'--qa-receipt',str(qrp),'--output',str(candidate)],check=True,capture_output=True)
     with zipfile.ZipFile(candidate) as z:assert json.loads(z.read('TEST-REPORT.json'))['provenance']['verification'].startswith('Structural consistency only')
+    # A caller-owned art path may disappear after the single validated read.
+    # Runtime replay and the final package must still use those captured bytes.
+    changing_art=tmp/'changing-art.json';changing_art.write_bytes(art_source.encode())
+    captured_package=tmp/'captured-art.zip';original_load=builder.load_art
+    def capture_then_remove(path):
+        captured=original_load(path)
+        assert path==changing_art
+        path.unlink()
+        return captured
+    with patch.object(builder,'load_art',capture_then_remove), patch.object(sys,'argv',[
+        str(root/'build.py'),'--mode','candidate','--art',str(changing_art),
+        '--art-receipt',str(arp),'--qa-receipt',str(qrp),'--output',str(captured_package)]), patch('sys.stdout',new_callable=io.StringIO):
+        builder.main()
+    assert not changing_art.exists()
+    with zipfile.ZipFile(captured_package) as z:
+        assert z.read('art.json')==art_source.encode()
+        assert json.loads(z.read('TEST-REPORT.json'))['mode']=='candidate'
     # Naming an input as the output must refuse instead of destroying the
     # evidence it just packaged, directly or through a symlink/hard-link alias.
     receipt_bytes=arp.read_bytes();alias=tmp/'receipt-alias.json';alias.symlink_to(arp)
@@ -230,4 +248,19 @@ with tempfile.TemporaryDirectory() as tmp:
     else:raise AssertionError('200-deep export accepted by load_json')
     bracketed=tmp/'bracketed-receipt.json';bracketed.write_text('{"a":"'+'['*200+'"}')
     assert builder.load_json(bracketed)=={'a':'['*200}
+    # Bounded input reads: a FIFO stats as size 0, so a stat-then-read
+    # bound blocks forever on it; an oversized export must be refused
+    # from the bytes read, not loaded whole first.
+    if hasattr(os,'mkfifo'):
+        fifo=tmp/'input.fifo';os.mkfifo(fifo)
+        for load in (lambda:builder.load_json(fifo),
+                     lambda:builder.load_art(fifo),
+                     lambda:builder.post_qa_evidence(fifo,fix_path,source)):
+            try:load()
+            except ValueError:pass
+            else:raise AssertionError('FIFO input accepted or read')
+    oversized=tmp/'oversized.json';oversized.write_bytes(b'{' + b' '*(1024*1024) + b'}')
+    try:builder.load_json(oversized)
+    except ValueError:pass
+    else:raise AssertionError('oversized input export accepted')
 print('PASS exact final-source and explicit post-QA-fix packages, canonical ZIP, source hashes, retained two receipts, local final-byte tests and expanded provenance/argument rejection cases; no authenticity assertion')
