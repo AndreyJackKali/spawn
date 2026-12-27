@@ -825,6 +825,42 @@ test("the cache counts the Age header against the freshness lifetime", async () 
   assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "599" }, 2_000), 2);
 });
 
+test("the cache counts the Date header against the freshness lifetime", async () => {
+  const epoch = Date.UTC(2026, 11, 14, 12, 0, 0);
+  const resolveTwice = async (headers, secondAt) => {
+    let clock = epoch;
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(hostedDoc()), {
+        headers: { "content-type": "application/json", ...headers },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => clock });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    clock = epoch + secondAt;
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  const dateAt = (offsetSeconds) => new Date(epoch + offsetSeconds * 1000).toUTCString();
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(-600) }, 0), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(-86400) }, 0), 2);
+  assert.equal(await resolveTwice({ date: dateAt(-3600) }, 0), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(-300) }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(-300) }, 301_000), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(0) }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(600) }, 601_000), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(-570) }, 29_000), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: dateAt(-570) }, 31_000), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: "Monday, 14-Dec-26 11:50:00 GMT" }, 0), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: "Monday, 14-Dec-26 12:00:00 GMT" }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: "Mon Dec 14 11:50:00 2026" }, 0), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", date: "Mon Dec 14 12:00:00 2026" }, 0), 1);
+  for (const date of ["0", "Mon, 31 Feb 2026 12:00:00 GMT", "Tue, 14 Dec 2026 12:00:00 GMT", "Mon, 14 Dec 2026 24:00:00 GMT"]) {
+    assert.equal(await resolveTwice({ "cache-control": "max-age=600", date }, 0), 2, date);
+  }
+});
+
 test("the cache never outlives the shortest or a malformed max-age", async () => {
   // max-age is delta-seconds: bare digits (RFC 9111 §5.2.2.1). A regex
   // that reads the digit prefix of "86400junk", keeps the first of two
@@ -906,6 +942,10 @@ test("the cache honours an Expires lifetime when no max-age is sent", async () =
     await resolveTwice({ "cache-control": "max-age=600", expires: expiresIn(-1000) }, 601_000),
     2,
   );
+  // Date is already spent in an absolute Expires, so it is not counted twice.
+  assert.equal(await resolveTwice({ expires: expiresIn(300_000), date: expiresIn(-300_000) }, 299_000), 1);
+  assert.equal(await resolveTwice({ expires: expiresIn(300_000), date: expiresIn(-300_000) }, 301_000), 2);
+  assert.equal(await resolveTwice({ expires: expiresIn(300_000), date: "not-a-date" }, 0), 2);
 });
 
 test("non-HTTP whitespace does not pad cache headers into validity", async () => {
