@@ -48,10 +48,16 @@ const ESCAPES = new RegExp([
 export function plainLines(raw: string): string[] {
   return raw.replace(ESCAPES, "").replaceAll("\r\n", "\n").split("\n").map((line) => {
     const last = line.replace(/\r+$/, "");
-    let shown = last.slice(last.lastIndexOf("\r") + 1).replaceAll("\t", "    ");
-    while (/[^\x08]\x08/.test(shown)) shown = shown.replace(/[^\x08]\x08/g, "");
-    return shown.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu, "");
+    return backspaced(last.slice(last.lastIndexOf("\r") + 1).replaceAll("\t", "    ")).replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu, "");
   });
+}
+
+/** In one pass, since a program may write as many of them as it likes. */
+function backspaced(line: string): string {
+  if (!line.includes("\b")) return line;
+  const kept: string[] = [];
+  for (const letter of line) if (letter === "\b") kept.pop(); else kept.push(letter);
+  return kept.join("");
 }
 
 /** The words of a command on one line, as a shell would take them. A letter that
@@ -77,6 +83,8 @@ const VALUE = /(?:["']?\s{0,4}[:=]\s{0,4}|\s)["']?[^\s"']{8,}/;
 const JWT = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./;
 const KEY_BEGINS = /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|Static key)/i, KEY_ENDS = /-----END [A-Z0-9 ]*(?:PRIVATE KEY|Static key)/i;
 const looksLikeKey = (line: string): boolean => {
+  // No key is shorter, and a program may write very many lines.
+  if (line.length < 8) return false;
   if (SECRET_PATTERNS.some((pattern) => pattern.test(line)) || JWT.test(line) || labelledKey(line) !== null || hasCredentialUserinfo(line) || looksLikeWalletKey(line)) return true;
   const label = LABEL.exec(line);
   return label !== null && VALUE.test(line.slice(label.index + label[0].length));

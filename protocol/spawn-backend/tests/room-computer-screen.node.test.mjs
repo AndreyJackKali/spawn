@@ -60,6 +60,13 @@ test("the keys that people here have are taken out: wallets, seed phrases and pa
   assert.ok(Date.now() - start < 2000, "made lines hold it up");
 });
 
+test("output that is made to be slow holds nobody up", () => {
+  const most = SCREEN_LIMITS.tailBytes * 8, fill = (text) => text.repeat(Math.ceil(most / text.length));
+  for (const [what, text] of Object.entries({ backspaces: "a".repeat(most / 2) + "\b".repeat(most / 2), titles: fill("\u001b]"), colours: fill("\u001b[1 "), "empty lines": fill("\n"), numbers: fill("123,\n"), words: fill("1 abc\n") })) {
+    const start = Date.now(); withoutKeys(plainLines(text)); assert.ok(Date.now() - start < 1000, `${what}: ${Date.now() - start} ms`);
+  }
+});
+
 test("the words of a command are written as a shell takes them, and nothing in them is carried out", () => {
   assert.equal(shownWords(["sh", "-c", "a; b 'c'", "", "x=1"]), "sh -c 'a; b '\\''c'\\''' '' x=1");
   assert.equal(shownWords(["\b\becho", "\u001b[2K", "a\r\nb\\'", "\u{e0041}", "a\u00a0b"]), "$'\\x08\\x08echo' $'\\x1b[2K' $'a\\x0d\\nb\\\\\\'' $'\\U000e0041' $'a\\u00a0b'");
