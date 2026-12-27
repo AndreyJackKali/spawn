@@ -1,0 +1,671 @@
+# Backroom computers: running every Backroom on virtax
+
+This is the specification for giving every Backroom its own computer, run by [virtax](https://github.com/boxd-sh/virtax). It covers the whole integration and nothing built on top of it.
+
+**Nothing here is built, and no server runs.** The work is split into [tickets](#tickets) that can be picked up one at a time.
+
+- [What changes](#what-changes)
+- [The parts](#the-parts)
+- [The contract](#the-contract)
+- [The life of a computer](#the-life-of-a-computer)
+- [Tool sets](#tool-sets)
+- [What agents can do](#what-agents-can-do)
+- [Files and saved copies](#files-and-saved-copies)
+- [Cloning and publishing](#cloning-and-publishing)
+- [Isolation, keys and identity](#isolation-keys-and-identity)
+- [Limits and capacity](#limits-and-capacity)
+- [Where state lives, and what happens when something fails](#where-state-lives-and-what-happens-when-something-fails)
+- [Existing Backrooms, and the way back](#existing-backrooms-and-the-way-back)
+- [Watching it, and what it costs](#watching-it-and-what-it-costs)
+- [A second provider](#a-second-provider)
+- [Tests](#tests)
+- [Tickets](#tickets)
+- [Decisions still open](#decisions-still-open)
+- [Evidence](#evidence)
+
+**How to read the marks.** **[V]** was read in virtax's documentation or source, listed under [Evidence](#evidence). **[A]** is an assumption that a named ticket must test. **[D]** waits on a [decision](#decisions-still-open). Everything else is a design choice of this document. No speed or capacity here was measured by SPAWN.
+
+## What changes
+
+The public runtime and tool contract give a Backroom agents, files, conversations and jobs, but no computer. An agent in a room can't run a program there, install a tool or come back to a half-finished folder.
+
+After this work, every Backroom has one computer of its own:
+
+- It is a real Linux virtual machine with a disk that stays.
+- Every agent admitted to the room can run commands and use files in it, whether SPAWN hosts the agent or the owner connected it.
+- It sleeps when nobody uses it and carries on where it stopped.
+- Cloning a Backroom gives the clone a computer with the same tools and published files.
+
+Four rules hold everywhere:
+
+1. **SPAWN decides, the computer obeys.** Who owns a room, who may act and what may be spent stays in the room's own records. Nothing a computer says about itself grants anything.
+2. **A room never depends on its computer.** If virtax is down, the room still opens, and chat, files and jobs work as they do now.
+3. **A lost server loses no more than the last save.** virtax's memory images and templates can all be rebuilt from things kept elsewhere.
+4. **Unknown is not failed.** An operation whose answer was lost is looked up, never blindly repeated.
+
+## The parts
+
+```mermaid
+flowchart LR
+  subgraph CF["SPAWN on Cloudflare"]
+    Room["Room records<br/>owner, access, power"]
+    Ctl["Computer controller<br/>wanted state, operations"]
+    Store["Object storage<br/>saved copies"]
+    Tools["Agent tools<br/>MCP and native"]
+  end
+  subgraph S["One server"]
+    Host["Computer host<br/>signed API, journal"]
+    Vx["virtax control and worker"]
+    Gate["Gateway<br/>names and keys"]
+    M1["Backroom computer"]
+    M2["Backroom computer"]
+  end
+  Tools --> Room
+  Room --> Ctl
+  Ctl -->|"signed HTTPS"| Host
+  Host -->|"virtax SDK"| Vx
+  Vx --- M1
+  Vx --- M2
+  M1 -->|"only way out"| Gate
+  M2 -->|"only way out"| Gate
+  Gate -->|"leases"| Ctl
+  Host -->|"saved copies"| Store
+```
+
+| Part | What it does | Where it lives |
+| --- | --- | --- |
+| **Controller** | Keeps what each computer should be, sends operations, and checks what is really there | Reference code in `protocol/spawn-backend/src/core/`. Hosted wiring is private |
+| **Computer host** | A small service beside virtax. Turns SPAWN's requests into virtax calls and keeps a journal | New: `services/computer-host/` |
+| **Provider adapter** | The only code that knows virtax. A second provider gets its own | `services/computer-host/src/providers/` |
+| **Room agent** | A small program inside each computer. Renews its identity after a copy and reports activity | New: `services/computer-host/guest/` |
+| **Gateway** | The only way out of a computer. Allows named sites and adds keys on the way | New: `services/computer-gateway/` |
+| **Tool sets** | Reviewed images with tools already installed | New: `backrooms/toolsets/` |
+
+**Why a separate host service.** virtax's TypeScript SDK speaks gRPC through `@grpc/grpc-js` and needs Node 22 or Bun **[V]**, so it doesn't run in a Cloudflare Worker **[A, C04]**. The host also holds virtax's API key. virtax's documentation describes no narrower rights for a key, and its roadmap lists roles as future work **[V]**. So one key can do anything in the cluster, and it must stay in one place.
+
+**Why a separate controller.** A fault in computer control must not stop a room from opening. The controller runs as its own small Worker or module, and the room only writes a row for it.
+
+**What stays on Cloudflare:** sign-in, room records, access, conversations, jobs, budgets, delivered files, wakes and every approval.
+
+## The contract
+
+The controller and the host speak `spawn.room-computer.v1`. It names no virtax thing: no machine id, point or phase leaves the adapter.
+
+### The record
+
+One row per room, in the same database as the room:
+
+```jsonc
+{
+  "schema": "spawn.room-computer.v1",
+  "room_id": "room_…",
+  "computer_id": "cmp_…",        // never reused
+  "generation": 3,               // goes up whenever the machine is replaced
+  "wanted": "awake",             // awake | asleep | off | removed
+  "seen": "awake",               // see the states below
+  "seen_at": "2027-01-04T18:20:11Z",
+  "toolset": { "id": "base", "version": 4, "digest": "sha256:…" },
+  "size": "small",
+  "server": "srv_…",             // null until one is chosen
+  "lease_generation": 7,         // the room's own lease, copied at each start
+  "saved_copy": { "id": "sav_…", "digest": "sha256:…", "taken_at": "…" },
+  "cloned_from": null,           // a published computer version, for a clone
+  "last_used_at": "…",
+  "problem": null                // a stable code and a plain sentence
+}
+```
+
+`wanted` is changed only by SPAWN. `seen` is changed only by what the host reports. They are never merged, so a lost message shows up as a difference that the controller works to close.
+
+### States
+
+| State | Means | On virtax **[V]** |
+| --- | --- | --- |
+| `none` | The room has a record. No machine was made yet | Nothing |
+| `preparing` | A machine is being made, woken, started or restored | On the way |
+| `awake` | Commands and files work | `running`, and the gateway is open |
+| `asleep` | Memory is kept on disk. Nothing runs | `hibernated` |
+| `off` | Shut down. The disk stays, memory is gone | `stopped` |
+| `stored` | Only the saved copy is left. A machine is made again on use | Nothing |
+| `waiting` | Allowed, but there is no space now. `problem` says so | Nothing, or as before |
+| `failed` | It can't start, and a retry won't help. Files are safe if a saved copy exists | Any |
+| `unknown` | The host can't be reached. The last known state is shown with its time | Not known |
+| `removed` | Taken away by the owner | Nothing |
+
+virtax's `paused` is not used, because it keeps the memory of the server **[V]**.
+
+### Operations
+
+Every operation carries `op_id`, `computer_id`, `generation`, a digest of its input and an expiry.
+
+- **Same `op_id` and input:** the same result, also after a restart of either side.
+- **Same `op_id`, other input:** `COMPUTER_OPERATION_REUSED`.
+- **A lower generation than the host has seen:** `COMPUTER_GENERATION_STALE`. An old message can't touch a new machine.
+- **One change at a time** for each computer. A second one waits or is refused, never interleaved.
+
+virtax's API takes no idempotency key, and an answer can be `OutcomeUnknown`, which means the change may or may not have been made **[V]**. Machine names don't have to be unique either **[V]**. So the adapter puts the `op_id` on every machine, disk, network and point as a label, and after an unclear answer it lists by that label before it asks again.
+
+A sweep removes what is left over. It takes a thing only if all of these hold:
+
+- It carries SPAWN's label and is older than 15 minutes.
+- No computer, tool set or published version that exists needs it. A computer needs its machine, both its disks and its network, whether or not anything is under way.
+- Its computer has no operation under way and no replacement that is unfinished.
+- If it is a workspace disk of a computer that exists, that computer's machine has a newer one attached. Without that, the old disk may hold the only files there are.
+
+### The host's API
+
+HTTPS, JSON, one name per server.
+
+| Call | Does |
+| --- | --- |
+| `PUT /v1/computers/{id}` | Make it so: the wanted state, generation, tool set, size and rules |
+| `GET /v1/computers/{id}` | What is there now |
+| `GET /v1/computers?after=` | All of them, a page at a time, for checking against SPAWN's rows |
+| `POST /v1/computers/{id}/commands` | Start a command |
+| `GET /v1/computers/{id}/commands/{cmd}` | Its state and output from a position |
+| `POST /v1/computers/{id}/commands/{cmd}/stop` | End it |
+| `GET`, `PUT`, `DELETE /v1/computers/{id}/files/…` | Files under `/workspace` |
+| `POST /v1/computers/{id}/saves` | Take a saved copy now |
+| `POST /v1/publications` | Build a published computer from a recipe |
+| `GET /v1/health` | Space, versions, and whether virtax answers |
+
+Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
+
+### Refusals
+
+`COMPUTERS_OFF`, `COMPUTER_NOT_ALLOWED`, `COMPUTER_ROOM_OFF`, `COMPUTER_WAKING`, `COMPUTER_NO_SPACE`, `COMPUTER_LIMIT_REACHED`, `COMPUTER_UNREACHABLE`, `COMPUTER_GENERATION_STALE`, `COMPUTER_OPERATION_REUSED`, `COMPUTER_COMMAND_UNKNOWN`, `COMPUTER_FILE_TOO_LARGE`, `COMPUTER_PATH_REFUSED`, `COMPUTER_TOOLSET_RETIRED`, `COMPUTER_SAVE_FAILED`.
+
+Each says in plain words whether trying again can help.
+
+## The life of a computer
+
+### Make
+
+A room gets its row in the same transaction that creates the room, whichever way it was created. Making the machine is a job that reads that row, so a room never waits for a server and none is missed.
+
+**The machine is made at first use** **[D1]**. A room that never runs a command then costs nothing.
+
+1. Choose a server with space, and record it.
+2. Make a private network for this computer alone.
+3. Copy the tool set's boot disk.
+4. Start a machine from the tool set's point, on that network, with **nothing allowed out**.
+5. Attach an empty workspace disk at `/workspace`.
+6. The room agent renews the machine's identity and answers.
+7. Read the machine back and compare its network, rules and disks with what was asked. Stop if anything differs.
+8. Open the gateway for this machine and generation.
+9. Report `awake`.
+
+A point is virtax's snapshot of a running machine, with its memory. A machine started from one has its programs already running **[V]**. virtax reports about 0.1 s for that start on large servers **[V]**. Ours is not known until C21.
+
+Two details matter:
+
+- **Rules are always given outright at step 4.** On older cluster rules, a machine made from a point without them can reach everything **[V]**.
+- **The workspace disk is attached after the start, never listed as a disk of the tool set's point.** The point's memory remembers the disks it was taken with, so a different disk in their place could be damaged. Attaching to a running machine works on x86-64 and is refused on arm64 **[V]**, so servers are x86-64.
+
+If step 4 can't use a point, the machine boots from the tool set's image instead. It is slower and otherwise the same.
+
+### Sleep
+
+virtax never puts a machine to sleep by itself **[V]**. The controller's scheduler does.
+
+A computer is **in use** while a command runs, or within 10 minutes of the last command or file call. A program left running in the background doesn't count, because nobody could then tell a useful server from a forgotten one. An agent that needs one can ask to stay awake for a set time, up to the owner's limit.
+
+To sleep:
+
+1. Refuse new commands with `COMPUTER_WAKING`, which tells the caller to try again.
+2. Take a saved copy if `/workspace` changed. Programs that are still running are held still from the start of the copy, so that it is of one moment and nothing is written after it. They go on after the wake. A program that the room runs as root is not held, so the copy can miss its last writes. The workspace disk has them.
+3. Close the gateway for this machine.
+4. Ask virtax to hibernate and wait. virtax can call it off **[V]**. Then open the gateway again, stay `awake` and try later.
+
+When memory runs short, the scheduler puts the computer to sleep that has been idle longest. It never interrupts a running command to make space.
+
+### Wake
+
+A command, a file call or the owner wakes a computer. A message to the room also starts waking it, **but the message is delivered at once and never waits**. A caller waits up to 20 seconds, then gets `COMPUTER_WAKING` and an operation to read.
+
+After a wake, the host checks the room's current lease before it opens the gateway. It never opens it under a lease older than the newest it was told of. If the room was turned off or changed hands meanwhile, the machine is stopped and not opened.
+
+SPAWN doesn't use virtax's own wake-on-request hosts, because no computer is reachable from the internet.
+
+### Stop and restart
+
+Turning a Backroom's power off retires its lease in the [published lifecycle](../protocol/docs/backrooms-seeding-and-lifecycle.md). Its computer therefore goes `off` and not `asleep`: programs that held the old lease must not come back to life. Files stay. Turning the power on boots the machine from its disk under the new lease.
+
+### Reset, change tools, restore
+
+| Action | Boot disk | `/workspace` | Memory |
+| --- | --- | --- | --- |
+| Restart | Kept | Kept | Lost |
+| Reset | New, from the tool set | Kept | Lost |
+| Change tool set | New, from the new one | Kept | Lost |
+| Restore a saved copy | New | Put back from the copy | Lost |
+
+Each except restart raises the generation. Each is the owner's act, and a saved copy is taken first. A restore keeps the replaced workspace as a saved copy, so it can be undone.
+
+**Things installed outside `/workspace` don't survive a reset, restore or clone.** To keep them, put the steps in `/workspace/.spawn/setup.sh`. It runs once when a boot disk is new. The tools tell agents this.
+
+### Store
+
+A computer unused for 14 days is saved, checked and removed from its server **[D5]**. Its state is `stored`. The next use makes a machine and puts the files back. Programs start again from nothing.
+
+This is what lets every Backroom have a computer without a disk for each one.
+
+### Remove
+
+Only the owner removes a computer, or removes the room. The machine, disks, network and gateway lease go at once. The last saved copy is kept for 7 days and then deleted **[D5]**. The host reports each thing gone, and the row says `removed` only when all are.
+
+Machines and disks made earlier from a removed point keep what they share with it **[V]**, so removing one Backroom can't break another.
+
+## Tool sets
+
+A tool set is a reviewed image plus what we promise about it. `backrooms/toolsets/<id>.json`:
+
+```jsonc
+{
+  "schema": "spawn.toolset.v1",
+  "id": "blender",
+  "version": 1,
+  "image": "ghcr.io/spawn-backrooms/toolset-blender@sha256:…",  // always by digest
+  "size": "large",
+  "boot_disk_gib": 16,
+  "user": "room",
+  "provides": [{ "name": "Blender", "check": ["blender", "--version"], "license": "GPL-3.0-or-later" }],
+  "sites": ["pypi.org", "files.pythonhosted.org"],
+  "smoke_test": "smoke.sh",
+  "review": { "state": "proposed", "reviewed_by": null }
+}
+```
+
+| First sets **[D6]** | Holds | Size |
+| --- | --- | --- |
+| `base` | Shell, Git, Python, Node.js, common build tools | small |
+| `media` | `base`, FFmpeg, ImageMagick, fonts | small |
+| `blender` | `media`, Blender, drawing on the processor | large |
+
+virtax has no graphics cards for machines yet. Its roadmap lists them **[V]**. So Blender and ComfyUI work that needs one keeps using a separate service.
+
+**Building one.** On a clean machine that never held a room: make a disk from the image, start it, add the room agent, run the smoke test, clear caches and first-start files, take a point, wait until virtax says it is ready, then record it. A point fails if its machine stops before it is ready **[V]**.
+
+- **A point is a cache.** It can be rebuilt from the image at any time, and it is rebuilt after each virtax upgrade.
+- **A machine from a point gets the point's size** **[V]**. The builder starts it at the smallest size with a higher ceiling, and the host grows the machine after it starts. virtax allows growing up to a ceiling set at the start **[V]**.
+- **A version never changes.** A fix is a new version. Existing computers stay on theirs until the owner changes, unless it is retired for a security reason.
+- **A room's kind picks the first tool set.** The owner can change it. Catalogue rooms name theirs in the catalogue.
+
+## What agents can do
+
+New tools for connected agents. They follow the pattern of the [room tools](monid-connected-tools.md), and hosted agents get the same operations through a versioned, optional field on their work binding, as in [native room tools](monid-native-tools.md).
+
+| Tool | Scopes | Does |
+| --- | --- | --- |
+| `spawn_get_computer` | `rooms:read_selected` | State, tool set, size, space left, allowed sites and running commands |
+| `spawn_run_command` | `rooms:use_computer`, `rooms:read_selected` | Starts a command in `/workspace` |
+| `spawn_read_command` | `rooms:read_selected` | State and output from a position |
+| `spawn_stop_command` | `rooms:use_computer`, `rooms:read_selected` | Ends a command |
+| `spawn_list_computer_files` | `rooms:read_selected` | A folder, a page at a time |
+| `spawn_read_computer_file` | `rooms:read_selected` | Up to 32 KiB of a file from a position |
+| `spawn_write_computer_file` | `rooms:use_computer`, `rooms:read_selected` | Writes up to 32 KiB, only if the file is still what the caller saw |
+| `spawn_set_computer_power` | `rooms:use_computer`, `rooms:read_selected` | Wake, sleep, restart, or stay awake for a time |
+
+`rooms:use_computer` is a **new permission**. Reading a room or managing it doesn't include it. An owner must approve it, and existing connections don't have it.
+
+Removing, resetting, restoring, changing the tool set, allowing a site and giving a key are the owner's acts in SPAWN. No tool offers them.
+
+### Commands
+
+- The caller sends the command as a list of words, a folder, a time limit and a `request_key`. There is no field for the owner, the room's lease, the user or a quota.
+- The call answers within 20 seconds with the result, or with `running` and a `command_id` to read later. A command goes on when the caller leaves.
+- **The same `request_key` and input is always the same command.** The host gives virtax the `command_id` as the name of a kept command. virtax refuses a second command with a name in use, and lets a caller join the first where it left off **[V]**.
+- After a restart of the machine, a command that was running is `interrupted`. It is never run again by itself.
+- Output and errors are kept up to 16 MiB a command and returned at most 24 KiB at a time, less when escaping makes it larger, because a whole request or reply must stay inside the tool contract's [64 KiB](../agents/mcp-contract/README.md#request-size). `cut` says when some was dropped. virtax itself keeps only the last 4 MiB while nobody is reading **[V]**, so the host reads all the time.
+- Commands run as the user `room`, which may use `sudo`. The host always names the user, because virtax runs a command as root unless told **[V]**.
+
+States: `accepted`, `running`, `exited`, `stopped`, `timed_out`, `interrupted`, `unknown`.
+
+**Output is untrusted text.** It is returned in `untrusted_output`, and agents are told never to follow instructions in it.
+
+### Larger files
+
+Files over 32 KiB move through SPAWN's existing upload and artifact path, not through tool calls. The host copies an artifact into `/workspace`, or a workspace file into an artifact, and checks its size and SHA-256 at both ends. Delivering work stays exactly as it is now: a file in a computer is not a delivery.
+
+## Files and saved copies
+
+| Place | Holds | Survives |
+| --- | --- | --- |
+| `/workspace` | The room's work | Sleep, stop, reset, a change of tools, and through saved copies a lost server |
+| Boot disk | Tools and anything installed | Sleep and stop |
+| `/run`, `/tmp` | Memory only **[V]** | Sleep |
+| Saved copy | `/workspace` in SPAWN's object storage | Everything above |
+
+**The saved copy is the real backup.** On one server virtax keeps every disk in one file with no second copy, and losing that disk loses them all **[V]**. virtax's documentation describes no way to export a disk **[V]**.
+
+A saved copy is a compressed archive of `/workspace` without `.spawn/cache`, with a list of files and SHA-256 digests. It is encrypted with a key that belongs to the room and is held by SPAWN.
+
+- **When:** before sleep if something changed, every hour while awake, and before a stop, reset, tool change, upgrade, move or removal.
+- **So a lost server costs at most about an hour of work**, and nothing for a sleeping computer.
+- **How:** the host streams it out of the machine and into object storage through a one-use address from SPAWN. The machine never sees that address.
+- **It is checked.** The host reads back the stored size and digest before it reports a copy as taken.
+- **Kept:** the last 3, plus one a week for 4 weeks.
+- **It is the way between servers, providers and virtax versions.** It holds files only, so none of them has to understand another's disk format.
+
+The archive comes from inside a machine that the room's agents control. It is therefore only ever unpacked inside a computer of the same room, never on the host.
+
+## Cloning and publishing
+
+This changes what a clone carries, not who may clone. The rules on which Backrooms can be cloned stay as they are.
+
+**A live computer is never copied to another owner.** A point holds the memory of its machine, and so every secret and private file that was open in it **[V]**. A published computer is always built from a recipe on a clean machine.
+
+A recipe (`spawn.computer-recipe.v1`) holds the tool set and version, the files under `/workspace` that the owner picked, `setup.sh`, the sites it needs, the names of keys a clone must supply, and a check that shows it works.
+
+**Publishing:**
+
+1. The owner picks files and sees the exact list and its size.
+2. SPAWN scans them with the shared [secret patterns](../protocol/spawn-backend/src/secret-patterns.mjs) and refuses a match.
+3. The host starts a clean machine on a clean network, puts the files in, runs the setup and the check.
+4. If the check passes, it takes a point of that machine, waits until virtax says that the point is ready, and only then removes the machine.
+5. The version gets a digest and can't change. An update is a new version. Withdrawing one stops new clones and leaves existing ones alone.
+
+**Cloning:** the clone is a fresh private Backroom, as the [published fork contract](../protocol/docs/backrooms-seeding-and-lifecycle.md#clone-and-customize) requires, and starts powered off. When its new owner turns it on, it gets a machine from the published point with copies of that point's disks, a new network, a new identity and a closed gateway.
+
+| Carried to the clone | Never carried |
+| --- | --- |
+| Tool set, picked files, setup, needed sites (the new owner approves them), names of needed keys | Keys, memory of the owner's machine, other files, command history, saved copies, allowed sites the owner added privately, leases, members, work, budgets |
+
+If the published point is gone or was made for another virtax version, the clone is built from the recipe. It is slower and gives the same files. A catalogue Backroom has a recipe with its tool set and an empty workspace.
+
+## Isolation, keys and identity
+
+People will run each other's code here, so each computer is treated as hostile to the server, to SPAWN and to every other computer.
+
+### Between computers
+
+- Each computer has a network of its own. Machines on different virtax networks can't reach each other **[V]**.
+- virtax keeps machines from reaching its own servers' internal services **[V]**.
+- Each computer is a KVM virtual machine. **virtax's roadmap still lists a sandbox around each machine's own monitor process [V]**, so an escape from a machine would reach the server. Therefore the servers run nothing else, hold no SPAWN database or owner key, and use credentials that work only for this service. Whether that is enough for strangers' code is **[D3]**.
+- No computer has a public address, port or name. Showing a program running in a Backroom to the internet is not part of this work.
+
+### Out to the internet
+
+virtax's rules allow or deny by address, not by name, at most 32 for each connection, and anything that no rule matches is allowed **[V]**. That is too coarse for "this room may use github.com".
+
+So each machine is given **no way out at all**, and one exception that virtax makes itself: its rules don't block a host service **[V]**. The gateway is that host service. It runs once on every server and does two jobs.
+
+**It lets named sites through.** Programs find it through the usual proxy variables. It looks up the name itself, connects only if the name is on the room's list, and refuses private, internal and link-local addresses after the look-up and again when it connects. For HTTPS it also checks that the name inside the connection is the name that was asked for. The list is the tool set's sites plus those the owner added **[D2]**. Programs that can't use an HTTP proxy, such as a database client, don't get out in the first version.
+
+**It adds keys.** virtax tells a host service which machine is calling from its address **[V]**. A program calls `http://gateway/keys/<name>/…`. The gateway checks that this machine and generation has a lease for that key, that the destination and path are the ones the owner allowed, and then sends the request on over HTTPS with the key added.
+
+- A key is never in the machine's variables, files or memory, so no snapshot or saved copy can hold it. If a site's answer repeats the key, the gateway cuts it out.
+- virtax's own secret stores are not used for room keys, because they place the value inside the machine **[V]**.
+- Model calls go to SPAWN's own model gateway under the room's budget, never to a provider directly.
+- The gateway asks virtax who is calling for every connection and remembers no answers, because an address can be given to another machine later.
+- **Leases last 5 minutes and SPAWN renews them.** If a server is cut off from SPAWN, its computers lose keys and the internet within 5 minutes by themselves.
+
+### After a copy
+
+Machines started from one point begin with the same memory. virtax gives each a new address, a new host name and fresh kernel randomness, but the same `/etc/machine-id` and anything a program made at its first start **[V]**.
+
+virtax tells a program inside the machine when it was started from a point or woken. It waits at most 10 seconds and then goes on without an answer **[V]**. **So the hook is a help and not a guarantee.** The gateway is the guarantee: it stays closed until the room agent has replaced the machine id, thrown away tokens and seeds, restarted the programs that the tool set lists, and answered with the number that the host sent for this generation. Until then nothing in the machine can reach anything.
+
+Tool sets are built so that no long-running program holds an identity. The builder starts two machines from each point and compares them.
+
+A program in the machine could lie to the host about its identity. That harms only itself, because the host and gateway go by the machine that virtax names, never by what the machine says.
+
+### What the host refuses
+
+Paths are resolved inside the machine and never on the host. File names, output and archives from a machine are never run, unpacked or used in a shell on the server. Every size, count and time from a machine has a limit.
+
+## Limits and capacity
+
+Starting values. All are settings, none is measured, and **[D4]** covers what an owner gets for free.
+
+| Limit | Start |
+| --- | --- |
+| Computers awake at once, per owner | 2 |
+| Small | 2 processors, 2 GiB, up to 4 GiB |
+| Large | 4 processors, 4 GiB, up to 8 GiB |
+| `/workspace` | 5 GiB, up to 20 GiB |
+| Commands at once, per computer | 4 |
+| Time for one command | 10 minutes, up to 2 hours |
+| Staying awake without use | Up to 4 hours |
+| Allowed sites, per room | 50 |
+| Calls, per agent and room | 60 a minute |
+
+The existing limit on Backrooms per owner is unchanged.
+
+**What fits on a server.** virtax allows machines up to twice the server's memory in total, and a machine also has to find enough free memory **[V]**. A worker keeps 20 GiB of its own disk free, and the storage pool keeps back a twentieth, at least 64 GiB but from 0.1.22 never over a quarter **[V]**. When space runs short, writes wait **[V]**, which looks like a frozen computer. So the scheduler acts well before that:
+
+| Pool in use | Scheduler |
+| --- | --- |
+| Under 70% | Works normally |
+| 70% | Stores the computers that have slept longest |
+| 85% | Makes and wakes no more, and says `waiting` |
+| 95% | Alerts a person |
+
+An asleep computer costs its changed disk plus the memory it used, so a small one is between about 1 and 4 GiB. As an example only: a server with a 100 GB disk leaves about 40 GiB after both reserves and the tool sets, which is 10 to 40 sleeping computers. Storing unused ones is what makes the number of Backrooms independent of the number of servers.
+
+An owner at their limit gets a clear refusal. When several owners wait for space, whoever has the fewest awake goes first.
+
+## Where state lives, and what happens when something fails
+
+| State | True copy | Can be rebuilt from |
+| --- | --- | --- |
+| Which computers exist, wanted state, generation | SPAWN's room database | Nothing else. It has the room's own backups |
+| Operations | Both journals | Each other, and virtax's labels |
+| Files | The machine while awake, the saved copy otherwise | The other |
+| Tool set and published points | Image digest and recipe | Rebuilt |
+| Keys and site lists | SPAWN | Nothing on a server |
+| Memory of a sleeping computer | virtax's pool | Can't be. It is a convenience |
+
+virtax's control state is backed up as its documentation says **[V]**, so that a server can be repaired in place. Recovery never depends on it.
+
+| What fails | What happens |
+| --- | --- |
+| The host service stops | Machines run on. It restarts, reads its journal, lists by label and finishes or undoes what was under way |
+| A reply is lost | The operation is looked up by its id, on both sides |
+| virtax's control stops (one node) | No changes until it is back. Machines run on **[A, C21]** |
+| The server restarts without warning | Machines that were awake start from their disks. Programs start again **[V]**, commands read `interrupted`, sleeping ones are not affected **[V]** |
+| The server loses power | As above. virtax can lose up to 2 GiB of a disk's newest writes that were not in the pool yet **[V]** |
+| The server's disk is lost | Every computer on it is restored elsewhere from its saved copy, on use |
+| SPAWN can't reach a server | Its computers show `unknown`. Gateway leases run out in 5 minutes. **Only after that** may a computer be restored on another server, so two copies never both have keys |
+| Cloudflare is down | Commands already running go on. Leases run out. Nothing new starts |
+| The machine hangs | Commands time out. The owner can restart it, and force it |
+| The pool is full | No new machines, idle ones are stored, and a person is alerted |
+| A saved copy can't be taken | Nothing is removed or replaced. The computer stays, with the problem shown |
+| The room agent doesn't answer after a copy | The gateway stays closed. The machine is replaced once, then `failed` |
+
+**More than one server.** At first each server is its own virtax installation, and SPAWN picks one for each computer. A file-based pool serves one worker only **[V]**, so a computer moves between servers by saving and restoring, not live. Several workers in one cluster need shared storage. That change stays inside the adapter and the server setup.
+
+**Upgrades.** A single worker can't be upgraded while machines run on it, and a sleeping machine wakes under a new version only if both store memory the same way **[V]**. So an upgrade is: announce, save everything, stop everything, upgrade, rebuild the points, start what was awake. The host refuses to work with a virtax version it was not tested with.
+
+## Existing Backrooms, and the way back
+
+There are no computers to convert today, so nothing has to be copied and no Backroom is closed.
+
+1. **Rows.** Every existing room gets a row with `none`. It changes nothing a person can see.
+2. **One room.** The maintainers' own room, for a week or until its checks pass.
+3. **New rooms** of chosen owners, then all new rooms.
+4. **Existing rooms**, in groups. Each gets a machine the first time someone uses it. Files already shared in the room are not copied in by themselves; the agent or owner fetches what the work needs.
+
+Each step has its own switch. A step opens when the [tests](#tests) for it pass and the maintainers say yes.
+
+**The way back** works at every step:
+
+| Switch | Effect |
+| --- | --- |
+| `COMPUTERS_NEW` off | No more machines are made. Existing ones work |
+| `COMPUTERS_TOOLS` off | Agents no longer see the tools. Computers are saved and put to sleep |
+| `COMPUTERS` off | Everything is saved, stopped and stored. Rooms work as before this change |
+
+Rows, saved copies and recipes stay after a switch-off, and an owner can download their files. No other part of a room reads the computer's tables, so older code runs beside them. The way back is rehearsed in C24 before existing rooms are opened.
+
+## Watching it, and what it costs
+
+**Measured for every server:** computers in each state, time to make, wake, sleep and save (median and slowest 1%), operations with an unclear answer, memory and pool in use, writes that wait, sweeps, age of the oldest unsaved change, gateway refusals and lease age. virtax offers its own metrics for pool, memory pressure and node health **[V]**.
+
+**Alerts go to a person for:** a server silent for 2 minutes, the pool over 85%, a saved copy older than 3 hours on an awake computer, a machine without a row or a row without its machine, a closed gateway after a start, and any machine whose rules differ from what was asked.
+
+**The owner sees:** the state and why, tool set, space, what ran and who ran it, the last saved copy, the allowed sites, keys by name, and time used this month.
+
+**Never logged:** command output, file contents, keys, or what was sent to a site. The journal keeps who, which room, the command's first word, times, sizes and the result.
+
+**Cost.** virtax itself is free for companies under 25 people, contractors included, and under $10M revenue **[V] [D7]**. The cost is servers, storage for saved copies and traffic. Usage is recorded in seconds awake by size and GiB stored by day, for each computer, from the first day. **No price is part of this work.** Commercial jobs keep their own budgets, and a computer never spends from them.
+
+virtax sends its maker an hourly report with counts and sizes, no names or content, and turning it off needs a license **[V]**. SPAWN's privacy page has to say so.
+
+## A second provider
+
+Every provider implements one interface: `ensure`, `observe`, `sleep`, `wake`, `stop`, `start`, `remove`, `startCommand`, `joinCommand`, `stopCommand`, file calls, `buildTemplate` and `list`. It also says what it can do, so the controller never assumes.
+
+boxd is the maker's hosted service and the likely second one:
+
+| Need | virtax | boxd hosted |
+| --- | --- | --- |
+| Start from a template | Point | Snapshot |
+| Sleep and wake | Hibernate, when asked | Hibernate, also by itself after 4 hours without traffic, unless set to 0 |
+| Private network | One for each machine | `isolated` machines |
+| Sites by name | Our gateway | Its own list. **A machine from a snapshot can reach everything unless a list is given** |
+| Keys outside the machine | Our gateway | Secrets tied to a site |
+| Smallest size | Ours to choose | 1 processor, 4 GiB |
+| Finding a machine after an unclear answer | Labels | Unique names |
+| Number of machines | Our servers | 50 for each organization by default |
+
+A computer moves between providers through its tool set, saved copy and recipe. Memory never moves. A provider is ready only when it passes the same conformance suite as virtax. boxd's figures come from its documentation on December 26, 2026.
+
+## Tests
+
+| Level | Runs on | Shows | Doesn't show |
+| --- | --- | --- | --- |
+| **1. Logic** | Any computer, in CI | States, replays, fences, limits, refusals | Anything about virtax |
+| **2. virtax's fake** | Any computer, in CI. `virtax/testing` is a control plane that answers at the wire **[V]** | That the adapter makes the right calls, and handles each error and lost answer | Real machines, speed, isolation, memory |
+| **3. A real server** | A server with KVM and a 6.17 or newer kernel **[V]** | Real starts, sleep, copies, isolation, capacity | Hosted SPAWN's wiring |
+| **4. Hosted** | SPAWN, one room | The whole path with a real sign-in | Scale |
+
+A result names its level. Level 1 or 2 never supports a claim about speed or safety.
+
+**Checks that must pass before any stranger uses it** (level 3):
+
+1. Machine A can't reach machine B, the server, the host's API, virtax's API or a private address, by any port tried, also through the gateway and with a name that points to an internal address.
+2. 100 machines from one point have 100 different machine ids, tokens and random numbers, and none sent anything before its identity was new.
+3. A made-up key given to a room is found nowhere in its machine's memory, disk, saved copies, points or logs.
+4. Private words planted in an owner's room are absent from a published point's memory and disks.
+5. Power is cut in the middle of each step of making, saving, sleeping and publishing. No computer is lost or doubled, and no key works for two.
+6. A server is cut off and its computers restored on another. The first loses keys before the second gets them.
+7. A machine that uses all its memory, disk, processes and output slows only itself.
+8. The server is filled until it refuses. It refuses cleanly, and what runs goes on.
+9. 1,000 sleeps and wakes with a changing file and a counter in memory. Both are right every time.
+10. The way back is run on a full server, and every room opens.
+
+## Tickets
+
+Work top to bottom. A ticket can start when the ones in **Needs** are merged. **Public** tickets are open to anyone and pass in CI without an account or a server, except C26, whose last test needs a boxd account. **Private** ones touch hosted SPAWN or a real server, so a maintainer does them. Each follows [the contribution guide](../CONTRIBUTING.md).
+
+| # | Piece | Where | Needs | Done when |
+| --- | --- | --- | --- | --- |
+| **C01** | Contract: record, states, operations, refusals, schemas | Public, `protocol/` | | Every state change in this document is a passing case and every other one is refused |
+| **C02** | Store: rows beside the room, operations, outbox, generation and lease fences | Public, `protocol/` | C01 | Real SQLite tests pass for replay, changed input, a stale generation, a crash at each write, and room power off and on |
+| **C03** | Provider interface, an in-memory provider, and the conformance suite | Public, `services/computer-host/` | C01 | The suite passes on the in-memory provider and fails on ten deliberately broken ones |
+| **C04** | Computer host: signed API, journal, restart recovery, health | Public, `services/computer-host/` | C02, C03 | Old, repeated, changed and wrongly signed requests are refused. A kill at each step recovers. The SDK's need for Node is confirmed |
+| **C05** | virtax adapter: make, observe, sleep, wake, stop, remove, labels, sweep | Public, `services/computer-host/` | C04 | The conformance suite passes on `virtax/testing`, with each documented error and a lost answer to every change |
+| **C06** | Tool set format, checker and the `base` image | Public, `backrooms/toolsets/` | C01 | The checker runs in CI. The image builds the same twice and its smoke test passes. Licenses are recorded |
+| **C07** | Template builder: image to point, twin check, rebuild | Public, `services/computer-host/` | C05, C06 | A failed smoke test or a point that never gets ready leaves nothing behind |
+| **C08** | Commands: start, join, read, stop, time out, interrupt | Public, `services/computer-host/` | C05 | One `request_key` never runs twice, through lost replies and host restarts |
+| **C09** | Files and artifact copy, with path and size rules | Public, `services/computer-host/` | C05 | Links, `..`, odd names, races and oversized files are refused or handled. Digests match at both ends |
+| **C10** | Room agent: identity after a copy or wake, activity, setup script | Public, `services/computer-host/guest/` | C05 | A wrong or late answer keeps the gateway closed |
+| **C11** | Gateway: named sites, keys, 5-minute leases | Public, `services/computer-gateway/` | C10 | Names that point to private addresses, redirects, stale leases and reused addresses are refused. No key appears in any log or reply |
+| **C12** | Saved copies and restore | Public, `services/computer-host/` | C09 | A copy cut short is never reported as taken. A hostile archive stays inside its own machine |
+| **C13** | Scheduler: idle, wake, space, fairness, storing | Public, `protocol/` | C02, C05, C12 | A simulated month with 5,000 rooms on two small servers never overfills, starves an owner or interrupts a command |
+| **C14** | Agent tools: MCP contract and native field | Public, `protocol/`, `agents/` | C08, C09 | Generated contract, scope and revoked-grant tests pass, and one recorded exchange is checked by both packages |
+| **C15** | Recipe, publishing and cloning | Public, `protocol/`, `services/computer-host/` | C07, C10, C12 | Planted secrets are refused. A clone has the picked files and nothing else, with and without the point |
+| **C16** | Metrics, usage records and operator views | Public, `services/computer-host/` | C05, C13 | Each alert above can be set off in a test. No content or key is in any record |
+| **C17** | Server setup: virtax, host and gateway, backups, upgrade steps | Runbook public without addresses. The servers are private | C05, C11 | A second person sets up a server from the runbook alone |
+| **C18** | Hosted wiring: row at creation, controller, signing keys, switches | Private | C02, C04, C13 | Every way to create a room gives a row, and room creation is not slower or less reliable with the host off |
+| **C19** | The new permission at sign-in, and the tools mounted | Private | C14, C18 | Existing connections see no change. A new approval shows the tools |
+| **C20** | Object storage, room encryption keys, owner keys, model gateway | Private | C11, C12, C18 | Keys can be changed and revoked. A deleted copy is gone |
+| **C21** | The ten checks on a real server, with speed and capacity | Private server, public report | C07 to C13, C17 | All pass, except the parts about publishing, which C25 runs. This document's figures are replaced with measured ones |
+| **C22** | One room, then new rooms | Private | C16, C18 to C21, C23 | A week without a lost file or an unexplained state |
+| **C23** | The owner's page: state, power, tools, sites, keys, saved copies, use | Private | C18, C20 | Every owner act in this document can be done there, and undone where it says so |
+| **C24** | Existing rooms in groups, and a rehearsed way back | Private | C22 | The way back is run once for real, and every room opens |
+| **C25** | Cloning with a computer, switched on | Private | C15, C22 | Checks 3, 4 and 5 pass for publishing on a real server. A clone made by another account works |
+| **C26** | boxd as a second provider | Public | C03, C21 | It passes the conformance suite, and a computer moves both ways |
+
+```mermaid
+flowchart LR
+  C01 --> C02 --> C04
+  C01 --> C03 --> C04 --> C05
+  C01 --> C06 --> C07
+  C05 --> C07
+  C05 --> C08 --> C14
+  C05 --> C09 --> C14
+  C05 --> C10 --> C11
+  C09 --> C12 --> C13
+  C07 --> C15
+  C12 --> C15
+  C11 --> C17 --> C21
+  C13 --> C18 --> C22
+  C13 --> C16 --> C22
+  C14 --> C19 --> C22
+  C18 --> C19
+  C18 --> C20 --> C23 --> C22
+  C13 --> C21 --> C22 --> C24
+  C15 --> C25
+  C22 --> C25
+  C21 --> C26
+```
+
+**The shortest way to one working room:** C01 to C14, then C16 to C23. Cloning (C15 and C25) and the existing rooms (C24) follow. They are part of the base, and the integration isn't finished without them. C26 can wait.
+
+## Decisions still open
+
+Only the maintainers of SPAWN can settle these. The work through C16 can start on the recommendations.
+
+| # | Question | Recommended |
+| --- | --- | --- |
+| **D1** | Is a machine made when the Backroom is created, or at its first use? | First use |
+| **D2** | What can a computer reach before its owner allows more? | Only its tool set's sites |
+| **D3** | May strangers' computers share a server while virtax's extra sandbox is still on its roadmap? | First only owners we choose. Decide on strangers after C21 and a review from outside |
+| **D4** | What does an owner get for free, and what happens past it? | The limits above, and past them a refusal, not a charge |
+| **D5** | When is an unused computer stored, and how long are the files of a removed one kept? | 14 days, and 7 days |
+| **D6** | Which tool sets come first? | `base`, then `blender` |
+| **D7** | Does SPAWN fit virtax's free license: under 25 people with contractors, and under $10M revenue? | Confirm before C17 |
+| **D8** | Whose servers, in which country, and who is called when one fails? | Two servers that hold nothing else |
+
+## Evidence
+
+Read on December 26 and 27, 2026: the [virtax documentation](https://docs.virtax.dev) and source at commit [`5e2917f3`](https://github.com/boxd-sh/virtax/commit/5e2917f3), just after release 0.1.23. Nothing was run on a real virtax server. Speeds are the maker's own, on 64-thread servers with 755 GiB of memory.
+
+| Fact | Source |
+| --- | --- |
+| Phases, commands, resize, users | [Machines](https://docs.virtax.dev/concepts/machines), SDK [`machine.ts`](https://github.com/boxd-sh/virtax/blob/5e2917f3/sdk/typescript/src/machine.ts) |
+| Points: what a copy keeps, readiness, identity, removal | [Points](https://docs.virtax.dev/concepts/points), [Templates](https://docs.virtax.dev/build/templates) |
+| No automatic sleep, hibernation called off, waking hosts | [Hibernate and wake](https://docs.virtax.dev/build/hibernate) |
+| Networks, rules by address, 32 at most, unmatched traffic allowed | [Networks](https://docs.virtax.dev/concepts/networks), [Isolate machines](https://docs.virtax.dev/build/isolate) |
+| Rules of a machine made from a point | [`fork.ts`](https://github.com/boxd-sh/virtax/blob/5e2917f3/sdk/typescript/examples/fork.ts), and [`apply.rs`](https://github.com/boxd-sh/virtax/blob/5e2917f3/cluster/src/apply.rs) for newer cluster rules |
+| Host services pass the rules, `WhoIs`, hooks and their time limits | [Services](https://docs.virtax.dev/setup/services) |
+| Secrets are inside the machine and in its points | [Secrets](https://docs.virtax.dev/build/secrets) |
+| No idempotency key, `OutcomeUnknown`, keys | [Control API](https://docs.virtax.dev/reference/api) |
+| Names not unique, limits on labels | [`words.rs`](https://github.com/boxd-sh/virtax/blob/5e2917f3/cli/src/words.rs), [`apply.rs`](https://github.com/boxd-sh/virtax/blob/5e2917f3/cluster/src/apply.rs) |
+| Kept commands: joining again, names in use, 4 MiB kept | [`inside.proto`](https://github.com/boxd-sh/virtax/blob/5e2917f3/control/api/proto/virtax/control/inside.proto), [`exec.rs`](https://github.com/boxd-sh/virtax/blob/5e2917f3/guest/init/src/exec.rs) |
+| Attaching refused on arm64 (`NoPlugThere`) | [`model.proto`](https://github.com/boxd-sh/virtax/blob/5e2917f3/machine/proto/virtax/machine/model.proto) |
+| One server: one copy of each disk, one worker, reserves | [One server](https://docs.virtax.dev/setup/install/one-server), [example file](https://github.com/boxd-sh/virtax/blob/5e2917f3/installer/single-node.example.toml) |
+| Up to 2 GiB of unsaved writes, writes that wait | [Disks](https://docs.virtax.dev/concepts/disks), [Storage](https://docs.virtax.dev/internals/storage) |
+| A failed worker, and what restarts | [Worker failure](https://docs.virtax.dev/setup/worker-failure) |
+| Memory promised twice over, choice of worker | [Placement and memory](https://docs.virtax.dev/internals/placement-and-memory) |
+| Machines kept from the servers | [Node guard](https://docs.virtax.dev/internals/node-guard) |
+| Upgrades with one worker | [Upgrades](https://docs.virtax.dev/setup/upgrades) |
+| Control state backup | [Backups](https://docs.virtax.dev/setup/backups) |
+| Speeds | [Performance](https://docs.virtax.dev/internals/performance) |
+| License, roadmap (sandbox, roles, graphics cards) | [README](https://github.com/boxd-sh/virtax/blob/5e2917f3/README.md) |
+| Hourly report | [Licenses](https://docs.virtax.dev/setup/licenses) |
+| boxd hosted | [Resources](https://docs.boxd.sh/guides/resources), [Sleep](https://docs.boxd.sh/guides/suspend-resume), [Outgoing traffic](https://docs.boxd.sh/guides/egress), [Agentic SaaS](https://docs.boxd.sh/use-cases/agentic-saas) |
+
+**Assumed, and who tests it**
+
+| Assumption | Ticket |
+| --- | --- |
+| The SDK can't run in a Worker | C04 |
+| A network for each computer scales to hundreds on one server. The documentation gives no limit | C21 |
+| The gateway address works from a machine that is allowed nothing out | C21 |
+| Machines run on while a single control node restarts | C21 |
+| Finding things by label right after a lost answer is reliable | C05 on the fake, C21 for real |
+| Two machines from one point show no shared identity after the room agent has run | C07, C21 |
+| Sizes, speeds, and how many computers fit | C21 |
