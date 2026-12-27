@@ -664,7 +664,7 @@ A computer moves between providers through its tool set, saved copy and recipe. 
 
 A result names its level. Level 1 or 2 never supports a claim about speed or safety.
 
-**Checks that must pass before any stranger uses it** (level 3):
+**Checks that must pass before any stranger uses it** (level 3). For 1, 2, 7, 8 and 9 there are programs, and [the runbook](virtax-server.md#does-it-hold) says how to run them. Of 1 they try the machines themselves. The part through the gateway is tried by hand:
 
 1. Machine A can't reach machine B, the server, the host's API, virtax's API or a private address, by any port tried, also through the gateway and with a name that points to an internal address.
 2. 100 machines from one point have 100 different machine ids, tokens and random numbers, and none sent anything before its identity was new.
@@ -703,7 +703,7 @@ Work top to bottom. A ticket can start when the ones in **Needs** are merged. **
 | **C18** | Hosted wiring: row at creation, controller, signing keys, switches | Private | C02, C04, C13 | Every way to create a room gives a row, and room creation is not slower or less reliable with the host off |
 | **C19** | The new permission at sign-in, and the tools mounted | Private | C14, C18 | Existing connections see no change. A new approval shows the tools |
 | **C20** | Object storage, room encryption keys, owner keys, model gateway | Private | C11, C12, C18 | Keys can be changed and revoked. A deleted copy is gone |
-| **C21** | The ten checks on a real server, with speed and capacity | Private server, public report | C07 to C13, C17 | All pass, except the parts about publishing, which C25 runs. This document's figures are replaced with measured ones |
+| **C21** | The ten checks on a real server, with speed and capacity | Private server. The programs, in `services/computer-host/`, and the report are public | C07 to C13, C17 | All pass, except the parts about publishing, which C25 runs. This document's figures are replaced with measured ones |
 | **C22** | One room, then new rooms | Private | C16, C18 to C21, C23 | A week without a lost file or an unexplained state |
 | **C23** | The owner's page: state, power, tools, sites, keys, saved copies, use | Private | C18, C20 | Every owner act in this document can be done there, and undone where it says so |
 | **C24** | Existing rooms in groups, and a rehearsed way back | Private | C22 | The way back is run once for real, and every room opens |
