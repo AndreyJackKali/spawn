@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { ComputerRefusal, type ComputerRefusalCode, type DesiredComputer } from "../src/contract.ts";
+import { COMPUTER_LIMITS, ComputerRefusal, type ComputerRefusalCode, type DesiredComputer, type SaveInput } from "../src/contract.ts";
+import { BrokenCopy } from "../src/ports.ts";
 import { ProviderError, type Target } from "../src/provider.ts";
 import { MemoryProvider } from "../src/providers/memory.ts";
-import { HostBench, RETIRED, SWEEP_MS, newId } from "../src/testing/host-bench.ts";
+import { HostBench, PLACE, RETIRED, SWEEP_MS, newId } from "../src/testing/host-bench.ts";
 
 const refusal = (code: ComputerRefusalCode) => (error: unknown) => error instanceof ComputerRefusal && error.code === code;
 const saved = { id: "sav_" + "5".repeat(20), digest: "sha256:" + "5".repeat(64) };
@@ -14,7 +17,7 @@ function bench(t: TestContext, ...given: ConstructorParameters<typeof HostBench>
 }
 async function done(b: HostBench, computer: string, generation: number, over: Partial<DesiredComputer> = {}) {
   const operation = b.ensure(computer, generation, over);
-  assert.equal(b.host.accept("ensure", operation).operation?.state, "accepted");
+  assert.equal(b.host.accept("ensure", operation, PLACE).operation?.state, "accepted");
   await b.settle();
   return b.host.report(computer, operation.op_id)!;
 }
@@ -506,7 +509,7 @@ test("what was overtaken writes nothing more about the computer", async (t) => {
   let go = () => {}, at = () => {};
   const gate = new Promise<void>((resolve) => { go = resolve; }), reached = new Promise<void>((resolve) => { at = resolve; });
   b.ports.fill = async () => { at(); await gate; };
-  b.host.accept("ensure", b.ensure(id, 2, SAVED)); await reached;
+  b.host.accept("ensure", b.ensure(id, 2, SAVED), PLACE); await reached;
   b.host.accept("ensure", b.ensure(id, 3, { ...SAVED, wanted: "off", lease_generation: 2 }));
   go(); await b.settle();
   assert.deepEqual([b.host.report(id)!.seen, b.host.journal.computer(id)!.made, b.host.journal.computer(id)!.filled_generation], ["off", false, 1]);
@@ -567,12 +570,12 @@ for (const [name, story] of Object.entries(STORIES)) {
       const boots = [...b.server.machines.values()][0]?.boots ?? 0;
       const operation = b.ensure(id, ...story.then);
       b.steps = 0; b.dieAt = dieAt;
-      try { b.host.accept("ensure", operation); await b.settle(); } catch (error) { assert.ok(b.died, String(error)); }
+      try { b.host.accept("ensure", operation, PLACE); await b.settle(); } catch (error) { assert.ok(b.died, String(error)); }
       if (!b.died) { assert.ok(dieAt > 8, `only ${dieAt} steps`); break; }
       const openAtDeath = b.ports.open.get(id);
       await b.restart();
       // SPAWN never got an answer, so it sends the same operation again.
-      b.host.accept("ensure", operation);
+      b.host.accept("ensure", operation, PLACE);
       await b.settle();
       const where = `died at step ${dieAt}`, report = b.host.report(id, operation.op_id)!;
       assert.deepEqual([report.seen, report.operation?.state], [story.seen, "done"], where);
@@ -628,5 +631,248 @@ test("a machine with unsaved changes isn't given up unless it was said that they
     b.host.set(id, { saved_copy: { ...saved, taken_at: new Date(b.ms + 1).toISOString() } });
     assert.equal(b.host.accept("ensure", careful).operation?.state, "refused", "the same request keeps its answer");
     assert.equal((await done(b, id, generation, { ...over, lose_unsaved: false } as Partial<DesiredComputer>)).operation?.state, "done");
+  }
+});
+
+/* ------------------------------------------------------- saved copies -- */
+
+const copyOf = (b: HostBench, id: string) => b.host.journal.computer(id)!.saved_copy;
+async function saves(b: HostBench, id: string, over: Partial<SaveInput> = {}) {
+  const operation = b.save(id, b.host.journal.computer(id)!.generation, over);
+  b.host.accept("save", operation, PLACE); await b.settle();
+  // What follows an operation, without the waits that nobody needs any more.
+  for (let round = 0; round < 20; round++) await new Promise((resolve) => setImmediate(resolve));
+  return { operation, report: b.host.report(id, operation.op_id)! };
+}
+
+test("a saved copy counts from the moment that it began, and only once it is whole", async (t) => {
+  const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+  b.host.set(id, { changed_ms: b.ms });
+  let during = null as ReturnType<typeof copyOf>;
+  const { take } = b.ports.copies;
+  b.ports.copies.take = async (target, name, place, given) => { const result = await take(target, name, place, given); during = copyOf(b, id); b.host.set(id, { changed_ms: b.ms }); return result; };
+  const { operation, report } = await saves(b, id);
+  assert.deepEqual([during, report.operation?.state, report.saved_copy?.id, report.seen], [null, "done", operation.input.saved_copy_id, "awake"]);
+  assert.ok(Date.parse(report.changed_at!) > Date.parse(report.saved_copy!.taken_at), "what changed while it was taken isn't in it");
+  assert.equal((await done(b, id, 1, { wanted: "stored" })).operation?.problem?.code, "COMPUTER_SAVE_FAILED");
+  b.ports.copies.take = take;
+  await saves(b, id);
+  assert.equal((await done(b, id, 1, { wanted: "stored" })).seen, "stored");
+});
+
+test("a change in the same thousandth of a second as the copy isn't taken for a part of it", async (t) => {
+  const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+  const { report } = await saves(b, id), taken = Date.parse(report.saved_copy!.taken_at);
+  b.host.set(id, { changed_ms: taken });
+  assert.equal((await done(b, id, 1, { wanted: "stored" })).operation?.problem?.code, "COMPUTER_SAVE_FAILED");
+});
+
+test("only an awake computer is saved, and a failure changes nothing about it", async (t) => {
+  const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+  let tries = 0;
+  const { take } = b.ports.copies;
+  for (const [fault, most] of [["lost", 8], ["unreachable", 8], ["refused", 1], ["wrong_state", 1]] as const) {
+    tries = 0; b.ports.said = [];
+    b.ports.copies.take = async () => { tries++; throw new ProviderError(fault); };
+    const { report } = await saves(b, id, { hold: true });
+    assert.deepEqual([tries, report.operation?.state, report.operation?.problem?.code, report.seen, report.saved_copy, b.ports.open.has(id)], [most, "failed", "COMPUTER_SAVE_FAILED", "awake", null, true], fault);
+    // After each try, since nobody knows when the next one comes.
+    assert.deepEqual([[...new Set(b.ports.said)], b.host.journal.computer(id)!.held_ms], [["release"], null], "its programs go on");
+  }
+  b.ports.copies.take = take;
+  await done(b, id, 1, { wanted: "asleep" });
+  const { report } = await saves(b, id);
+  assert.deepEqual([report.operation?.state, report.operation?.problem?.code, report.seen], ["refused", "COMPUTER_SAVE_FAILED", "asleep"]);
+});
+
+test("where a copy is and its key are in no journal and no log, and are asked for again after a restart", async (t) => {
+  const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+  const { take } = b.ports.copies;
+  let reached = () => {};
+  const there = new Promise<void>((resolve) => { reached = resolve; });
+  b.ports.copies.take = async (_target, _name, _place, { signal }) => { reached(); await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new ProviderError("unreachable")))); throw new Error(); };
+  const save = b.save(id, 1); b.host.accept("save", save, PLACE); await there;
+  await b.restart();
+  b.ports.copies.take = take;
+  for (let round = 0; round < 50; round++) await new Promise((resolve) => setImmediate(resolve));
+  const waiting = b.host.report(id, save.op_id)!.operation;
+  assert.deepEqual([waiting?.state, copyOf(b, id)], ["running", null], "it was stopped, and that is no failure");
+  for (const file of readdirSync(b.dir)) for (const word of ["store.example", PLACE.key]) assert.equal(readFileSync(join(b.dir, file)).includes(word), false, `${word} is in ${file}`);
+  b.host.accept("save", save, PLACE); await b.settle();
+  assert.equal(copyOf(b, id)?.id, save.input.saved_copy_id);
+  // And when it never comes, somebody says so.
+  const lost = b.save(id, 1); b.host.accept("save", lost);
+  for (let round = 0; round < 400 && b.host.journal.openOperation(id); round++) { b.ms += 5_000; b.host.kick(id); await new Promise((resolve) => setImmediate(resolve)); }
+  assert.deepEqual([b.host.report(id, lost.op_id)!.operation?.problem?.code, b.host.report(id)!.seen], ["COMPUTER_SAVE_FAILED", "awake"]);
+});
+
+test("a room that is turned off doesn't wait for a copy that is under way", async (t) => {
+  for (const what of ["save", "restore"]) {
+    const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+    let stopped = false, reached = () => {};
+    const there = new Promise<void>((resolve) => { reached = resolve; });
+    const hang = async (signal: AbortSignal) => { reached(); await new Promise((_, reject) => signal.addEventListener("abort", () => { stopped = true; reject(new ProviderError("unreachable")); })); };
+    b.ports.copies.take = async (_target, _name, _place, { signal }) => { await hang(signal); return { digest: "" }; };
+    b.ports.copies.putBack = (_target, _copy, _place, signal) => hang(signal);
+    const operation = what === "save" ? b.save(id, 1) : b.ensure(id, 2, SAVED);
+    b.host.accept(what === "save" ? "save" : "ensure", operation, PLACE); await there;
+    assert.throws(() => b.host.accept("ensure", b.ensure(id, 2, { wanted: "asleep" })), refusal("COMPUTER_WAKING"));
+    assert.equal(stopped, false);
+    const off = await done(b, id, what === "save" ? 1 : 2, { ...(what === "save" ? {} : SAVED), wanted: "off", lease_generation: 2 });
+    assert.deepEqual([stopped, off.seen, off.operation?.state, copyOf(b, id)], [true, "off", "done", null], what);
+    assert.equal(b.host.report(id, operation.op_id)!.operation?.problem?.code, "COMPUTER_ROOM_OFF");
+  }
+});
+
+test("held programs go on after a wake, after a sleep that was called off, for a command, and by themselves", async (t) => {
+  for (const next of ["wake", "called off", "command", "nothing", "off"]) {
+    const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+    await saves(b, id, { hold: true });
+    await b.host.look(); await b.host.idle();
+    const released = () => b.ports.said.filter((said) => said === "release").length;
+    assert.deepEqual([released(), b.ports.said.at(-1)?.startsWith("hold and save")], [0, true], "what it was for is still to come");
+    if (next === "wake") {
+      await done(b, id, 1, { wanted: "asleep" });
+      assert.equal(released(), 0);
+      await done(b, id, 1, { lease_generation: 2 }); await b.host.idle();
+      assert.deepEqual(b.ports.said.slice(-2), ["open", "release"], "not before the way out is open again");
+    } else if (next === "called off") {
+      b.host.provider.sleep = async () => { throw new ProviderError("called_off"); };
+      assert.equal((await done(b, id, 1, { wanted: "asleep" })).problem?.code ?? "COMPUTER_STAYED_AWAKE", "COMPUTER_STAYED_AWAKE"); await b.host.idle();
+    } else if (next === "command") await b.host.goOn({ computer_id: id, generation: 1 });
+    else if (next === "off") { await done(b, id, 1, { wanted: "off", lease_generation: 2 }); await done(b, id, 1, { lease_generation: 3 }); await b.host.idle(); assert.equal(released(), 0, "they ended"); continue; }
+    else {
+      const { release } = b.ports.copies;
+      b.ms += COMPUTER_LIMITS.holdSeconds * 1000;
+      b.ports.copies.release = async () => { throw new ProviderError("unreachable"); };
+      await b.host.look(); await b.host.idle();
+      assert.ok(b.logged.includes("programs_still_held"));
+      b.ports.copies.release = release;
+      await b.host.look(); await b.host.idle();
+    }
+    assert.equal(released(), 1, next);
+    await b.host.look(); await b.host.goOn({ computer_id: id, generation: 1 });
+    assert.equal(released(), 1, "once is enough");
+  }
+});
+
+test("programs that were held for a copy go on when the host starts again, however long the copy has to wait", async (t) => {
+  const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+  const { take } = b.ports.copies, there = Promise.withResolvers<void>();
+  b.ports.copies.take = async (_target, _name, _place, { signal }) => { there.resolve(); await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new ProviderError("unreachable")))); throw new Error(); };
+  const save = b.save(id, 1, { hold: true }); b.host.accept("save", save, PLACE); await there.promise;
+  assert.notEqual(b.host.journal.computer(id)!.held_ms, null);
+  b.ports.said = []; await b.restart(); b.ports.copies.take = take;
+  for (let round = 0; round < 50; round++) await new Promise((resolve) => setImmediate(resolve));
+  // SPAWN hasn't said yet where the copy goes.
+  assert.deepEqual([b.ports.said, b.host.journal.computer(id)!.held_ms, b.host.report(id, save.op_id)!.operation?.state], [["release"], null, "running"]);
+  // Then it is taken from the start, and they stand still for it again.
+  b.ports.said = []; b.host.accept("save", save, PLACE); await b.settle();
+  assert.deepEqual([b.ports.said[0]?.startsWith("hold and save"), b.host.report(id)!.saved_copy?.id], [true, save.input.saved_copy_id]);
+});
+
+test("a command that comes while a copy holds the programs lets none of them go", async (t) => {
+  const b = bench(t), id = newId("cmp"), target = { computer_id: id, generation: 1 }; await done(b, id, 1);
+  const { take } = b.ports.copies, there = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  b.ports.copies.take = async (...given) => { const answer = await take(...given); there.resolve(); await go.promise; return answer; };
+  b.host.accept("save", b.save(id, 1, { hold: true }), PLACE); await there.promise; b.ports.said = [];
+  await assert.rejects(b.host.goOn(target), refusal("COMPUTER_WAKING"));
+  assert.deepEqual([b.ports.said, b.host.journal.computer(id)!.held_ms !== null], [[], true]);
+  go.resolve(); await b.settle();
+  // And the other way round: a copy that is asked for while they are let go waits for that.
+  const { release } = b.ports.copies, letting = Promise.withResolvers<void>(), gone = Promise.withResolvers<void>();
+  b.ports.copies.release = async (one) => { letting.resolve(); await gone.promise; await release(one); };
+  const going = b.host.goOn(target); await letting.promise;
+  b.host.accept("save", b.save(id, 1, { hold: true }), PLACE);
+  for (let round = 0; round < 20; round++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(b.ports.said, []);
+  gone.resolve(); await going; await b.settle();
+  assert.match(b.ports.said.join(), /^release,hold and save/); assert.notEqual(b.host.journal.computer(id)!.held_ms, null);
+});
+
+test("one that is being put away and is overtaken by its next generation says nothing about that one", async (t) => {
+  const b = bench(t), id = newId("cmp"), { provider } = b.host, remove = provider.remove.bind(provider), there = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  await done(b, id, 1); await saves(b, id);
+  provider.remove = async (...given) => { provider.remove = remove; await remove(...given); there.resolve(); await go.promise; };
+  b.host.accept("ensure", b.ensure(id, 1, { wanted: "stored" }), null); await there.promise;
+  const next = b.ensure(id, 2, { ...SAVED, wanted: "stored", lease_generation: 2 });
+  b.host.accept("ensure", next, PLACE); go.resolve();
+  // It can be asked at any moment.
+  for (let round = 0; round < 60; round++) { assert.notEqual(b.host.report(id)!.seen, "stored"); await Promise.resolve(); }
+  await b.settle(); await b.host.idle();
+  const report = b.host.report(id, next.op_id)!;
+  // It has no copy of its own on this server. SPAWN knows which one its files are in.
+  assert.deepEqual([report.generation, report.seen, report.operation?.state], [2, "none", "done"]);
+});
+
+test("two commands at once let them go once, and the setup of a machine doesn't begin while they are held", async (t) => {
+  const b = bench(t), id = newId("cmp"), target = { computer_id: id, generation: 1 };
+  let setups = 0;
+  b.host.firstOpened = async () => { setups++; throw new ComputerRefusal("COMPUTER_UNREACHABLE"); };
+  await done(b, id, 1); await saves(b, id, { hold: true });
+  const before = setups; b.ports.said = [];
+  await b.host.look();
+  assert.deepEqual([setups, b.ports.said], [before, []]);
+  await Promise.all([b.host.goOn(target), b.host.goOn(target)]);
+  assert.deepEqual(b.ports.said, ["release"]);
+  await b.host.look();
+  assert.equal(setups, before + 1);
+});
+
+test("what a program that was left running writes counts as unsaved, until it is held or ended", async (t) => {
+  const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+  const dirty = () => { b.ms += 1000; const { changed_at, saved_copy } = b.host.report(id)!; return changed_at !== null && (saved_copy === null || changed_at > saved_copy.taken_at); };
+  await saves(b, id);
+  assert.equal(dirty(), false, "nothing ever ran");
+  b.host.set(id, { ran_boot: b.host.journal.computer(id)!.boot });
+  await saves(b, id);
+  assert.equal(dirty(), true, "it can have written since");
+  b.host.accept("ensure", b.ensure(id, 1, { wanted: "stored", lose_unsaved: false }), null); await b.settle();
+  assert.deepEqual([b.host.report(id)!.operation?.state, b.host.report(id)!.seen], ["refused", "awake"]);
+  // Asleep it writes nothing, but it did before.
+  await done(b, id, 1, { wanted: "asleep" });
+  assert.equal(dirty(), true);
+  const { changed_at } = b.host.report(id)!; b.ms += 60_000;
+  assert.equal(b.host.report(id)!.changed_at, changed_at);
+  await done(b, id, 1); await saves(b, id, { hold: true });
+  assert.equal(dirty(), false, "held since the copy began");
+  await done(b, id, 1, { wanted: "asleep" });
+  assert.equal(dirty(), false);
+  // It goes on after the wake, and ends with its machine's start.
+  await done(b, id, 1); await b.host.idle();
+  assert.equal(dirty(), true);
+  await done(b, id, 1, { wanted: "off", lease_generation: 2 }); await done(b, id, 1, { lease_generation: 3 }); await saves(b, id);
+  assert.equal(dirty(), false, "it is over");
+  // A machine that restarted by itself had it running until then.
+  b.host.set(id, { ran_boot: b.host.journal.computer(id)!.boot }); await saves(b, id);
+  [...b.server.machines.values()][0]!.boot(); [...b.server.machines.values()][0]!.state = "running"; b.ms += 1000; await b.host.look();
+  assert.deepEqual([b.host.journal.computer(id)!.ran_boot, dirty()], [null, true]);
+});
+
+test("a copy that can't be read is said to be broken, and another one can be put back", async (t) => {
+  const b = bench(t), id = newId("cmp"), { putBack } = b.ports.copies;
+  b.ports.copies.putBack = async () => { throw new BrokenCopy("it is cut short"); };
+  const report = await done(b, id, 1, SAVED);
+  assert.deepEqual([report.seen, report.problem?.code, report.filled, b.ports.open.has(id)], ["failed", "COMPUTER_COPY_BROKEN", false, false]);
+  b.ports.copies.putBack = putBack;
+  assert.equal((await done(b, id, 2, SAVED)).seen, "awake");
+});
+
+test("dying at any step of a save is recovered from, and nothing stays held", async (t) => {
+  for (let dieAt = 1; ; dieAt++) {
+    const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+    b.host.set(id, { changed_ms: b.ms }); b.ports.said = [];
+    const save = b.save(id, 1, { hold: true });
+    b.steps = 0; b.dieAt = dieAt;
+    try { b.host.accept("save", save, PLACE); await b.settle(); } catch (error) { assert.ok(b.died, String(error)); }
+    if (!b.died) { assert.ok(dieAt > 5, `only ${dieAt} steps`); break; }
+    await b.restart();
+    b.host.accept("save", save, PLACE); await b.settle(); await b.host.idle();
+    const report = b.host.report(id, save.op_id)!, where = `died at step ${dieAt}`;
+    assert.deepEqual([report.operation?.state, report.saved_copy?.id, report.seen], ["done", save.input.saved_copy_id, "awake"], where);
+    b.ms += COMPUTER_LIMITS.holdSeconds * 1000;
+    await b.host.look(); await b.host.idle();
+    assert.deepEqual([b.ports.said.at(-1), b.host.journal.computer(id)!.held_ms], ["release", null], where);
+    assert.equal((await done(b, id, 1, { wanted: "stored" })).seen, "stored", where);
   }
 });

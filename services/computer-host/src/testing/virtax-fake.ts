@@ -307,6 +307,8 @@ export function processOf(program: TinyProgram, had: number): Process {
   exit.catch(() => {});
   return {
     output: output(), errors: (async function* () {})(), exit, had: () => at, missed: () => missed,
+    write: async (part: Uint8Array | string) => { if (broken) throw closed(); program.feed(Buffer.from(part as string)); },
+    end: async () => { if (broken) throw closed(); program.feed(null); },
     signal: async (signal: string) => { if (broken) throw closed(); program.kill(signal); },
     close: async () => { broken = true; fail(closed()); wake(); },
   } as unknown as Process;

@@ -68,6 +68,7 @@ export const COMPUTER_FAULTS = Object.freeze({
   COMPUTER_IDENTITY_NOT_RENEWED: "The computer started but didn't take on its own identity, so it was kept closed.",
   COMPUTER_RULES_DIFFER: "The computer was not set up as asked, so it was not opened.",
   COMPUTER_STAYED_AWAKE: "The computer could not go to sleep just now, so it stays awake.",
+  COMPUTER_COPY_BROKEN: "The saved copy can't be read. The owner can put back another one.",
   COMPUTER_LOST: "The server lost this computer. Its last saved copy is used from here on.",
 } as const);
 export type ComputerFaultCode = keyof typeof COMPUTER_FAULTS;
@@ -173,6 +174,14 @@ export const COMPUTER_LIMITS = Object.freeze({
   keepRemovedSeconds: 7 * 86_400,
   savedCopies: 3,
   savedCopiesWeekly: 4,
+  /** One upload to S3-like storage takes 5 GiB at most, and a workspace disk of that size holds less than this. */
+  savedCopyBytes: Math.floor(4.9 * GIB),
+  /** Taking one, from the first byte until it was read back. An operation of SPAWN lives as long. */
+  saveSeconds: 900,
+  /** Programs that were held for a copy go on after this, whatever became of what was to follow it. */
+  holdSeconds: 120,
+  /** Copies that one server takes or puts back at the same time. */
+  savesAtOnce: 2,
   saveEverySeconds: 3600,
   leaseSeconds: 300,
   inlineFileBytes: 32 * 1024,
@@ -483,11 +492,33 @@ const oneUseAddress: Reader<string> = (value, at) => {
 };
 const saveInput = objectOf({
   saved_copy_id: savedCopyId,
-  put_address: oneUseAddress,
-  get_address: oneUseAddress,
+  /** Hold the room's programs still from the start of the copy, because it is put to sleep, stopped or taken away next. */
+  hold: flag,
 });
 export type SaveInput = ReturnType<typeof saveInput>;
 export const readSave = (value: unknown) => readOperation("save", saveInput, value);
+/** Where a saved copy is, and the key it is encrypted with. It goes beside an
+ * operation and is no part of it: SPAWN gives new addresses each time that it
+ * sends the operation, and a host keeps them in memory only. */
+const copyPlace = objectOf({
+  /** Only for taking one. */
+  put_address: orNull(oneUseAddress),
+  get_address: oneUseAddress,
+  /** 32 bytes, base64url. Another one for every copy, so that a server never holds a key to more than it was given. */
+  key: text(/^[A-Za-z0-9_-]{43}$/),
+});
+export type CopyPlace = ReturnType<typeof copyPlace>;
+const placed = objectOf({ operation: (value: unknown) => value, place: orNull(copyPlace) });
+/** The two requests that can come with a place. */
+export function readPlacedEnsure(value: unknown): { operation: ComputerOperation<DesiredComputer>; place: CopyPlace | null } {
+  const { operation, place } = placed(value, "request");
+  return { operation: readEnsure(operation), place };
+}
+export function readPlacedSave(value: unknown): { operation: ComputerOperation<SaveInput>; place: CopyPlace } {
+  const { operation, place } = placed(value, "request");
+  if (place === null || place.put_address === null) return bad("request.place doesn't say where the copy goes");
+  return { operation: readSave(operation), place };
+}
 const artifactInput = objectOf({
   direction: oneOf(["in", "out"]),
   path: workspacePath,
@@ -704,3 +735,5 @@ export function setupCommandId(computer: string, generation: number): string {
 export function operationIdFor(...parts: (string | number)[]): string {
   return "op_" + sha256(canonical([COMPUTER_SCHEMA, "operation", ...parts])).slice(0, 40);
 }
+/** The copy that a save makes. It follows from the save, so that sending that again never makes a second one. */
+export const savedCopyIdFor = (opId: string): string => "sav_" + sha256(canonical([COMPUTER_SCHEMA, "copy", opId])).slice(0, 40);

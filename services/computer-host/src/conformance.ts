@@ -413,6 +413,27 @@ export const CONFORMANCE: Case[] = [
     },
   },
   {
+    name: "a program of the host's own takes bytes in and gives bytes out, and is gone with its call",
+    async run(open) {
+      const { provider } = await open(), spec = machineSpec();
+      await provider.ensure(spec, newOp());
+      const bytes = randomBytes(3 * 1024 * 1024 + 7), parts: Uint8Array[] = [], pipe = await provider.pipe(spec, { words: ["cat"], user: "root" });
+      const reads = (async () => { for await (const part of pipe.output) parts.push(part); })();
+      for (let at = 0; at < bytes.byteLength; at += 300_000) await pipe.write(bytes.subarray(at, at + 300_000));
+      await pipe.end();
+      assert.deepEqual(await pipe.ended, { code: 0 });
+      await reads;
+      assert.ok(Buffer.concat(parts).equals(bytes), "something was changed or lost");
+      const wrong = await provider.pipe(spec, { words: ["sh", "-c", "exit 3"], user: "room" });
+      assert.deepEqual(await wrong.ended, { code: 3 });
+      const cut = await provider.pipe(spec, { words: ["cat"], user: "room" }), end = cut.ended.then((how) => ("code" in how ? how.code : "ended"), (error) => { faulty("lost")(error); return "ended"; });
+      cut.stop();
+      assert.notEqual(await end, 0, "one that was cut off isn't one that finished");
+      await provider.stop(spec, newOp());
+      await assert.rejects(provider.pipe(spec, { words: ["cat"], user: "room" }), faulty("wrong_state"));
+    },
+  },
+  {
     name: "files are written whole, listed, read in parts and removed",
     async run(open) {
       const { provider } = await open(), spec = machineSpec(), { files } = provider;

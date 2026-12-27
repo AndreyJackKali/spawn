@@ -162,6 +162,7 @@ Every operation carries `op_id`, `computer_id`, `generation`, a digest of its in
 - **One change at a time** for each computer. A second one waits or is refused, never interleaved.
 - **A newer room lease goes first.** What is asked under it takes the place of what is still under way under an older one, at its next step. So turning a room off never waits for a wake.
 - **An older room lease than the newest one named is refused**, whatever its generation.
+- **Where a saved copy is goes beside an operation, not in it.** The one-use addresses and the copy's key are made anew each time that SPAWN sends it. SPAWN's records and the host's journal never have them. A host that started again waits until they come once more.
 - **A host is believed only about itself.** SPAWN takes a report only from the server it asked, and a saved copy only if it gave out that copy's place for that very machine.
 
 virtax's API takes no idempotency key, and an answer can be `OutcomeUnknown`, which means the change may or may not have been made **[V]**. Machine names don't have to be unique either **[V]**. So the adapter puts the `op_id` on every machine, disk, network and point as a label, and after an unclear answer it lists by that label before it asks again.
@@ -189,7 +190,7 @@ HTTPS, JSON, one name per server.
 | `PUT /v1/computers/{id}/files`, `POST /v1/computers/{id}/files/remove` | Write or remove a small file, if it is still what the caller saw |
 | `POST /v1/computers/{id}/artifacts` | Copy an artifact in, or a file out as one, through a one-use address |
 | `GET /v1/computers/{id}/artifacts/{op}` | How such a copy went, with size and SHA-256 |
-| `POST /v1/computers/{id}/saves` | Take a saved copy now |
+| `POST /v1/computers/{id}/saves` | Take a saved copy now, and hold the programs still if the machine goes to sleep or away next |
 | `PUT /v1/leases` | What computers may use for the next minutes, up to 100 at once, with the values of their keys |
 | `POST /v1/publications` | Build a published computer from a recipe |
 | `GET /v1/computers/{id}/activity` | How full its memory and disks are, and which programs run. Good to show, and nothing is decided by it. Asking doesn't count as use |
@@ -240,7 +241,7 @@ A computer is **in use** while a command runs, or within 10 minutes of the last 
 To sleep:
 
 1. Refuse new commands with `COMPUTER_WAKING`, which tells the caller to try again.
-2. Take a saved copy if `/workspace` changed. Programs that are still running are held still from the start of the copy, so that it is of one moment and nothing is written after it. They go on after the wake. A program that the room runs as root is not held, so the copy can miss its last writes. The workspace disk has them.
+2. Take a saved copy if `/workspace` changed. Programs that are still running are held still from the start of the copy, so that it is of one moment and nothing is written after it. They go on after the wake, when the sleep doesn't happen, before a new command, and after 2 minutes at the latest. A program that the room runs as root is not held, so the copy can miss its last writes. The workspace disk has them.
 3. Close the gateway for this machine.
 4. Ask virtax to hibernate and wait. virtax can call it off **[V]**. Then open the gateway again, stay `awake` and try later.
 
@@ -389,16 +390,26 @@ Files over 32 KiB move through SPAWN's existing upload and artifact path, not th
 
 **The saved copy is the real backup.** On one server virtax keeps every disk in one file with no second copy, and losing that disk loses them all **[V]**. virtax's documentation describes no way to export a disk **[V]**.
 
-A saved copy is a compressed archive of `/workspace` without `.spawn/cache`, with a list of files and SHA-256 digests. It is encrypted with a key that belongs to the room and is held by SPAWN.
+A saved copy is a tar archive of `/workspace` without `.spawn/cache`, compressed with gzip and encrypted. Names, times, rights, links and holes in files are kept.
 
-- **When:** before sleep if something changed, every hour while awake, and before a stop, reset, tool change, upgrade, move or removal.
+**It is sealed as a whole.** The archive is encrypted in parts of 1 MiB with AES-256-GCM. Each part is tied to its number, to the name of the copy and to whether it is the last. So a copy that was cut short, changed, put together from two or taken from another room doesn't open. One SHA-256 digest covers all of it, and SPAWN's row holds that. A list of digests for each file would add nothing, because the host would have to believe the machine about it.
+
+**Each copy has a key of its own.** SPAWN derives it from the key that belongs to the room, and gives a server only the one for the copy at hand. The server holds it in memory until the copy is taken or put back.
+
+- **When:** before sleep if something changed, every hour while awake if something changed, and before a stop, reset, tool change, upgrade, move or removal.
+- **What counts as changed:** a command or a file call, and from the first command on every moment that the machine runs, because a command can leave a program running that writes when nobody looks. Only a copy during which the programs were held, and after which they didn't go on, holds everything.
 - **So a lost server costs at most about an hour of work**, and nothing for a sleeping computer.
 - **How:** the host streams it out of the machine and into object storage through a one-use address from SPAWN. The machine never sees that address.
-- **It is checked.** The host reads back the stored size and digest before it reports a copy as taken.
+- **It is checked.** The program that wrote the archive has to end well, and the archive has to have its end. Then the host reads the stored copy back and compares its size and digest before it reports it as taken. A copy counts from the moment that it began, so what changed after that is still unsaved.
+- **It passes through the server's own disk, encrypted**, because an object store wants to know the size first. The file has no name there, so a crash leaves nothing behind.
+- **At most 4.9 GiB**, which is all that a full 5 GiB workspace can hold, since one upload to S3-like storage takes 5 GiB at most. A larger workspace whose files don't pack that small can't be saved until copies are sent in several uploads. An owner who is given one has to be told so.
+- **Two at a time on each server, and 15 minutes for each.**
 - **Kept:** the last 3, plus one a week for 4 weeks.
 - **It is the way between servers, providers and virtax versions.** It holds files only, so none of them has to understand another's disk format.
 
-The archive comes from inside a machine that the room's agents control. It is therefore only ever unpacked inside a computer of the same room, never on the host.
+The archive comes from inside a machine that the room's agents control. It is therefore only ever unpacked inside a computer of the same room, never on the host. There it is unpacked before the machine has an identity of its own and while its network is shut. The host stops at more bytes than any workspace can hold, whatever the archive says.
+
+The tar in a tool set has to be GNU tar.
 
 ## Cloning and publishing
 
@@ -528,6 +539,7 @@ virtax's control state is backed up as its documentation says **[V]**, so that a
 | The machine hangs | Commands time out. The owner can restart it, and force it |
 | The pool is full | No new machines, idle ones are stored, and a person is alerted |
 | A saved copy can't be taken | Nothing is removed or replaced. The computer stays, with the problem shown |
+| A saved copy can't be read | The computer reads `failed` with `COMPUTER_COPY_BROKEN`, and the owner puts back another one. A workspace that was only half filled is never used |
 | The room agent doesn't answer after a copy | The gateway stays closed. The machine is replaced once, then `failed` |
 
 **More than one server.** At first each server is its own virtax installation, and SPAWN picks one for each computer. A file-based pool serves one worker only **[V]**, so a computer moves between servers by saving and restoring, not live. Several workers in one cluster need shared storage. That change stays inside the adapter and the server setup.

@@ -1,6 +1,6 @@
 import {
   COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, canonical, computerRules, faultProblem, flag, isRefusalCode, isSettled, listOf, makeOperation, objectOf, oneOf, operationIdFor, readComputerRecord,
-  readEnsure, readReport, readSave, savedCopyPin, seenCanBecome, siteName, toolsetPin,
+  readEnsure, readReport, readSave, savedCopyIdFor, savedCopyPin, seenCanBecome, siteName, toolsetPin,
   type ComputerOperation, type ComputerProblem, type ComputerRecord, type ComputerRules, type ComputerSize, type DesiredComputer,
   type PublicationPin, type SaveInput, type SavedCopyPin, type SeenState, type ToolsetPin,
 } from "./room-computer.ts";
@@ -101,10 +101,12 @@ interface OpRow {
   problem: string | null;
 }
 
-/** Something to send. A save comes without its one-use addresses, which the caller supplies with `pinSave`. */
+/** Something to send. A `copy` needs a place beside it (`CopyPlace`): one-use
+ * addresses and the key of that copy, which the caller makes anew each time.
+ * They are never part of the records. */
 export type DueOperation =
-  | { kind: "ensure"; server: string; operation: ComputerOperation<DesiredComputer> }
-  | { kind: "save"; server: string; op_id: string; computer_id: string; generation: number; operation: ComputerOperation<SaveInput> | null };
+  | { kind: "ensure"; server: string; operation: ComputerOperation<DesiredComputer>; /** The one that the workspace is put back from. */ copy: string | null }
+  | { kind: "save"; server: string; operation: ComputerOperation<SaveInput>; /** The one that is taken. */ copy: string };
 
 export type ObserveResult =
   /** Taken in. `through_unknown` says that a state in between was missed. */
@@ -448,8 +450,15 @@ export class RoomComputerStore {
         this.finish(op, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
         return null;
       }
-      this.port.sql.exec("UPDATE room_computer_operations_v1 SET attempts=attempts+1,due_ms=? WHERE op_id=?", Math.min(now + retryAfter(op.attempts), until), op.op_id);
-      return { kind: "save", server: row.record.server!, op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, operation: wire as ComputerOperation<SaveInput> | null };
+      const copy = savedCopyIdFor(op.op_id);
+      if (!wire) {
+        // What waits for it takes the machine's programs away or puts them to sleep, so they write nothing more after it.
+        const hold = this.all(`SELECT 1 FROM room_computer_operations_v1 WHERE after_op=? AND ${OPEN}`, op.op_id).length > 0;
+        wire = readSave(makeOperation("save", { op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, expires_at: iso(now + OPERATION_LIFE_MS), input: { saved_copy_id: copy, hold } }));
+        this.port.sql.exec("INSERT INTO room_computer_copies_v1(saved_copy_id,computer_id,generation) VALUES(?,?,?)", copy, row.computer_id, row.record.generation);
+      }
+      this.port.sql.exec("UPDATE room_computer_operations_v1 SET state='sent',wire=?,attempts=attempts+1,due_ms=? WHERE op_id=?", JSON.stringify(wire), Math.min(now + retryAfter(op.attempts), until), op.op_id);
+      return { kind: "save", server: row.record.server!, operation: wire as ComputerOperation<SaveInput>, copy };
     }
     if (!wire) {
       const act = JSON.parse(op.act) as ComputerAct | { act: "reconcile" };
@@ -462,22 +471,8 @@ export class RoomComputerStore {
       this.save(row);
     }
     this.port.sql.exec("UPDATE room_computer_operations_v1 SET state='sent',wire=?,attempts=attempts+1,due_ms=? WHERE op_id=?", JSON.stringify(wire), now + retryAfter(op.attempts), op.op_id);
-    return { kind: "ensure", server: row.record.server!, operation: wire as ComputerOperation<DesiredComputer> };
-  }
-
-  /** Gives a save its one-use addresses. The first ones given are the ones that count. */
-  pinSave(opId: string, input: SaveInput): ComputerOperation<SaveInput> {
-    return this.port.atomic(() => {
-      const op = this.op(opId);
-      if (!op || op.kind !== "save" || (op.state !== "queued" && op.state !== "sent")) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "no such save");
-      if (op.wire !== null) return JSON.parse(op.wire);
-      const row = this.row(op.computer_id)!;
-      if (this.all("SELECT 1 FROM room_computer_copies_v1 WHERE saved_copy_id=?", input.saved_copy_id).length > 0) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED", "a saved copy of this name exists");
-      this.port.sql.exec("INSERT INTO room_computer_copies_v1(saved_copy_id,computer_id,generation) VALUES(?,?,?)", input.saved_copy_id, op.computer_id, row.record.generation);
-      const wire = readSave(makeOperation("save", { op_id: opId, computer_id: op.computer_id, generation: row.record.generation, expires_at: iso(this.port.now() + OPERATION_LIFE_MS), input }));
-      this.port.sql.exec("UPDATE room_computer_operations_v1 SET state='sent',wire=? WHERE op_id=?", JSON.stringify(wire), opId);
-      return wire;
-    });
+    const { input } = wire as ComputerOperation<DesiredComputer>;
+    return { kind: "ensure", server: row.record.server!, operation: wire as ComputerOperation<DesiredComputer>, copy: input.wanted === "awake" ? input.workspace.saved_copy?.id ?? null : null };
   }
 
   private desired(row: ComputerRow, restart: boolean): DesiredComputer {
@@ -594,8 +589,7 @@ export class RoomComputerStore {
   }
 
   private finish(op: OpRow, state: OpState, problem: ComputerProblem | null): void {
-    // The one-use addresses in a finished save have no further use.
-    this.port.sql.exec("UPDATE room_computer_operations_v1 SET state=?,problem=?,ended_ms=?,wire=CASE kind WHEN 'save' THEN NULL ELSE wire END WHERE op_id=?",
+    this.port.sql.exec("UPDATE room_computer_operations_v1 SET state=?,problem=?,ended_ms=? WHERE op_id=?",
       state, problem && JSON.stringify(problem), this.port.now(), op.op_id);
   }
 

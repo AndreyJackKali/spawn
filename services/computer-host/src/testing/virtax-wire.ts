@@ -48,7 +48,12 @@ export async function wireBench(): Promise<Bench> {
       if (program.end) finish({ exited: "code" in program.end ? { code: program.end.code } : { signal: "signal" in program.end ? program.end.signal : "KILL" } });
       else program.onChange(tell);
     };
-    call.on("data", (said: Wire) => { const signal = said["typed"]?.["signal"]; if (said["typed"]?.["typed"] === "signal") program.kill(String(signal).replace("SIGNAL_", "")); });
+    call.on("data", (said: Wire) => {
+      const typed = said["typed"];
+      if (typed?.["typed"] === "bytes") program.feed(typed["bytes"]);
+      else if (typed?.["typed"] === "end") program.feed(null);
+      else if (typed?.["typed"] === "signal") program.kill(String(typed["signal"]).replace("SIGNAL_", ""));
+    });
     call.on("cancelled", () => finish());
     tell();
   });

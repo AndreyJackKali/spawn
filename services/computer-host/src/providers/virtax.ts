@@ -1,7 +1,7 @@
 import type { Arrival, Client, Described, Device, Disk, Network, OciMachine, OciPoint, Point, Process, VirtaxError } from "virtax";
 import { COMPUTER_SIZES, type ComputerSize, type ToolsetPin } from "../contract.ts";
 import {
-  ProviderError, isFault, type CommandEnd, type CommandSpec, type CommandStream, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFault, type ProviderFiles,
+  ProviderError, isFault, type CommandEnd, type CommandSpec, type CommandStream, type Pipe, type PipeSpec, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFault, type ProviderFiles,
   type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines,
 } from "../provider.ts";
 import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
@@ -484,6 +484,22 @@ export class VirtaxProvider implements ComputerProvider {
   async joinCommand(target: Target, commandId: string, had: number): Promise<CommandStream> {
     const machine = await this.running(target);
     return streamOf(await say(this.client.machine.join(machine.id, commandId, { had })));
+  }
+
+  async pipe(target: Target, program: PipeSpec): Promise<Pipe> {
+    const { id } = await this.running(target);
+    // Neither kept nor named, so virtax ends it when this call does.
+    const process = await say(this.client.machine.spawn(id, [...program.words], { cwd: "/", user: program.user }));
+    const ended = process.exit.then((exit): CommandEnd => {
+      if ("signal" in exit && exit.signal === "lost") throw new ProviderError("lost");
+      return exit;
+    }, (error: unknown): CommandEnd => { throw new ProviderError("lost", codeOf(error)); });
+    ended.catch(() => {});
+    return {
+      output: (async function* () { try { yield* process.output; } catch (error) { throw new ProviderError("lost", codeOf(error)); } })(),
+      ended, write: (part) => say(process.write(part)), end: () => say(process.end()),
+      stop: () => { process.close().catch(() => {}); },
+    };
   }
 
   /* ------------------------------------------------------------- files -- */

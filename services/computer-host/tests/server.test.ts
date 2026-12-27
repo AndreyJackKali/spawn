@@ -9,7 +9,7 @@ import { COMPUTER_SCHEMA, makeOperation, type ComputerLeases, readActivity, read
 import { Files } from "../src/files.ts";
 import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, serveHost } from "../src/server.ts";
 import type { Target } from "../src/provider.ts";
-import { HostBench, newId } from "../src/testing/host-bench.ts";
+import { HostBench, PLACE, newId } from "../src/testing/host-bench.ts";
 
 async function pair(id: string) {
   const keys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as webcrypto.CryptoKeyPair;
@@ -47,7 +47,7 @@ const refused = (answer: Answer, status: number, code: string) => {
 
 test("a signed request makes a computer, and its state can be read", async (t) => {
   const { bench, call } = await open(t), id = newId("cmp"), operation = bench.ensure(id, 1);
-  const taken = await call("PUT", `/v1/computers/${id}`, operation);
+  const taken = await call("PUT", `/v1/computers/${id}`, { operation: operation, place: null });
   assert.equal(taken.status, 200);
   assert.equal(readReport(taken.body).operation?.state, "accepted");
   await bench.settle();
@@ -87,13 +87,13 @@ test("either of SPAWN's two keys is taken, and nobody else's", async (t) => {
 });
 
 test("a request that was changed, repeated, delayed or meant for another server is refused, and does nothing", async (t) => {
-  const { bench, send, sign } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}`, body = JSON.stringify(bench.ensure(id, 1));
+  const { bench, send, sign } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}`, body = JSON.stringify({ operation: bench.ensure(id, 1), place: null });
   const good = await sign("PUT", path, body);
   const wrong: [string, string, string, string, Record<string, string>][] = [
     ["another method", "POST", path, body, good],
     ["another path", "PUT", `/v1/computers/${newId("cmp")}`, body, good],
     ["a query", "PUT", `${path}?x=1`, body, good],
-    ["another body", "PUT", path, JSON.stringify(bench.ensure(id, 2)), good],
+    ["another body", "PUT", path, JSON.stringify({ operation: bench.ensure(id, 2), place: null }), good],
     ["another time", "PUT", path, body, { ...good, "spawn-time": String(Number(good["spawn-time"]) + 1) }],
     ["another number", "PUT", path, body, { ...good, "spawn-once": "A".repeat(24) }],
     ["another server", "PUT", path, body, await sign("PUT", path, body, { server: "srv_two" })],
@@ -110,7 +110,7 @@ test("a request that was changed, repeated, delayed or meant for another server 
 
 test("what isn't in the agreed form is refused in plain words", async (t) => {
   const { bench, send, sign, call } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}`;
-  for (const body of ["", "{", "[]", "null", "\xff", JSON.stringify({ ...bench.ensure(id, 1), extra: 1 }), JSON.stringify(bench.ensure(newId("cmp"), 1))]) refused(await send("PUT", path, body, await sign("PUT", path, body)), 400, "COMPUTER_REQUEST_INVALID");
+  for (const body of ["", "{", "[]", "null", "\xff", JSON.stringify(bench.ensure(id, 1)), JSON.stringify({ operation: bench.ensure(id, 1), place: null, extra: 1 }), JSON.stringify({ operation: bench.ensure(id, 1), place: "here" }), JSON.stringify({ operation: bench.ensure(newId("cmp"), 1), place: null })]) refused(await send("PUT", path, body, await sign("PUT", path, body)), 400, "COMPUTER_REQUEST_INVALID");
   for (const [method, where] of [["GET", "/"], ["DELETE", path], ["GET", "/v1/computers/mch_x"], ["GET", "/v1/computers?limit=5"], ["GET", "/v1/computers?after=x"], ["GET", "/v1/health?a=1"], ["GET", `/v1/computers/${id}/../${id}`]] as const) refused(await call(method, where), 400, "COMPUTER_REQUEST_INVALID");
   refused(await call("GET", path), 404, "COMPUTER_COMMAND_UNKNOWN");
   const large = JSON.stringify({ a: "x".repeat(70_000) });
@@ -127,6 +127,19 @@ test("the largest set of leases fits through the door, and nothing else that lar
   refused(await call("PUT", `/v1/computers/${newId("cmp")}`, value), 400, "COMPUTER_REQUEST_INVALID");
 });
 
+test("a save and a restore come with a place, which is checked and never said again", async (t) => {
+  const { bench, call } = await open(t), id = newId("cmp"), save = bench.save(id, 1);
+  await call("PUT", `/v1/computers/${id}`, { operation: bench.ensure(id, 1), place: null }); await bench.settle();
+  const path = `/v1/computers/${id}/saves`;
+  for (const [body, where] of [[save, path], [{ operation: save }, path], [{ operation: save, place: null }, path], [{ operation: save, place: { ...PLACE, put_address: null } }, path], [{ operation: save, place: { ...PLACE, get_address: "http://store.example/x" } }, path], [{ operation: save, place: PLACE }, `/v1/computers/${newId("cmp")}/saves`]] as const) refused(await call("POST", where, body), 400, "COMPUTER_REQUEST_INVALID");
+  const taken = await call("POST", path, { operation: save, place: PLACE }); await bench.settle();
+  assert.deepEqual([taken.status, taken.text.includes("store.example"), taken.text.includes(PLACE.key)], [200, false, false]);
+  const copy = readReport((await call("GET", `/v1/computers/${id}`)).body).saved_copy!;
+  assert.equal(copy.id, save.input.saved_copy_id);
+  await call("PUT", `/v1/computers/${id}`, { operation: bench.ensure(id, 2, { workspace: { from: "saved", saved_copy: { id: copy.id, digest: copy.digest } } }), place: { ...PLACE, put_address: null } }); await bench.settle();
+  assert.deepEqual([readReport((await call("GET", `/v1/computers/${id}`)).body).seen, bench.ports.said.includes(`restore ${copy.id.slice(0, 7)}`)], ["awake", true]);
+});
+
 test("signing keys are one or two, with names", async () => {
   const { raw } = await pair("a");
   await assert.rejects(readSigningKeys({}));
@@ -137,7 +150,7 @@ test("signing keys are one or two, with names", async () => {
 
 test("commands: start and wait, read on, stop, and nothing by another path", async (t) => {
   const { bench, call } = await open(t), id = newId("cmp"), other = newId("cmp");
-  for (const one of [id, other]) { await call("PUT", `/v1/computers/${one}`, bench.ensure(one, 1)); await bench.settle(); }
+  for (const one of [id, other]) { await call("PUT", `/v1/computers/${one}`, { operation: bench.ensure(one, 1), place: null }); await bench.settle(); }
   const operation = (kind: "command" | "stop_command", input: object) => makeOperation(kind, { op_id: newId("op"), computer_id: id, generation: 1, expires_at: new Date(bench.ms + 60_000).toISOString(), input: input as never });
   const start = (words: string[], command_id = newId("cmd")) => operation("command", { command_id, words, folder: "", time_limit_seconds: 60, asked_by: "agent_1" });
   const path = `/v1/computers/${id}/commands`;
@@ -162,7 +175,7 @@ test("commands: start and wait, read on, stop, and nothing by another path", asy
 
 test("files and artifacts: write, read, list, remove and copy", async (t) => {
   const { bench, call } = await open(t), id = newId("cmp"), other = newId("cmp"), path = `/v1/computers/${id}/files`;
-  for (const one of [id, other]) { await call("PUT", `/v1/computers/${one}`, bench.ensure(one, 1)); await bench.settle(); }
+  for (const one of [id, other]) { await call("PUT", `/v1/computers/${one}`, { operation: bench.ensure(one, 1), place: null }); await bench.settle(); }
   const operation = (kind: "write_file" | "remove_file" | "copy_artifact", input: object) => makeOperation(kind, { op_id: newId("op"), computer_id: id, generation: 1, expires_at: new Date(bench.ms + 60_000).toISOString(), input: input as never });
   const write = operation("write_file", { path: "my notes/ä&b.txt", content_base64: Buffer.from("hello").toString("base64"), if_digest: null });
   const digest = readFileChange((await call("PUT", path, write)).body).sha256!;
@@ -187,10 +200,10 @@ test("files and artifacts: write, read, list, remove and copy", async (t) => {
 
 test("what a computer does is told, asking is no use of it, and it isn't woken for that", async (t) => {
   const { bench, call } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}/activity`;
-  await call("PUT", `/v1/computers/${id}`, bench.ensure(id, 1)); await bench.settle(); await bench.host.idle();
+  await call("PUT", `/v1/computers/${id}`, { operation: bench.ensure(id, 1), place: null }); await bench.settle(); await bench.host.idle();
   assert.equal(readActivity((await call("GET", path)).body).generation, 1);
   assert.equal(bench.host.report(id)!.last_used_at, null);
   assert.equal((await call("GET", `${path}?user=root`)).status, 400);
-  await call("PUT", `/v1/computers/${id}`, bench.ensure(id, 1, { wanted: "asleep" })); await bench.settle();
+  await call("PUT", `/v1/computers/${id}`, { operation: bench.ensure(id, 1, { wanted: "asleep" }), place: null }); await bench.settle();
   refused(await call("GET", path), 409, "COMPUTER_WAKING");
 });

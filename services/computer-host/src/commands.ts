@@ -134,6 +134,8 @@ export class Commands {
 
     const target: Target = { computer_id, generation }, folder = input.folder === "" ? "/workspace" : `/workspace/${input.folder}`;
     const boot = await this.look(target, folder);
+    // It may need a program that was held for a copy.
+    try { await host.goOn(target); } catch (error) { throw error instanceof ProviderError ? new ComputerRefusal("COMPUTER_UNREACHABLE", error.message) : error; }
     const { row, made } = host.journal.atomic(() => {
       const other = this.known(input.command_id, computer_id, digest);
       if (other) return { row: other, made: false };
@@ -144,7 +146,7 @@ export class Commands {
         command_id: input.command_id, computer_id, generation, digest, state: "accepted", boot, ending: null, exit_code: null, signal: null, made_ms: now, started_ms: null, ended_ms: null,
         deadline_ms: now + input.time_limit_seconds * 1000, wrote: 0, first_word: input.words[0]!.slice(0, 80), asked_by: input.asked_by,
       };
-      this.put(next); this.used(computer_id);
+      this.put(next); this.used(computer_id); host.set(computer_id, { ran_boot: boot });
       return { row: next, made: true };
     });
     if (made) this.follow(row.command_id, () => this.begin(row, target, input.words, folder));
