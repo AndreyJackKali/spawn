@@ -715,6 +715,16 @@ test("a store never says that unsaved changes may go", (t) => {
   assert.equal(bench.store.take()[0].operation.input.lose_unsaved, false);
 });
 
+test("what the owner gave up with a restore stays given up when it is stored before anybody heard of that", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); saved(bench, host, id);
+  const { saved_copy } = bench.store.get("room_1");
+  bench.store.setPower("room_1", false, 2); settle(bench, host);
+  bench.store.ask("room_1", "back", { act: "restore", saved_copy, without_saving: true }, 2); bench.store.take(); // and nobody hears of it
+  bench.store.ask("room_1", "store", { act: "store" }, 2); bench.ms += 16 * MINUTE;
+  const stores = bench.store.take().filter((due) => due.operation.input.wanted === "stored");
+  assert.deepEqual(stores.map((due) => [due.operation.generation, due.operation.input.lose_unsaved]), [[2, true]], "a host that still has the old machine would refuse it for ever");
+});
+
 test("whoever wanted it awake last gets that, also when the machine went before it could be asked", (t) => {
   const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
   bench.store.ask("room_1", "restart", { act: "restart" }, 1); const [first] = bench.store.take();

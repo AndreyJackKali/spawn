@@ -475,9 +475,12 @@ export class RoomComputerStore {
 
   private desired(row: ComputerRow, restart: boolean): DesiredComputer {
     const { record } = row;
+    // A store counts on a copy, so nothing unsaved goes with it. While the files of this generation aren't
+    // there yet, it is the machine before that goes, and whether that may lose something was said already.
+    const lose = row.lose_unsaved && (record.wanted !== "stored" || !row.filled);
     return {
       wanted: record.wanted, restart, lease_generation: record.lease_generation, toolset: record.toolset, size: record.size, rules: row.rules,
-      workspace: row.workspace, cloned_from: row.workspace.from === "empty" ? record.cloned_from : null, lose_unsaved: row.lose_unsaved && record.wanted !== "stored",
+      workspace: row.workspace, cloned_from: row.workspace.from === "empty" ? record.cloned_from : null, lose_unsaved: lose,
     };
   }
 
