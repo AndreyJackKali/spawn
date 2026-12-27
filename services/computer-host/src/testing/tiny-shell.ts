@@ -25,7 +25,7 @@ export class TinyProgram {
   private from = 0;
   private waiting: (() => void)[] = [];
   private paused = false;
-  private due: (() => void) | null = null;
+  private due: { then: () => void; left: number; since: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private reader: { lose: () => void; told: (() => void)[] } | null = null;
 
@@ -42,13 +42,24 @@ export class TinyProgram {
     this.tell();
   }
   after(ms: number, then: () => void): void {
-    this.due = then;
-    this.timer = setTimeout(() => { if (this.paused || this.end) return; this.due = null; then(); }, ms);
+    this.due = { then, left: ms, since: performance.now() };
+    if (this.paused) return;
+    this.timer = setTimeout(() => { if (this.end) return; this.due = null; then(); }, ms);
     this.timer.unref?.();
   }
   kill(signal: string): void { this.exit({ signal }); }
-  pause(): void { this.paused = true; }
-  resume(): void { this.paused = false; const then = this.due; if (then && !this.end) { this.due = null; setTimeout(then, 0); } }
+  /** Its clock stands still too, so what is left to wait is as long as before. */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    if (this.timer) clearTimeout(this.timer);
+    if (this.due) this.due.left = Math.max(0, this.due.left - (performance.now() - this.due.since));
+  }
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    if (this.due && !this.end) this.after(this.due.left, this.due.then);
+  }
   keptFrom(): number { return this.from; }
   wrote(): number { return this.from + this.parts.byteLength; }
   since(at: number): Uint8Array { return this.parts.subarray(Math.max(0, at - this.from)); }

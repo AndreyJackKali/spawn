@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CONFORMANCE, type Bench, type Case } from "../src/conformance.ts";
 import type { CommandSpec, ComputerProvider, MachineSpec, MachineView, Target } from "../src/provider.ts";
+import type { SweepRule } from "../src/sweep.ts";
 import { MemoryProvider, type MemoryServer } from "../src/providers/memory.ts";
 import { memoryBench } from "../src/testing/memory-bench.ts";
 
@@ -43,7 +44,14 @@ const BROKEN: Record<string, (server: MemoryServer) => ComputerProvider> = {
     override async startCommand(target: Target, command: CommandSpec) { this.found(target.computer_id)?.programs.delete(command.command_id); return super.startCommand(target, command); }
   })(server),
   "sweeps away what isn't SPAWN's": (server) => new (class extends MemoryProvider {
-    override async sweep(keep: { computer_id: string; generation: number }[], olderThanMs: number) { this.server.disks.delete("dsk_stranger"); return super.sweep(keep, olderThanMs); }
+    override async sweep(keep: SweepRule, olderThanMs: number) { this.server.disks.delete("dsk_stranger"); return super.sweep(keep, olderThanMs); }
+  })(server),
+  "sweeps by generation alone": (server) => new (class extends MemoryProvider {
+    override async sweep(keep: SweepRule, olderThanMs: number) {
+      let gone = 0;
+      for (const [id, disk] of this.server.disks) if (disk.label && keep(disk.label.computer_id) !== disk.label.generation && keep(disk.label.computer_id) !== "all" && disk.made_ms < this.server.now() - olderThanMs) { this.server.disks.delete(id); gone++; }
+      return gone + await super.sweep(keep, olderThanMs);
+    }
   })(server),
   "runs commands as root": (server) => new (class extends MemoryProvider {
     override async startCommand(target: Target, command: CommandSpec) { return super.startCommand(target, { ...command, user: "root" }); }
@@ -71,6 +79,6 @@ for (const [fault, make] of Object.entries(BROKEN)) {
     const failed: string[] = [];
     for (const one of CONFORMANCE) { try { await runCase(one, make); } catch { failed.push(one.name); } }
     assert.ok(failed.length > 0, "every case passed");
-    assert.ok(failed.length <= 4, `it is broken in more ways than one: ${failed.join("; ")}`);
+    assert.ok(failed.length <= 5, `it is broken in more ways than one: ${failed.join("; ")}`);
   });
 }

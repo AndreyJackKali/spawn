@@ -26,6 +26,10 @@ export function memoryBench(make: (server: MemoryServer) => ComputerProvider = (
       return () => lost;
     },
     pass: (by) => { ms += by; },
+    async spareBootDisk(computer) {
+      const own = [...server.disks.values()].find((disk) => disk.kind === "boot" && disk.label?.computer_id === computer)!;
+      server.disks.set(server.id("dsk"), { ...own, files: new Map(), made_ms: ms });
+    },
     fill: async () => { server.memoryBytes = 0; },
     close: async () => {},
   };

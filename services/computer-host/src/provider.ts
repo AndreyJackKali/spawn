@@ -1,4 +1,5 @@
 import type { ComputerSize, ToolsetPin } from "./contract.ts";
+import type { SweepRule } from "./sweep.ts";
 
 /** What runs machines for the host. virtax is the first one; a second gets its
  * own file and has to pass the same conformance suite (`conformance.ts`).
@@ -6,7 +7,8 @@ import type { ComputerSize, ToolsetPin } from "./contract.ts";
  * Every change names a computer, its generation and the operation it is for.
  * A change can be asked for again at any time, also by a host that restarted
  * and knows nothing: the provider looks for what is there first, and brings it
- * to what is asked. It never leaves two machines for one computer. */
+ * to what is asked. It never leaves two machines for one computer, also when
+ * two calls for it come at once. */
 export interface ComputerProvider {
   readonly name: string;
   readonly can: ProviderCan;
@@ -51,9 +53,10 @@ export interface ComputerProvider {
   /** The machine of every computer that has one, for checking against the journal. */
   list(): Promise<MachineView[]>;
   /** Takes away what an unclear answer left behind: things that carry SPAWN's
-   * label, belong to nothing in `keep` and are older than `olderThanMs`. It
-   * never touches anything without the label. Returns how many went. */
-  sweep(keep: { computer_id: string; generation: number }[], olderThanMs: number): Promise<number>;
+   * label, are older than `olderThanMs` and are not needed by `keep`, as
+   * `strays` in `sweep.ts` decides. `keep` is asked again right before each
+   * thing goes. It never touches anything without the label. Returns how many went. */
+  sweep(keep: SweepRule, olderThanMs: number): Promise<number>;
 
   close(): Promise<void>;
 }
@@ -95,7 +98,7 @@ export interface MachineView extends Target {
   toolset: ToolsetPin;
   size: ComputerSize;
   /** What the provider really has, read back. The host opens nothing unless all of it is as asked. */
-  facts: { networks: number; shares_network: boolean; may_reach: "nothing" | "something"; workspace_attached: boolean; sized: boolean };
+  facts: { networks: number; shares_network: boolean; may_reach: "nothing" | "something"; /** Its own, and no other computer's. */ workspace_attached: boolean; sized: boolean };
   /** Another one whenever its memory started anew, so that programs from before
    * can be told to have ended. Null while it doesn't run, or doesn't say. */
   boot: string | null;

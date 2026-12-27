@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import type { SweepRule } from "./sweep.ts";
 import { isFault, type CommandEnd, type CommandStream, type ComputerProvider, type MachineSpec, type ProviderFault, type Target } from "./provider.ts";
 
 /** What every provider has to do, whatever it is built on. A provider is ready
@@ -17,6 +18,8 @@ export interface Bench {
   loseAnswer(nth: number, when: "before" | "after"): () => boolean;
   /** Lets time go by for whatever the server dates. */
   pass(ms: number): void;
+  /** Puts one more boot disk on the server that looks like the computer's own, as an answer that came very late leaves it. */
+  spareBootDisk(computer: string): Promise<void>;
   /** Leaves no memory for one more machine. */
   fill(): Promise<void>;
   close(): Promise<void>;
@@ -35,6 +38,8 @@ export const machineSpec = (over: Partial<MachineSpec> = {}): MachineSpec => ({
   computer_id: newComputer(), generation: 1, toolset: TOOLSET, image: IMAGE, size: "small", boot_disk_bytes: 8 * GIB, workspace_bytes: 5 * GIB, workspace: "empty", ...over,
 });
 const faulty = (...faults: ProviderFault[]) => (error: unknown) => { if (isFault(error, ...faults)) return true; throw error; };
+/** Keeps these computers, with nothing under way for them. */
+const keeping = (...targets: Target[]): SweepRule => (computer) => targets.find((one) => one.computer_id === computer)?.generation ?? null;
 const whole = { machines: 1, disks: 2, networks: 1 }, nothing = { machines: 0, disks: 0, networks: 0 };
 
 export async function readAll(stream: CommandStream): Promise<{ text: string; end: CommandEnd }> {
@@ -88,7 +93,7 @@ export const CONFORMANCE: Case[] = [
           try { await bench.provider.ensure(spec, op); } catch (error) { faulty("unclear", "unreachable")(error); await (await bench.again()).ensure(spec, op); }
           if (!lost()) { assert.ok(nth > 3, "too few changes were cut"); break; }
           bench.pass(20 * MINUTE);
-          await bench.provider.sweep([spec], 15 * MINUTE);
+          await bench.provider.sweep(keeping(spec), 15 * MINUTE);
           assert.deepEqual(await bench.left(spec.computer_id), whole, `answer ${nth} lost ${when} the change`);
           const seen = await bench.provider.observe(spec.computer_id);
           assert.equal(seen?.state, "running");
@@ -180,7 +185,7 @@ export const CONFORMANCE: Case[] = [
           try { await bench.provider.ensure(next, op); } catch (error) { faulty("unclear", "unreachable")(error); await (await bench.again()).ensure(next, op); }
           if (!lost()) break;
           bench.pass(20 * MINUTE);
-          await bench.provider.sweep([next], 15 * MINUTE);
+          await bench.provider.sweep(keeping(next), 15 * MINUTE);
           assert.equal(await says(bench.provider, next, ["cat", "/workspace/kept.txt"]), "kept", `answer ${nth} lost ${when} the change`);
           assert.deepEqual(await bench.left(spec.computer_id), whole, `answer ${nth} lost ${when} the change`);
         }
@@ -237,14 +242,79 @@ export const CONFORMANCE: Case[] = [
       const bench = await open(), { provider } = bench, kept = machineSpec(), stray = machineSpec();
       await provider.ensure(kept, newOp()); await provider.ensure(stray, newOp());
       const stillThere = await bench.strangers();
-      assert.equal(await provider.sweep([kept], 15 * MINUTE), 0, "it is too new to be a stray");
+      assert.equal(await provider.sweep(keeping(kept), 15 * MINUTE), 0, "it is too new to be a stray");
       bench.pass(20 * MINUTE);
       const young = machineSpec();
       await provider.ensure(young, newOp());
-      assert.ok(await provider.sweep([kept], 15 * MINUTE) > 0);
+      assert.ok(await provider.sweep(keeping(kept), 15 * MINUTE) > 0);
       assert.deepEqual(await bench.left(stray.computer_id), nothing);
       assert.deepEqual([await bench.left(kept.computer_id), await bench.left(young.computer_id)], [whole, whole]);
       assert.equal(await stillThere(), true, "it took something that isn't SPAWN's");
+    },
+  },
+  {
+    name: "a sweep never takes the files of a computer whose replacement is unfinished",
+    async run(open) {
+      for (const when of ["before", "after"] as const) {
+        for (let nth = 1; ; nth++) {
+          const bench = await open(), spec = machineSpec(), next = { ...spec, generation: 2, workspace: "keep" as const };
+          await bench.provider.ensure(spec, newOp());
+          await bench.provider.files.write(spec, "/workspace/kept.txt", Buffer.from("kept"));
+          const lost = bench.loseAnswer(nth, when);
+          try { await bench.provider.ensure(next, newOp()); } catch (error) { faulty("unclear", "unreachable")(error); }
+          if (!lost()) { assert.ok(nth > 3, "too few changes were cut"); break; }
+          bench.pass(20 * MINUTE);
+          // Nobody works on it any more, and the replacement counts already.
+          await (await bench.again()).sweep(keeping(next), 15 * MINUTE);
+          await bench.provider.ensure(next, newOp());
+          assert.equal(await says(bench.provider, next, ["cat", "/workspace/kept.txt"]), "kept", `answer ${nth} lost ${when} the change`);
+        }
+      }
+      const bench = await open(), spec = machineSpec(), next = { ...spec, generation: 2, workspace: "keep" as const };
+      await bench.provider.ensure(spec, newOp()); await bench.provider.sleep(spec, newOp());
+      await bench.fill();
+      await assert.rejects(bench.provider.ensure(next, newOp()), faulty("no_space"));
+      bench.pass(20 * MINUTE);
+      await bench.provider.sweep(keeping(next), 15 * MINUTE);
+      assert.ok((await bench.left(spec.computer_id)).disks > 0, "the workspace is gone");
+    },
+  },
+  {
+    name: "a sweep leaves a computer alone while something is under way, also if that began a moment ago",
+    async run(open) {
+      const bench = await open(), { provider } = bench, spec = machineSpec();
+      await provider.ensure(spec, newOp());
+      bench.pass(20 * MINUTE);
+      assert.equal(await provider.sweep(() => "all", 15 * MINUTE), 0);
+      let asked = 0;
+      assert.equal(await provider.sweep(() => (asked++ === 0 ? null : "all"), 15 * MINUTE), 0);
+      assert.deepEqual(await bench.left(spec.computer_id), whole);
+    },
+  },
+  {
+    name: "a sweep takes a second boot disk that nothing uses",
+    async run(open) {
+      const bench = await open(), { provider } = bench, spec = machineSpec();
+      await provider.ensure(spec, newOp());
+      await bench.spareBootDisk(spec.computer_id);
+      assert.equal((await bench.left(spec.computer_id)).disks, 3);
+      bench.pass(20 * MINUTE);
+      assert.equal(await provider.sweep(keeping(spec), 15 * MINUTE), 1);
+      assert.deepEqual(await bench.left(spec.computer_id), whole);
+      assert.deepEqual(await provider.files.list(spec, "/workspace"), [], "it took the disk in use");
+    },
+  },
+  {
+    name: "two calls at once leave one machine",
+    async run(open) {
+      const bench = await open(), { provider } = bench, spec = machineSpec(), op = newOp();
+      const [one, two] = await Promise.all([provider.ensure(spec, op), provider.ensure(spec, op)]);
+      assert.deepEqual(one, two);
+      assert.deepEqual(await bench.left(spec.computer_id), whole);
+      const once = { command_id: `cmd_${randomBytes(12).toString("hex")}`, words: ["sh", "-c", "echo ran >> count"], cwd: "/workspace", user: "room" as const };
+      const tries = await Promise.allSettled([provider.startCommand(spec, once), provider.startCommand(spec, once)]);
+      for (const one of tries) if (one.status === "fulfilled") await readAll(one.value); else faulty("taken")(one.reason);
+      assert.equal(await says(provider, spec, ["cat", "/workspace/count"]), "ran");
     },
   },
   {
@@ -255,7 +325,7 @@ export const CONFORMANCE: Case[] = [
       await bench.fill();
       await assert.rejects(provider.ensure(spec, newOp()), faulty("no_space"));
       bench.pass(20 * MINUTE);
-      await provider.sweep([asleep], 15 * MINUTE);
+      await provider.sweep(keeping(asleep), 15 * MINUTE);
       assert.deepEqual(await bench.left(spec.computer_id), nothing);
       await assert.rejects(provider.wake(asleep, newOp()), faulty("no_space"));
       assert.equal((await provider.observe(asleep.computer_id))!.state, "asleep");
@@ -345,6 +415,15 @@ export const CONFORMANCE: Case[] = [
       await provider.buildTemplate(template, newOp(), async (target) => { built = target.computer_id; await runCommand(provider, target, ["ln", "-s", "/", "/from-template"], "/", "root"); });
       assert.equal((await provider.template(template.toolset))!.ready, true);
       assert.equal((await bench.left(built)).machines, 0);
+      for (let nth = 1; ; nth++) {
+        // Once it is kept, asking again also takes away what a lost answer left of the machine.
+        const cut = await open(), other = { ...template, toolset: { ...TOOLSET, digest: "sha256:" + randomBytes(32).toString("hex") } }, lost = cut.loseAnswer(nth, "before");
+        let machine = "";
+        const check = async (target: Target) => { machine = target.computer_id; };
+        try { await cut.provider.buildTemplate(other, newOp(), check); } catch (error) { faulty("unclear", "unreachable")(error); await cut.provider.buildTemplate(other, newOp(), check); }
+        if (!lost()) break;
+        assert.deepEqual(await cut.left(machine), nothing, `answer ${nth} lost`);
+      }
       const spec = machineSpec({ toolset: template.toolset, size: "large" }), made = await provider.ensure(spec, newOp());
       assert.deepEqual(made.facts, { networks: 1, shares_network: false, may_reach: "nothing", workspace_attached: true, sized: true });
       assert.deepEqual(await bench.left(spec.computer_id), whole);

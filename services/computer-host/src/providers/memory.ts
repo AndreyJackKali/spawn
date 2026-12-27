@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { ProviderError, type CommandEnd, type CommandSpec, type CommandStream, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFiles, type Target, type TemplateSpec, type TemplateView } from "../provider.ts";
 import { COMPUTER_SIZES, type ToolsetPin } from "../contract.ts";
+import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
 import { bytesIn, entryAt, listAt, mounted, realpathAt, removeAt } from "../testing/tiny-files.ts";
 import { runTinyShell, type TinyFiles, type TinyProgram } from "../testing/tiny-shell.ts";
 
@@ -61,6 +62,7 @@ export class MemoryProvider implements ComputerProvider {
   readonly name = "memory";
   readonly can = { sleep_keeps_memory: true, sleeps_by_itself: false, start_from_running: true, names_the_caller: false };
   protected server: MemoryServer;
+  private turns = new Turns();
   constructor(server: MemoryServer) { this.server = server; }
 
   /** One change on the server, which can be cut off before or after it happened. */
@@ -102,12 +104,13 @@ export class MemoryProvider implements ComputerProvider {
       computer_id: machine.label.computer_id, generation: machine.label.generation, state: machine.state, toolset: machine.spec.toolset, size: machine.spec.size, boot: machine.state === "running" ? `${machine.name}:${machine.boots}` : null,
       facts: {
         networks: 1, shares_network: [...server.machines.values()].some((other) => other !== machine && other.network === machine.network),
-        may_reach: machine.may_reach, workspace_attached: machine.workspace !== null && server.disks.has(machine.workspace), sized: true,
+        may_reach: machine.may_reach, workspace_attached: machine.workspace !== null && server.disks.get(machine.workspace)?.label?.computer_id === machine.label.computer_id, sized: true,
       },
     };
   }
 
-  async ensure(spec: MachineSpec, op: string): Promise<MachineView> {
+  ensure(spec: MachineSpec, op: string): Promise<MachineView> { return this.turns.take(spec.computer_id, () => this.make(spec, op)); }
+  private async make(spec: MachineSpec, op: string): Promise<MachineView> {
     const { server } = this, label: Label = { computer_id: spec.computer_id, generation: spec.generation, op };
     let machine = this.found(spec.computer_id);
     if (machine && machine.label.generation > spec.generation) throw new ProviderError("stale");
@@ -191,7 +194,8 @@ export class MemoryProvider implements ComputerProvider {
     if (machine.state === "stopped") { await this.mustFit(machine.spec); await this.change("machine.start", () => { machine.state = "running"; }); }
     return this.view(machine);
   }
-  async discard(target: Target, _op: string): Promise<void> {
+  discard(target: Target, _op: string): Promise<void> { return this.turns.take(target.computer_id, () => this.throwAway(target)); }
+  private async throwAway(target: Target): Promise<void> {
     const machine = this.found(target.computer_id);
     if (machine && machine.label.generation !== target.generation) throw new ProviderError("stale");
     if (machine) await this.change("machine.remove", () => { machine.boot(); this.server.machines.delete(this.key(machine)); });
@@ -199,7 +203,8 @@ export class MemoryProvider implements ComputerProvider {
       if (disk.kind === "boot" && disk.label?.computer_id === target.computer_id && disk.label.generation === target.generation) await this.change("disk.remove", () => this.server.disks.delete(id));
     }
   }
-  async remove(target: Target, _op: string): Promise<void> {
+  remove(target: Target, _op: string): Promise<void> { return this.turns.take(target.computer_id, () => this.takeAway(target)); }
+  private async takeAway(target: Target): Promise<void> {
     const machine = this.found(target.computer_id);
     if (machine && machine.label.generation > target.generation) throw new ProviderError("stale");
     if (machine) await this.change("machine.remove", () => { machine.boot(); this.server.machines.delete(this.key(machine)); });
@@ -208,8 +213,8 @@ export class MemoryProvider implements ComputerProvider {
 
   async startCommand(target: Target, command: CommandSpec): Promise<CommandStream> {
     const machine = this.running(target);
-    if (machine.programs.has(command.command_id)) throw new ProviderError("taken");
     const program = await this.change("command.start", () => {
+      if (machine.programs.has(command.command_id)) throw new ProviderError("taken");
       const started = runTinyShell(command.words, { cwd: command.cwd, user: command.user, env: command.env ?? {}, files: this.disk(machine), memory: machine.memory, now: this.server.now });
       machine.programs.set(command.command_id, started);
       return started;
@@ -271,9 +276,9 @@ export class MemoryProvider implements ComputerProvider {
   };
 
   async buildTemplate(spec: TemplateSpec, op: string, check: (target: Target) => Promise<void>): Promise<TemplateView> {
-    const ready = await this.template(spec.toolset);
-    if (ready) return ready;
-    const target = { computer_id: `cmp_template${spec.toolset.digest.slice(7, 31)}`, generation: 1 };
+    const ready = await this.template(spec.toolset), target = { computer_id: `cmp_template${spec.toolset.digest.slice(7, 31)}`, generation: 1 };
+    // An answer can have been lost after the template was kept and before its machine was gone.
+    if (ready) { await this.remove(target, op); return ready; }
     try {
       await this.ensure({ ...target, toolset: spec.toolset, image: spec.image, size: spec.size, boot_disk_bytes: spec.boot_disk_bytes, workspace_bytes: 1024 ** 3, workspace: "empty" }, op);
       await check(target);
@@ -295,13 +300,20 @@ export class MemoryProvider implements ComputerProvider {
   async list(): Promise<MachineView[]> {
     return [...this.server.machines.values()].map((machine) => this.view(machine));
   }
-  async sweep(keep: { computer_id: string; generation: number }[], olderThanMs: number): Promise<number> {
-    const { server } = this;
-    const kept = new Map(keep.map((one) => [one.computer_id, one.generation]));
-    const stray = (thing: Labelled) => thing.label !== null && kept.get(thing.label.computer_id) !== thing.label.generation && thing.made_ms < server.now() - olderThanMs;
+  async sweep(keep: SweepRule, olderThanMs: number): Promise<number> {
+    const { server } = this, before = server.now() - olderThanMs, things: Thing[] = [];
+    const add = (id: string, kind: Thing["kind"], thing: Labelled, more: Partial<Thing> = {}) => { if (thing.label) things.push({ id, kind, computer_id: thing.label.computer_id, generation: thing.label.generation, made_ms: thing.made_ms, ...more }); };
+    for (const [id, machine] of server.machines) add(id, "machine", machine, { uses: [machine.boot_disk, machine.network, ...(machine.workspace ? [machine.workspace] : [])] });
+    for (const [id, disk] of server.disks) add(id, disk.kind, disk);
+    for (const [id, network] of server.networks) add(id, "network", network);
+    const asked = new Map(things.map(({ computer_id }) => [computer_id, keep(computer_id)]));
     let gone = 0;
-    for (const things of [server.machines, server.disks, server.networks] as Map<string, Labelled>[]) {
-      for (const [id, thing] of things) if (stray(thing)) { await this.change("sweep", () => things.delete(id)); gone++; }
+    for (const { id, kind, computer_id } of strays(things, (computer) => asked.get(computer)!, before)) {
+      if (keep(computer_id) !== asked.get(computer_id)) continue;
+      await this.change("sweep", () => {
+        if (kind === "machine") { server.machines.get(id)?.boot(); server.machines.delete(id); } else (kind === "network" ? server.networks : server.disks).delete(id);
+      });
+      gone++;
     }
     return gone;
   }
