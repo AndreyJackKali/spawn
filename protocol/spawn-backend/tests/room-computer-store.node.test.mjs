@@ -1019,3 +1019,27 @@ test("whoever is asked to sleep for others does so, and gets in line when somebo
   settle(bench, host);
   assert.equal(bench.store.get("room_1").seen, "awake");
 });
+
+test("one that waits for a wake can be stored, and the next wake finds it another server", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  bench.room(); awake(bench, host); sleep(bench, host);
+  const wake = bench.store.ask("room_1", "wake-later", { act: "wake" }, 1).op_id;
+  // Nobody lets it in: its server is to be empty.
+  assert.deepEqual(bench.store.take(50, () => false), []);
+  bench.store.wait("room_1");
+  bench.store.ask("room_1", "empty-1", { act: "store" }, 1);
+  assert.deepEqual([bench.store.operation(wake).state, bench.store.operation(wake).problem.code, bench.store.operation(wake).problem.retry], ["dropped", "COMPUTER_WAKING", true]);
+  for (const item of bench.store.take()) bench.store.observe("srv_one", { ...host.carryOut(item), seen: "none" });
+  assert.deepEqual([bench.store.get("room_1").seen, bench.store.get("room_1").server], ["none", null]);
+  bench.store.ask("room_1", "wake-again", { act: "wake" }, 1);
+  assert.equal(load(bench).server, null);
+  assert.notEqual(load(bench).waits_ms, null, "it waits for whichever server has room");
+  // One that is awake isn't touched by this: its wish stands until the store begins.
+  const other = new Bench(t), there = new Host(other);
+  other.room(); awake(other, there);
+  other.store.ask("room_1", "store-1", { act: "store" }, 1);
+  assert.equal(other.store.get("room_1").wanted, "awake");
+  other.room("room_2"); other.store.ask("room_2", "wake", { act: "wake" }, 1); other.store.place("room_2", "srv_one");
+  other.store.ask("room_2", "store", { act: "store" }, 1);
+  assert.deepEqual([other.store.get("room_2").seen, other.store.get("room_2").wanted], ["preparing", "awake"]);
+});

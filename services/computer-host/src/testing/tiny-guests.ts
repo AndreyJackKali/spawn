@@ -17,6 +17,8 @@ export class TinyGuests {
     if (!files) this.disks.set(id, (files = new Map()));
     return files;
   }
+  /** A new one isn't quite empty: ext4 leaves a folder on it. */
+  emptyDisk(id: string): void { this.disk(id).set("/workspace/lost+found", { type: "folder", modified_ms: 0 }); }
   copyDisk(from: string, to: string): void { this.disks.set(to, new Map(this.disk(from))); }
 
   private guest(machine: string) {

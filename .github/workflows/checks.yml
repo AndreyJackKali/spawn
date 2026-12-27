@@ -160,6 +160,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev
       - run: npm run check
+      # virtax unpacks the image on a server and starts the program from there, without a root of its own. So does this.
+      - name: The image holds all that the gateway needs
+        working-directory: .
+        run: |
+          docker buildx build -f services/computer-gateway/Dockerfile --output "type=local,dest=$RUNNER_TEMP/gateway" .
+          cd "$RUNNER_TEMP/gateway"
+          ./usr/local/bin/node --input-type=module -e 'const { startGateway } = await import(process.cwd() + "/app/services/computer-gateway/src/main.ts"); if (typeof startGateway !== "function") throw new Error("it has no start")'
 
   backroom-runtime:
     runs-on: ubuntu-latest

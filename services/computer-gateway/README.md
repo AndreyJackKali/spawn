@@ -44,6 +44,8 @@ It logs which computer reached which site and how many bytes went each way. Neve
 | Who calls | [`src/who.ts`](src/who.ts) |
 | What the host tells it, over a socket on the server | [`src/control.ts`](src/control.ts) |
 
+Its image is made by [`Dockerfile`](Dockerfile). [Set up a server](../../docs/virtax-server.md) says how virtax runs it.
+
 ## Check it
 
 Node.js 24 or newer, from this folder:

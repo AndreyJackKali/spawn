@@ -358,7 +358,7 @@ New tools for connected agents. They follow the pattern of the [room tools](moni
 | `spawn_write_computer_file` | `rooms:use_computer`, `rooms:read_selected` | Writes up to 32 KiB, only if the file is still what the caller saw |
 | `spawn_set_computer_power` | `rooms:use_computer`, `rooms:read_selected` | Wake, sleep, restart, or stay awake for a time |
 
-`rooms:use_computer` is a **new permission**. Reading a room or managing it doesn't include it. An owner must approve it, and existing connections don't have it.
+`rooms:use_computer` is a **new permission**. Reading a room or managing it doesn't include it. An owner must approve it, and existing connections don't have it. While `COMPUTERS_TOOLS` is off it is shown nowhere, not even as a name in a list.
 
 Removing, resetting, restoring, changing the tool set, allowing a site and giving a key are the owner's acts in SPAWN. No tool offers them.
 
@@ -560,13 +560,15 @@ virtax's control state is backed up as its documentation says **[V]**, so that a
 
 **More than one server.** At first each server is its own virtax installation, and SPAWN picks one for each computer. A file-based pool serves one worker only **[V]**, so a computer moves between servers by saving and restoring, not live. Several workers in one cluster need shared storage. That change stays inside the adapter and the server setup.
 
-**Upgrades.** A single worker can't be upgraded while machines run on it, and a sleeping machine wakes under a new version only if both store memory the same way **[V]**. So an upgrade is: announce, save everything, stop everything, upgrade, rebuild the points, start what was awake. The host refuses to work with a virtax version it was not tested with.
+**Upgrades.** A single worker can't be upgraded while machines run on it, and a sleeping machine wakes under a new version only if both store memory the same way **[V]**. So an upgrade is: announce, empty the server, upgrade, qualify it again, rebuild the points, let it have computers again. The host refuses to work with a virtax version it was not tested with. [Set up a server](virtax-server.md) has the steps.
+
+**To empty a server,** the scheduler gives it nothing new, lets commands that run finish, puts each computer to sleep with a saved copy, and stores it, five at a time. Whoever uses one again gets it on another server. One whose changes no copy has is woken there once more when it is wanted, because only a running machine can be read. If its room is off, it stays behind, and an operator has to know before the disks are deleted.
 
 ## Existing Backrooms, and the way back
 
 There are no computers to convert today, so nothing has to be copied and no Backroom is closed.
 
-1. **Rows.** Every existing room gets a row with `none`. It changes nothing a person can see.
+1. **No rows yet.** A room without a row reads as `none`. It gets its row when it is first used with the tools on, so nothing has to be written for every room at once.
 2. **One room.** The maintainers' own room, for a week or until its checks pass.
 3. **New rooms** of chosen owners, then all new rooms.
 4. **Existing rooms**, in groups. Each gets a machine the first time someone uses it. Files already shared in the room are not copied in by themselves; the agent or owner fetches what the work needs.
@@ -662,7 +664,7 @@ Work top to bottom. A ticket can start when the ones in **Needs** are merged. **
 | **C14** | Agent tools: MCP contract and native field | Public, `protocol/`, `agents/` | C08, C09 | Generated contract, scope and revoked-grant tests pass, and one recorded exchange is checked by both packages |
 | **C15** | Recipe, publishing and cloning | Public, `protocol/`, `services/computer-host/` | C07, C10, C12 | Planted secrets are refused. A clone has the picked files and nothing else, with and without the point |
 | **C16** | Metrics, usage records and operator views | Public, `services/computer-host/` | C05, C13 | Each alert above can be set off in a test. No content or key is in any record |
-| **C17** | Server setup: virtax, host and gateway, backups, upgrade steps | Runbook public without addresses. The servers are private | C05, C11 | A second person sets up a server from the runbook alone |
+| **C17** | Server setup: virtax, host and gateway, backups, upgrade steps | [Runbook](virtax-server.md) and its tools public, without addresses. The servers are private | C05, C11 | A second person sets up a server from the runbook alone |
 | **C18** | Hosted wiring: row at creation, controller, signing keys, switches | Private | C02, C04, C13 | Every way to create a room gives a row, and room creation is not slower or less reliable with the host off |
 | **C19** | The new permission at sign-in, and the tools mounted | Private | C14, C18 | Existing connections see no change. A new approval shows the tools |
 | **C20** | Object storage, room encryption keys, owner keys, model gateway | Private | C11, C12, C18 | Keys can be changed and revoked. A deleted copy is gone |

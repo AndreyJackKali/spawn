@@ -53,6 +53,8 @@ const generationOf = (thing: Labelled) => Number(labelOf(thing, L.generation) ||
 const byAge = (a: Labelled, b: Labelled) => Number(labelOf(a, L.made)) - Number(labelOf(b, L.made)) || (a.id < b.id ? -1 : 1);
 
 const WORKSPACE = "/workspace";
+/** A new disk has ext4 on it, and with that a folder that is no file of the room. */
+const LEFT_BY_EXT4 = "lost+found";
 /** A template starts small and can grow into every size, because a machine made from a point has the point's size and ceiling. */
 const TEMPLATE_SIZE = { cpus: COMPUTER_SIZES.small.cpus, memory: COMPUTER_SIZES.small.memory, most: COMPUTER_SIZES.large.most };
 /** virtax stops a machine whose command ends, so there is one that never does. */
@@ -510,7 +512,7 @@ export class VirtaxProvider implements ComputerProvider {
       const { id } = await this.running(target);
       try { return entry(await say(this.client.machine.fs.stat(id, path, { user: "room" }))); } catch (error) { if (isFault(error, "missing")) return null; throw error; }
     },
-    list: async (target, path) => (await say(this.client.machine.fs.list((await this.running(target)).id, path, { user: "room" }))).map(entry).sort((a, b) => (a.name < b.name ? -1 : 1)),
+    list: async (target, path) => (await say(this.client.machine.fs.list((await this.running(target)).id, path, { user: "room" }))).map(entry).filter((one) => path !== WORKSPACE || one.name !== LEFT_BY_EXT4).sort((a, b) => (a.name < b.name ? -1 : 1)),
     read: async (target, path, offset, length) => say(this.client.machine.fs.read((await this.running(target)).id, path, { offset, length, user: "room" })),
     stream: (target, path) => {
       const open = async () => this.client.machine.fs.readStream((await this.running(target)).id, path, { user: "room" });
