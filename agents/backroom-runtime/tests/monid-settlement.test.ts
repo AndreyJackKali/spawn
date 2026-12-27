@@ -329,3 +329,21 @@ test('a provisional cost says when it may be final', async () => {
   assert.equal((await settle(b)).state, 'charged');
   assert.equal(b.desk.settlesAtMs(b.id), null);
 });
+
+test('overrun reflects post-settlement corrections and refunds against the original hold', async () => {
+  const b = await bench();
+  await settle(b);
+  assert.deepEqual([b.desk.liability(b.id).overrunMinor, b.desk.openObligations()], ['0', []]);
+  bill(b, { cost: { value: 0.05, currency: 'USD' } });
+  const raised = await settle(b);
+  assert.deepEqual([raised.chargedMinor, raised.netMinor, raised.overrunMinor, b.desk.openObligations().length], ['10000', '50000', '40000', 1]);
+  bill(b, { cost: { value: 0.01, currency: 'USD' } });
+  const lowered = await settle(b);
+  assert.deepEqual([lowered.netMinor, lowered.overrunMinor, b.desk.openObligations()], ['10000', '0', []]);
+
+  const refunded = await bench({ cost: { value: 0.05, currency: 'USD' } });
+  assert.deepEqual([(await settle(refunded)).overrunMinor, refunded.desk.openObligations().length], ['40000', 1]);
+  refunded.refund = refundOf(refunded, { amountMinor: '40000' });
+  const afterRefund = await refunded.desk.refund(refunded.w.principal, refunded.id, 'refund-01');
+  assert.deepEqual([afterRefund.netMinor, afterRefund.overrunMinor, refunded.desk.openObligations()], ['10000', '0', []]);
+});
