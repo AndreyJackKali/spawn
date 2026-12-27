@@ -382,6 +382,14 @@ test("the workspace's setup runs once in each new machine, as the room, and is r
   await b.restart(); await b.host.look();
   b.host.accept("ensure", b.ensure(id, 2, { ...keep, restart: true })); await b.settle(); await b.host.idle();
   assert.equal(count(b), "ran\n");
+  // The machine goes and its files stay. The next one has a new boot disk, so it is set up as well, under the same name.
+  const first = b.commands.read(id, setupCommandId(id, 2)).started_at;
+  b.server.machines.clear(); await b.host.look(); b.ms += 1000;
+  b.host.accept("ensure", b.ensure(id, 2, { ...keep, lease_generation: 2 })); await b.settle(); await b.host.idle();
+  const again = await finished(b, id, setupCommandId(id, 2));
+  assert.deepEqual([again.state, count(b), again.started_at === first], ["exited", "ran\nran\n", false]);
+  await b.host.look(); await b.host.idle();
+  assert.equal(count(b), "ran\nran\n");
 });
 
 test("what runs the setup lets a program say what runs it", { skip: process.platform !== "linux" }, () => {
