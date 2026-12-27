@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readEnsure, readFileRemove, readFileWrite, readLeases, workspacePath } from "./contract.ts";
+import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readPlacedEnsure, readPlacedSave, readFileRemove, readFileWrite, readLeases, workspacePath } from "./contract.ts";
 import type { RoomAgent } from "./agent.ts";
 import type { Files } from "./files.ts";
 import type { Commands } from "./commands.ts";
@@ -32,9 +32,18 @@ export function computerRoutes(host: ComputerHost): Route[] {
       method: "PUT", path: new RegExp(`^/v1/computers/${ID}$`),
       handle({ parts, query, body }) {
         only(query);
-        const operation = readEnsure(body);
+        const { operation, place } = readPlacedEnsure(body);
         if (operation.computer_id !== parts[0]) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the path names another computer");
-        return host.accept("ensure", operation);
+        return host.accept("ensure", operation, place);
+      },
+    },
+    {
+      method: "POST", path: new RegExp(`^/v1/computers/${ID}/saves$`),
+      handle({ parts, query, body }) {
+        only(query);
+        const { operation, place } = readPlacedSave(body);
+        if (operation.computer_id !== parts[0]) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the path names another computer");
+        return host.accept("save", operation, place);
       },
     },
     {

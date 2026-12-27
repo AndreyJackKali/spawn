@@ -16,9 +16,10 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | Commands: start once, read on from any byte, stop, time out | [`src/commands.ts`](src/commands.ts) | Passes with the in-memory provider |
 | The room agent: a new identity, the tool set's programs, activity | [`guest/agent.sh`](guest/agent.sh), [`src/agent.ts`](src/agent.ts) | The real script passes in a folder on a Linux machine. Not run in a real computer yet |
 | Files under `/workspace`, and artifacts in and out | [`src/files.ts`](src/files.ts), [`src/transfer.ts`](src/transfer.ts) | Passes with the in-memory provider, and over real TLS to a stand-in for the object store |
+| Saved copies of `/workspace`: pack, encrypt, send, read back, put back | [`guest/copies.sh`](guest/copies.sh), [`src/copies.ts`](src/copies.ts) | The real script passes with GNU tar in folders on a Linux machine, hostile archives included. Its bytes went over virtax's own test control plane, and to a stand-in for the object store |
 | The signed API | [`src/server.ts`](src/server.ts) | Passes over real HTTP and TLS |
 | The gateway's side of the host: open, shut, agree again after a restart, pass leases on | [`src/gateway.ts`](src/gateway.ts) | Passes with [the gateway's](../computer-gateway/README.md) own book, over its socket |
-| What the host needs beside it: gateway, room agent, restore, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces. Restoring a saved copy isn't built yet |
+| What the host needs beside it: gateway, room agent, saved copies, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces |
 
 ## How the host keeps its word
 
@@ -26,6 +27,7 @@ The service that will run beside virtax and give every Backroom a computer. [The
 - **A computer is shut first and opened last.** Between the two it gets its own identity, and its network, disks and tool set are read back and compared with what was asked. Any difference keeps it shut.
 - **Lost answers are looked up.** After eight tries the host gives the operation back to SPAWN.
 - **The newest room lease wins.** Nothing is opened under an older one, and turning a room off takes the place of a wake that is still under way.
+- **Nothing counts as saved until it was read back**, and what changed while a copy was taken still counts as unsaved.
 - **A clean-up never takes what may be the only files.** It leaves a computer alone while anything is under way, until its own machine has its workspace, and when the journal doesn't know it.
 - **Nothing opens by itself.** After a power cut or a lost journal, machines are taken in shut, and SPAWN's next operation opens them.
 

@@ -134,6 +134,8 @@ export class Commands {
 
     const target: Target = { computer_id, generation }, folder = input.folder === "" ? "/workspace" : `/workspace/${input.folder}`;
     const boot = await this.look(target, folder);
+    // It may need a program that was held for a copy.
+    try { await host.goOn(target); } catch (error) { throw error instanceof ProviderError ? new ComputerRefusal("COMPUTER_UNREACHABLE", error.message) : error; }
     const { row, made } = host.journal.atomic(() => {
       const other = this.known(input.command_id, computer_id, digest);
       if (other) return { row: other, made: false };

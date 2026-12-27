@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { RoomComputerStore, type ComputerAct } from "../../../../protocol/spawn-backend/src/core/room-computer-store.ts";
-import { COMPUTER_LIMITS, ComputerRefusal, isSettled, type ComputerOperation, type ComputerRecord, type ComputerReport, type SaveInput, type SavedCopyPin } from "../contract.ts";
+import { COMPUTER_LIMITS, ComputerRefusal, isSettled, type ComputerOperation, type ComputerRecord, type ComputerReport, type CopyPlace, type SavedCopyPin } from "../contract.ts";
 import type { ComputerHost } from "../host.ts";
-import { ProviderError } from "../provider.ts";
+import { ProviderError, type Target } from "../provider.ts";
 import { MemoryProvider } from "../providers/memory.ts";
-import { HostBench, Killed, SWEEP_MS, TOOLSET, newId } from "./host-bench.ts";
+import { HostBench, Killed, PLACE, SWEEP_MS, TOOLSET, newId } from "./host-bench.ts";
 
 /** One room's computer from end to end: SPAWN's records, the wire between them,
  * the host and its server. Everything happens in an order that a seed decides,
@@ -36,7 +36,12 @@ export class World {
   private renewed = new Set<string>();
   /** What must never happen, and did. */
   wrong: string[] = [];
-  private copies = new Map<string, { pin: SavedCopyPin; content: string | null }>();
+  private copies = new Map<string, { digest: string; content: string | null }>();
+  /** The copies that SPAWN was told of. */
+  private pins = new Map<string, SavedCopyPin>();
+  /** Machines whose programs stand still. */
+  private held = new Set<string>();
+  private boots = new Map<string, number>();
   /** What the room wrote last, and what happened since that may take it away. */
   private last: string | null = null;
   private since = { wiped: false, restored: false, unsaved_restore: false, told_lost: false };
@@ -48,25 +53,34 @@ export class World {
       // Some changes take a while, so that others can come in between.
       protected override async change<T>(call: string, act: () => T): Promise<T> { await pause(); const result = await super.change(call, act); await pause(); return result; }
     })(server), (host, bench) => {
-      host.handlers.set("save", async (operation, entry) => {
-        const input = operation.input as SaveInput, view = await host.provider.observe(entry.computer_id);
-        if (view?.state !== "running" || view.generation !== entry.generation) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "it doesn't run");
-        const taken_at = new Date(host.now()).toISOString(), content = this.onDisk();
-        const pin = this.copies.get(input.saved_copy_id)?.pin ?? { id: input.saved_copy_id, digest: `sha256:${createHash("sha256").update(input.saved_copy_id).digest("hex")}`, taken_at };
-        this.copies.set(pin.id, this.copies.get(pin.id) ?? { pin, content });
-        host.set(entry.computer_id, { saved_copy: pin });
-      });
       wire(host, bench);
       this.shake(bench);
     });
-    this.bench.ports.restore.restore = async (target, copy) => {
-      const saved = this.copies.get(copy.id);
-      assert.ok(saved, "a copy that nobody took");
-      await this.bench.host.provider.files.write(target, FILE, Buffer.from("half"));
-      await this.bench.host.provider.files.remove(target, FILE);
-      if (saved.content !== null) await this.bench.host.provider.files.write(target, FILE, Buffer.from(saved.content));
+    const nameOf = (computer: string) => [...this.bench.server.machines].find(([, one]) => one.label.computer_id === computer)?.[0] ?? "none";
+    this.bench.ports.copies = {
+      take: async (target, id, _place, { hold, signal, begin }) => {
+        await pause(); this.mustRun(target); signal.throwIfAborted();
+        if (hold) { const name = nameOf(target.computer_id); this.held.add(name); this.boots.set(name, this.machine!.boots); }
+        begin();
+        const content = this.onDisk(), digest = `sha256:${createHash("sha256").update(`${id} ${++this.serial}`).digest("hex")}`;
+        await pause(); this.mustRun(target); signal.throwIfAborted();
+        if (this.roll() < this.faults) throw new ProviderError("lost", "the copy broke off");
+        this.copies.set(id, { digest, content });
+        await pause(); signal.throwIfAborted();
+        return { digest };
+      },
+      putBack: async (target, copy, _place, signal) => {
+        const saved = this.copies.get(copy.id);
+        assert.equal(saved?.digest, copy.digest, "a copy that nobody took");
+        await this.bench.host.provider.files.write(target, FILE, Buffer.from("half"));
+        signal.throwIfAborted();
+        if (this.roll() < this.faults) throw new ProviderError("lost", "the copy broke off");
+        await this.bench.host.provider.files.remove(target, FILE);
+        if (saved!.content !== null) await this.bench.host.provider.files.write(target, FILE, Buffer.from(saved!.content));
+      },
+      release: async (target) => { await pause(); this.mustRun(target); this.held.delete(nameOf(target.computer_id)); },
     };
-    const { ports } = this.bench, { renew } = ports.agent, { open } = ports.gateway, nameOf = (computer: string) => [...this.bench.server.machines].find(([, one]) => one.label.computer_id === computer)?.[0] ?? "none";
+    const { ports } = this.bench, { renew } = ports.agent, { open } = ports.gateway;
     ports.agent.renew = async (target, programs) => { const name = nameOf(target.computer_id), answer = await renew(target, programs); if (answer) this.renewed.add(name); return answer; };
     ports.gateway.open = async (target, about) => { const name = nameOf(target.computer_id); if (name !== "none" && !this.renewed.has(name)) this.wrong.push(`${name} was opened before it had an identity of its own. Those that have: ${[...this.renewed].join()}`); await open(target, about); };
     const { db } = this;
@@ -88,6 +102,12 @@ export class World {
   get record(): ComputerRecord { return this.store.get(ROOM)!; }
   get id(): string { return this.record.computer_id; }
   private get machine() { return [...this.bench.server.machines.values()].filter((one) => one.label.computer_id === this.id).sort((a, b) => b.label.generation - a.label.generation)[0]; }
+  /** Only a machine of this generation that runs can be asked for anything. */
+  private mustRun(target: Target): void {
+    const { machine } = this;
+    if (this.bench.died) throw new Killed();
+    if (machine?.state !== "running" || machine.label.generation !== target.generation) throw new ProviderError("wrong_state");
+  }
   private onDisk(): string | null {
     const disks = [...this.bench.server.disks.values()].filter((disk) => disk.kind === "workspace" && disk.label?.computer_id === this.id).sort((a, b) => b.label!.generation - a.label!.generation), file = disks[0]?.files.get(FILE);
     return file?.type === "file" ? Buffer.from(file.bytes).toString() : null;
@@ -128,9 +148,9 @@ export class World {
   ask(act: ComputerAct["act"]): void {
     let whole: ComputerAct;
     if (act === "restore") {
-      const all = [...this.copies.values()], copy = all[Math.floor(this.roll() * all.length)];
+      const all = [...this.pins.values()], copy = all[Math.floor(this.roll() * all.length)];
       if (!copy) return;
-      whole = { act, saved_copy: copy.pin, without_saving: this.roll() < 0.3 };
+      whole = { act, saved_copy: copy, without_saving: this.roll() < 0.3 };
     } else if (act === "remove" || act === "change_toolset" || act === "set_rules") return;
     else whole = { act };
     try { this.store.ask(ROOM, `ask-${++this.serial}`, whole, this.record.lease_generation); } catch (error) {
@@ -159,6 +179,7 @@ export class World {
   private take(report: ComputerReport): void {
     const { result } = this.store.observe(SERVER, report);
     if (this.record.problem?.code === "COMPUTER_LOST") this.since.told_lost = true;
+    if (this.record.saved_copy) this.pins.set(this.record.saved_copy.id, this.record.saved_copy);
     this.say(`took ${report.seen} g${report.generation} r${report.revision} ${report.operation?.op_id.slice(-4) ?? ""} ${report.operation?.state ?? ""} ${report.operation?.problem?.code ?? ""}: ${result}`);
     // SPAWN doesn't count on this machine any more, so it is taken away there.
     if (result === "stray" && report.seen !== "stored" && !this.bench.died) {
@@ -177,15 +198,15 @@ export class World {
   pump(): void {
     if (this.record.server === null && this.record.wanted === "awake" && ["none", "stored", "waiting", "failed"].includes(this.record.seen)) { this.store.place(ROOM, SERVER); this.say("placed"); }
     for (const due of this.store.take()) {
-      const operation = due.kind === "save" ? due.operation ?? this.store.pinSave(due.op_id, { saved_copy_id: `sav_${String(++this.serial).padStart(20, "0")}`, put_address: "https://store.example/put", get_address: "https://store.example/get" }) : due.operation;
+      const { operation } = due;
       this.say(`sends ${due.kind} ${"wanted" in operation.input ? operation.input.wanted : ""} g${operation.generation} ${operation.op_id.slice(-4)}`);
-      this.send(() => this.arrive(due.kind, operation));
+      this.send(() => this.arrive(due.kind, operation, due.copy === null ? null : PLACE));
     }
   }
-  private arrive(kind: string, operation: ComputerOperation<unknown>): void {
+  private arrive(kind: string, operation: ComputerOperation<unknown>, place: CopyPlace | null): void {
     if (this.bench.died) return;
     let report: ComputerReport;
-    try { report = this.bench.host.accept(kind, operation); } catch (error) {
+    try { report = this.bench.host.accept(kind, operation, place); } catch (error) {
       if (!(error instanceof ComputerRefusal)) { if (this.bench.died || (error as Error).message === "the disk is full") return this.say("the host had an error"); throw error; }
       const { code } = error;
       return this.send(() => { this.store.refused(operation.op_id, code); this.say(`refused ${operation.op_id.slice(-4)}: ${code}`); });
@@ -214,6 +235,7 @@ export class World {
     // While it doesn't run, the records only say what its files should be. What counts is what is there when it is woken.
     if (this.files() !== this.last && this.record.seen !== "awake") { this.power(true); this.ask("wake"); await this.settle(); }
     this.check();
+    await this.checkHeld();
   }
   private async settle(): Promise<void> {
     this.faults = 0; this.late = []; this.bench.dieAt = Infinity;
@@ -229,6 +251,15 @@ export class World {
       this.pass(5_000);
     }
     assert.fail(`it never came to rest: ${JSON.stringify(this.record)}`);
+  }
+  /** Nobody finds programs that stand still for a copy that was taken long ago. */
+  private async checkHeld(): Promise<void> {
+    if (!this.usable()) return;
+    this.pass(COMPUTER_LIMITS.holdSeconds * 1000);
+    // A look leaves alone what is being worked on.
+    for (let round = 0; round < 3; round++) { await this.breathe(30); await this.bench.host.look(); }
+    const { server, host } = this.bench, name = [...server.machines].find(([, one]) => one === this.machine)![0];
+    if (this.usable()) assert.deepEqual([this.held.has(name) && this.boots.get(name) === this.machine!.boots, host.journal.computer(this.id)!.held_ms], [false, null], "its programs still stand still");
   }
   /** No files are gone unless the server lost them or somebody went back to an older copy, and then it was said. */
   check(): void {

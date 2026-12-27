@@ -39,7 +39,7 @@ export class TinyGuests {
   kept(machine: string, name: string): TinyProgram | undefined { return this.guest(machine).programs.get(name); }
   run(machine: string, files: TinyFiles, exec: { words: readonly string[]; cwd: string; user: string; env: Readonly<Record<string, string>>; as?: string | undefined }): TinyProgram {
     const { memory, boot, programs } = this.guest(machine);
-    const program = runTinyShell(exec.words, { cwd: exec.cwd, user: exec.user, env: exec.env, files, memory, now: this.now, boot });
+    const program = runTinyShell(exec.words, { cwd: exec.cwd, user: exec.user, env: exec.env, files, memory, now: this.now, boot, others: () => programs.values() });
     if (exec.as !== undefined) programs.set(exec.as, program);
     return program;
   }

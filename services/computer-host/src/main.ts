@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { serverId } from "./contract.ts";
 import { RoomAgent } from "./agent.ts";
 import { Commands } from "./commands.ts";
+import { Copies } from "./copies.ts";
 import { Files } from "./files.ts";
 import { GatewayClient, gatewayEnvironment } from "./gateway.ts";
 import { ComputerHost } from "./host.ts";
@@ -19,6 +21,7 @@ import { readSigningKeys } from "../../../protocol/spawn-backend/src/core/room-c
 export interface HostSettings {
   server: string;
   listen: { address: string; port: number };
+  /** A file on the server's own disk. Beside it is room for two packed copies, about 10 GiB. */
   journal: string;
   /** SPAWN's public signing keys by name, raw and base64url. One, or two while a key is changed. */
   signing_keys: Record<string, string>;
@@ -39,21 +42,23 @@ export function readSettings(value: unknown): HostSettings {
   return given as HostSettings;
 }
 
-/** The room agent and the gateway are the ones of this repository, unless a test brings others. */
-export type HostPortsGiven = Omit<HostPorts, "agent" | "gateway"> & Partial<Pick<HostPorts, "agent" | "gateway">>;
+/** The room agent, the gateway and the saved copies are the ones of this repository, unless a test brings others. */
+export type HostPortsGiven = Omit<HostPorts, "agent" | "gateway" | "copies"> & Partial<Pick<HostPorts, "agent" | "gateway" | "copies">>;
 
 /** Puts a host together and starts it. The provider and the parts beside it are
  * chosen by the caller, since there is no safe default for either. */
 export async function startHost(settings: HostSettings, provider: ComputerProvider, given: HostPortsGiven): Promise<{ host: ComputerHost; stop: () => Promise<void> }> {
   const environment = gatewayEnvironment(settings.gateway.address), agent = new RoomAgent(provider, { environment });
-  const ports: HostPorts = { agent, gateway: new GatewayClient(settings.gateway.control), ...given };
+  const transfer = new HttpsTransfer(), copies = new Copies(provider, transfer, { folder: join(dirname(settings.journal), "copies") });
+  await copies.tidy();
+  const ports: HostPorts = { agent, copies, gateway: new GatewayClient(settings.gateway.control), ...given };
   const keys = await readSigningKeys(settings.signing_keys);
   const journal = new Journal(settings.journal);
   const host = new ComputerHost(journal, provider, ports, {
     server: settings.server,
     log: (event, about) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...about })}\n`),
   });
-  const commands = new Commands(host, { environment: () => environment }), files = new Files(host, new HttpsTransfer());
+  const commands = new Commands(host, { environment: () => environment }), files = new Files(host, transfer);
   await host.recover();
   const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...commandRoutes(commands), ...fileRoutes(files), ...activityRoutes(host, agent)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(settings.listen.port, settings.listen.address, resolve); });

@@ -1,12 +1,12 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { COMPUTER_LIMITS, makeOperation, type ComputerLeases, type ComputerOperation, type DesiredComputer } from "../contract.ts";
+import { COMPUTER_LIMITS, makeOperation, type ComputerLeases, type ComputerOperation, type CopyPlace, type DesiredComputer, type SaveInput } from "../contract.ts";
 import { ComputerHost } from "../host.ts";
 import { Journal } from "../journal.ts";
 import type { Opening } from "../../../computer-gateway/src/book.ts";
-import type { HostPorts } from "../ports.ts";
+import type { CopiesPort, HostPorts } from "../ports.ts";
 import type { ComputerProvider, Target } from "../provider.ts";
 import type { Toolset } from "../toolsets.ts";
 import { MemoryProvider, MemoryServer } from "../providers/memory.ts";
@@ -14,6 +14,9 @@ import { MemoryProvider, MemoryServer } from "../providers/memory.ts";
 export const TOOLSET = { id: "base", version: 1, digest: "sha256:" + "1".repeat(64) };
 export const RETIRED = { id: "old", version: 1, digest: "sha256:" + "2".repeat(64) };
 export const newId = (kind: string) => `${kind}_${randomBytes(12).toString("hex")}`;
+
+/** Where a copy would be, if there were one. */
+export const PLACE: CopyPlace = { put_address: "https://store.example/put?once=1", get_address: "https://store.example/get?once=2", key: "k".repeat(43) };
 
 export class Killed extends Error {}
 
@@ -47,7 +50,11 @@ export class PortsBench implements HostPorts {
   /** The programs that the tool set wants started, and whether they do. */
   programs: string[] = [];
   programsStart = true;
-  restore = { restore: async (target: Target, copy: { id: string }) => { this.step(); this.said.push(`restore ${copy.id.slice(0, 7)}`); await this.fill?.(target); this.step(); } };
+  copies: CopiesPort = {
+    take: async (_target, id, _place, { hold, begin }) => { this.step(); this.said.push(`${hold ? "hold and save" : "save"} ${id.slice(0, 7)}`); begin(); this.step(); return { digest: `sha256:${createHash("sha256").update(id).digest("hex")}` }; },
+    putBack: async (target, copy) => { this.step(); this.said.push(`restore ${copy.id.slice(0, 7)}`); await this.fill?.(target); this.step(); },
+    release: async () => { this.step(); this.said.push("release"); this.step(); },
+  };
   fill: ((target: Target) => Promise<void>) | null = null;
   toolsets = {
     current: (): Toolset[] => [],
@@ -109,6 +116,9 @@ export class HostBench {
   }
   ensure(computer: string, generation: number, over: Partial<DesiredComputer> = {}, op = newId("op")): ComputerOperation<DesiredComputer> {
     return makeOperation("ensure", { op_id: op, computer_id: computer, generation, expires_at: new Date(this.ms + 15 * 60_000).toISOString(), input: this.desired(over) });
+  }
+  save(computer: string, generation: number, over: Partial<SaveInput> = {}, op = newId("op")): ComputerOperation<SaveInput> {
+    return makeOperation("save", { op_id: op, computer_id: computer, generation, expires_at: new Date(this.ms + 15 * 60_000).toISOString(), input: { saved_copy_id: newId("sav"), hold: false, ...over } });
   }
   async close(): Promise<void> {
     await this.host.close(); this.host.journal.close();

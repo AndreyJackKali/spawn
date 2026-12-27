@@ -45,6 +45,12 @@ export interface ComputerProvider {
   /** Goes on reading a command from byte `had` of what it wrote. `missing` when the machine doesn't know it. */
   joinCommand(target: Target, commandId: string, had: number): Promise<CommandStream>;
 
+  /** Runs a program of the host's own that moves many bytes in or out. Nobody can
+   * join it, and it is ended when the host goes. What it says as errors is thrown
+   * away. Its output is read as fast as it comes and kept until it is used, so a
+   * program that writes much has to wait for a word from the host now and then. */
+  pipe(target: Target, program: PipeSpec): Promise<Pipe>;
+
   readonly files: ProviderFiles;
 
   /** Builds what new machines start from, on a clean machine. It counts, and
@@ -148,6 +154,21 @@ export interface CommandSpec {
   env?: Readonly<Record<string, string>>;
   /** The mark of the machine's start that it is meant for. After another one it doesn't run, and that is `stale`. */
   boot?: string;
+}
+export interface PipeSpec {
+  words: readonly string[];
+  user: "room" | "root";
+}
+export interface Pipe {
+  output: AsyncIterable<Uint8Array>;
+  /** Settles when there is room for more. What a program that ended doesn't read any more is dropped. */
+  write(part: Uint8Array): Promise<void>;
+  /** The end of its input. */
+  end(): Promise<void>;
+  /** Settles after `output` ended. Rejects with `lost` when the connection broke. */
+  ended: Promise<CommandEnd>;
+  /** Ends it, if it still runs. */
+  stop(): void;
 }
 export type CommandEnd = { code: number } | { signal: string } | { taken: true };
 export interface CommandStream {

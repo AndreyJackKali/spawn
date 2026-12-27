@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { ProviderError, type CommandEnd, type CommandSpec, type CommandStream, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFiles, type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines } from "../provider.ts";
+import { ProviderError, type CommandEnd, type CommandSpec, type CommandStream, type Pipe, type PipeSpec, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFiles, type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines } from "../provider.ts";
 import { COMPUTER_SIZES, type ToolsetPin } from "../contract.ts";
 import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
 import { bytesIn, entryAt, listAt, mounted, realpathAt, removeAt } from "../testing/tiny-files.ts";
@@ -48,6 +48,8 @@ class MemoryMachine implements Labelled {
   name: string;
   memory: Record<string, string> = {};
   programs = new Map<string, TinyProgram>();
+  /** Those of the host's own that nobody can join. */
+  pipes = new Set<TinyProgram>();
   spec: MachineSpec;
   boot_disk: string;
   workspace: string | null = null;
@@ -57,8 +59,8 @@ class MemoryMachine implements Labelled {
     this.name = name; this.label = label; this.spec = spec; this.boot_disk = bootDisk; this.network = network; this.made_ms = now;
   }
   boot(): void {
-    for (const program of this.programs.values()) program.kill("KILL");
-    this.programs.clear(); this.memory = {}; this.boots += 1; this.state = "running";
+    for (const program of [...this.programs.values(), ...this.pipes]) program.kill("KILL");
+    this.programs.clear(); this.pipes.clear(); this.memory = {}; this.boots += 1; this.state = "running";
   }
 }
 
@@ -238,6 +240,14 @@ export class MemoryProvider implements ComputerProvider {
     const program = this.running(target).programs.get(commandId);
     if (!program) throw new ProviderError("missing");
     return this.stream(program, had);
+  }
+  async pipe(target: Target, { words, user }: PipeSpec): Promise<Pipe> {
+    const machine = this.running(target);
+    const program = await this.change("pipe.start", () => runTinyShell(words, { cwd: "/", user, env: {}, files: this.disk(machine), memory: machine.memory, now: this.server.now, others: () => machine.programs.values() }));
+    machine.pipes.add(program);
+    const { output, ended } = streamOf(program, 0);
+    ended.finally(() => machine.pipes.delete(program)).catch(() => {});
+    return { output, ended, write: async (part) => program.feed(part), end: async () => program.feed(null), stop: () => program.kill("TERM") };
   }
   private stream(program: TinyProgram, had: number): CommandStream {
     return { ...streamOf(program, had), stop: () => this.change("command.stop", () => program.kill("TERM")) };

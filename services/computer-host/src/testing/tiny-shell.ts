@@ -16,6 +16,8 @@ export interface TinyWorld {
   now: () => number;
   /** What Linux calls this start of the machine. */
   boot?: string;
+  /** The programs that virtax keeps in the same machine. */
+  others?: () => Iterable<TinyProgram>;
 }
 const KEPT = 4 * 1024 * 1024;
 
@@ -24,7 +26,13 @@ export class TinyProgram {
   private parts: Buffer = Buffer.alloc(0);
   private from = 0;
   private waiting: (() => void)[] = [];
-  private paused = false;
+  /** Why it stands still: its machine sleeps, or it was told to stop where it is. */
+  private still = new Set<string>();
+  private read: ((part: Uint8Array | null) => void) | null = null;
+  private typed: (Uint8Array | null)[] = [];
+  user = "root";
+  /** virtax keeps the last bytes of a command that can be joined again. For any other, the reader has them all. */
+  kept = KEPT;
   private due: { then: () => void; left: number; since: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private reader: { lose: () => void; told: (() => void)[] } | null = null;
@@ -32,7 +40,7 @@ export class TinyProgram {
   write(text: string | Uint8Array): void {
     if (this.end) return;
     this.parts = Buffer.concat([this.parts, Buffer.from(text as string)]);
-    if (this.parts.byteLength > KEPT) { const over = this.parts.byteLength - KEPT; this.parts = this.parts.subarray(over); this.from += over; }
+    if (this.parts.byteLength > this.kept) { const over = this.parts.byteLength - this.kept; this.parts = this.parts.subarray(over); this.from += over; }
     this.tell();
   }
   exit(end: CommandEnd): void {
@@ -43,23 +51,27 @@ export class TinyProgram {
   }
   after(ms: number, then: () => void): void {
     this.due = { then, left: ms, since: performance.now() };
-    if (this.paused) return;
+    if (this.still.size > 0) return;
     this.timer = setTimeout(() => { if (this.end) return; this.due = null; then(); }, ms);
     this.timer.unref?.();
   }
   kill(signal: string): void { this.exit({ signal }); }
   /** Its clock stands still too, so what is left to wait is as long as before. */
-  pause(): void {
-    if (this.paused) return;
-    this.paused = true;
+  pause(why = "sleep"): void {
+    const before = this.still.size;
+    this.still.add(why);
+    if (before > 0) return;
     if (this.timer) clearTimeout(this.timer);
     if (this.due) this.due.left = Math.max(0, this.due.left - (performance.now() - this.due.since));
   }
-  resume(): void {
-    if (!this.paused) return;
-    this.paused = false;
+  resume(why = "sleep"): void {
+    if (!this.still.delete(why) || this.still.size > 0) return;
     if (this.due && !this.end) this.after(this.due.left, this.due.then);
   }
+  get stopped(): boolean { return this.still.size > 0; }
+  /** What it is given to read. Null is the end of that. */
+  feed(part: Uint8Array | null): void { if (this.end) return; const copy = part === null ? null : Uint8Array.from(part); if (this.read) this.read(copy); else this.typed.push(copy); }
+  onInput(call: (part: Uint8Array | null) => void): void { this.read = call; for (const part of this.typed.splice(0)) call(part); }
   keptFrom(): number { return this.from; }
   wrote(): number { return this.from + this.parts.byteLength; }
   since(at: number): Uint8Array { return this.parts.subarray(Math.max(0, at - this.from)); }
@@ -76,6 +88,7 @@ export class TinyProgram {
 
 export function runTinyShell(words: readonly string[], world: TinyWorld): TinyProgram {
   const program = new TinyProgram();
+  program.user = world.user;
   const done = (code = 0) => program.exit({ code });
   const path = (name: string) => posix.resolve(world.cwd, name);
   const file = (name: string) => { const found = world.files.get(path(name)); return found?.type === "file" ? found : null; };
@@ -86,6 +99,7 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
   const [name, ...given] = wrapped ? words.slice(4) : words;
   if (name === "sh" && given[0] === "-c") {
     const script = given[1] ?? "";
+    if (script.startsWith("# Saved copies.")) return copies(program, given.slice(3), world), program;
     let match: RegExpExecArray | null;
     // The workspace's own setup is a file with one of these scripts in it.
     if (script.includes(".spawn/setup.sh")) return runTinyShell(["sh", "-c", Buffer.from(file(".spawn/setup.sh")?.bytes ?? []).toString().trim()], world);
@@ -107,6 +121,7 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
   if (name === "id" && given[0] === "-un") return program.write(world.user + "\n"), done(), program;
   if (name === "pwd") return program.write(world.cwd + "\n"), done(), program;
   if (name === "sleep") return program.after(Number(given[0]) * 1000, () => done()), program;
+  if (name === "cat" && given.length === 0) return program.kept = Infinity, program.onInput((part) => { if (part === null) done(); else program.write(part); }), program;
   if (name === "cat") {
     if (given[0] === "/proc/sys/kernel/random/boot_id") return program.write((world.boot ?? "none") + "\n"), done(), program;
     const memory = /^\/run\/(\w+)$/.exec(given[0] ?? "");
@@ -120,4 +135,41 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
   if (name === "mkdir" && given[0] === "-p") return world.files.set(path(given[1]!), { type: "folder", modified_ms: world.now() }), done(), program;
   if (name === "test" && given[0] === "-e") return done(world.files.has(path(given[1]!)) || path(given[1]!) === "/workspace" ? 0 : 1), program;
   return program.write(`tiny shell: ${name}\n`), done(127), program;
+}
+
+/** What `guest/copies.sh` does, with an archive that only looks like one from outside. */
+function copies(program: TinyProgram, [action, folder]: readonly string[], world: TinyWorld): void {
+  program.kept = Infinity;
+  const done = (code: number) => program.exit({ code }), under = `${folder}/`;
+  if (action === "hold" || action === "release") {
+    for (const other of world.others?.() ?? []) if (other.user === world.user) { if (action === "hold") other.pause("held"); else other.resume("held"); }
+    return done(0);
+  }
+  if (action === "save") {
+    const files = [...world.files.keys()].filter((path) => path.startsWith(under) && !path.startsWith(`${under}.spawn/cache/`) && path !== `${under}.spawn/cache`).map((path) => {
+      const file = world.files.get(path)!;
+      return { path: path.slice(under.length), ...file, ...(file.type === "file" ? { bytes: Buffer.from(file.bytes).toString("base64") } : {}) };
+    });
+    const text = Buffer.from(JSON.stringify(files)), archive = Buffer.concat([text, Buffer.alloc(512 - (text.byteLength % 512) + 1024)]);
+    let at = 0, words = 0, over = false;
+    const go = () => {
+      while (!over && (at === 0 || words > 0)) {
+        if (at > 0) words--;
+        program.write(archive.subarray(at, at + 4 * 1024 * 1024)); at += 4 * 1024 * 1024;
+        if (at >= archive.byteLength) { over = true; done(0); }
+      }
+    };
+    program.onInput((part) => { words += part?.byteLength ?? Infinity; go(); });
+    return go();
+  }
+  if (action === "restore") {
+    for (const path of [...world.files.keys()]) if (path.startsWith(under)) world.files.delete(path);
+    const parts: Uint8Array[] = [];
+    return program.onInput((part) => {
+      if (part !== null) return void parts.push(part);
+      const text = Buffer.concat(parts).toString().replace(/\0+$/, "");
+      try { for (const { path, bytes, ...file } of JSON.parse(text)) world.files.set(under + path, { ...file, ...(bytes === undefined ? {} : { bytes: Buffer.from(bytes, "base64") }) }); done(0); } catch { done(4); }
+    });
+  }
+  done(64);
 }

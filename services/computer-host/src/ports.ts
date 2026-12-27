@@ -1,6 +1,6 @@
 import type { Opening } from "../../computer-gateway/src/book.ts";
-import type { ComputerLeases, ComputerRules, LeaseAnswers, SavedCopyPin } from "./contract.ts";
-import type { Target } from "./provider.ts";
+import type { ComputerLeases, ComputerRules, CopyPlace, LeaseAnswers, SavedCopyPin } from "./contract.ts";
+import { ProviderError, type Target } from "./provider.ts";
 import type { Toolset } from "./toolsets.ts";
 
 /** The parts beside the host that it needs to open a computer safely. */
@@ -29,10 +29,21 @@ export interface RoomAgentPort {
   start(target: Target, programs: readonly string[]): Promise<boolean>;
 }
 
-/** Puts a saved copy into the workspace of a new machine. After a try that broke
- * off it is called again, and starts by emptying what that one left. */
-export interface RestorePort {
-  restore(target: Target, copy: Pick<SavedCopyPin, "id" | "digest">): Promise<void>;
+/** Takes the workspace out of a machine, and puts it into another one of the same computer. */
+export interface CopiesPort {
+  /** Resolves only once the copy was read back whole from where it is kept. `begin`
+   * is called right before the first file is read. With `hold`, the room's programs
+   * stand still from before that until `release`, or until the machine stops. */
+  take(target: Target, id: string, place: CopyPlace, options: { hold: boolean; signal: AbortSignal; begin: () => void }): Promise<{ digest: string }>;
+  /** After a try that broke off it is called again, and starts by emptying what that one left. */
+  putBack(target: Target, copy: Pick<SavedCopyPin, "id" | "digest">, place: CopyPlace, signal: AbortSignal): Promise<void>;
+  /** Lets held programs go on. It must not fail because none is held. */
+  release(target: Target): Promise<void>;
+}
+
+/** The copy is there and isn't what it has to be. Another try reads the same again. */
+export class BrokenCopy extends ProviderError {
+  constructor(detail: string) { super("lost", detail); this.name = "BrokenCopy"; }
 }
 
 /** Tool sets by their digest: the image and disk that new machines need. */
@@ -45,6 +56,6 @@ export interface ToolsetPort {
 export interface HostPorts {
   gateway: GatewayPort;
   agent: RoomAgentPort;
-  restore: RestorePort;
+  copies: CopiesPort;
   toolsets: ToolsetPort;
 }

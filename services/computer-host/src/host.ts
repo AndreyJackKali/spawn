@@ -1,10 +1,10 @@
 import {
   COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, faultProblem, readHealth, readLeaseAnswers, readReport,
-  type ComputerFaultCode, type ComputerLeases, type ComputerOperation, type ComputerProblem, type ComputerReport, type DesiredComputer, type HostHealth, type LeaseAnswers, type OperationState, type SeenState,
+  type ComputerFaultCode, type ComputerLeases, type ComputerOperation, type ComputerProblem, type ComputerReport, type CopyPlace, type DesiredComputer, type HostHealth, type LeaseAnswers, type OperationState, type SaveInput, type SeenState,
 } from "./contract.ts";
 import type { Opening } from "../../computer-gateway/src/book.ts";
 import type { ComputerEntry, Journal, OperationEntry } from "./journal.ts";
-import type { HostPorts } from "./ports.ts";
+import { BrokenCopy, type HostPorts } from "./ports.ts";
 import { ProviderError, isFault, isTemplateMachine, type ComputerProvider, type MachineSpec, type MachineView, type Target } from "./provider.ts";
 
 export interface HostOptions {
@@ -30,6 +30,8 @@ class Ended extends Error {
 }
 /** Something newer took the place of the operation that is being carried out. */
 class Overtaken extends Error {}
+/** The copy it needs is somewhere that only SPAWN can say, and SPAWN says it each time that it sends the operation. */
+class Placeless extends Error {}
 const failed = (code: ComputerFaultCode) => new Ended("failed", faultProblem(code), "failed");
 
 /** Carries out what SPAWN asks for, one change at a time for each computer.
@@ -52,6 +54,12 @@ export class ComputerHost {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private closing = false;
   /** Other parts of the host that carry out operations of their own kind, or need to know of a change. */
+  /** Where the copies of an operation are, and their keys. In memory only: after a restart SPAWN sends them again with the operation. */
+  private places = new Map<string, CopyPlace>();
+  /** What an operation is told by, once another took its place or the host closes. */
+  private limits = new Map<string, AbortController>();
+  /** Computers whose files are being copied just now, and since when. */
+  private copying = new Map<string, number>();
   readonly handlers = new Map<string, (operation: OperationEntry, entry: ComputerEntry) => Promise<void>>();
   readonly beforeRest: ((target: Target) => Promise<void> | void)[] = [];
   readonly recovered: (() => void)[] = [];
@@ -66,18 +74,27 @@ export class ComputerHost {
   /* ------------------------------------------------------ what it is asked -- */
 
   /** Takes an operation in, or answers for one it has already. */
-  accept(kind: string, operation: ComputerOperation<unknown>): ComputerReport {
-    if (kind !== "ensure" && !this.handlers.has(kind)) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "this host doesn't know such an operation");
+  accept(kind: string, operation: ComputerOperation<unknown>, place: CopyPlace | null = null): ComputerReport {
+    if (kind !== "ensure" && kind !== "save" && !this.handlers.has(kind)) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "this host doesn't know such an operation");
     // The answer is made in the same transaction, so that nobody is told "refused" about something that is carried out.
+    let overtaken: string | null = null;
     const { taken, report } = this.journal.atomic(() => {
-      const taken = this.write(kind, operation);
+      const taken = this.write(kind, operation, (op) => { overtaken = op; });
       return { taken, report: this.report(operation.computer_id, taken.op_id)! };
     });
-    if (taken.state === "accepted" || taken.state === "running") this.kick(operation.computer_id);
+    if (overtaken !== null) { this.limits.get(overtaken)?.abort(); this.places.delete(overtaken); }
+    if (taken.state === "accepted" || taken.state === "running") {
+      if (place) {
+        this.places.set(taken.op_id, place);
+        // It may have waited for just this.
+        if (taken.due_ms > this.now() && taken.note["placeless"] === true) this.journal.putOperation({ ...taken, due_ms: this.now() });
+      }
+      this.kick(operation.computer_id);
+    }
     return report;
   }
 
-  private write(kind: string, operation: ComputerOperation<unknown>): OperationEntry {
+  private write(kind: string, operation: ComputerOperation<unknown>, overtakes: (op: string) => void): OperationEntry {
     const known = this.journal.operation(operation.op_id);
     if (known) {
       if (known.input_digest !== operation.input_digest || known.kind !== kind || known.computer_id !== operation.computer_id) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED");
@@ -92,7 +109,8 @@ export class ComputerHost {
     if (open) {
       // Its files may be gone already. Whoever wants it back needs a new machine, with the files from the saved copy.
       if (open.note["taking"] === true && !["stored", "removed"].includes((operation.input as Partial<DesiredComputer>).wanted!)) throw operation.generation > open.generation ? new ComputerRefusal("COMPUTER_WAKING", "it is being taken away") : new ComputerRefusal("COMPUTER_GENERATION_STALE", "this machine is being taken away. Another one needs a new generation");
-      if (lease === null || open.kind !== "ensure" || lease <= (open.input as DesiredComputer).lease_generation) throw new ComputerRefusal("COMPUTER_WAKING", "another change is under way");
+      // A copy that is under way was asked for under the lease that held then.
+      if (lease === null || lease <= (open.kind === "ensure" ? (open.input as DesiredComputer).lease_generation : entry!.newest_lease)) throw new ComputerRefusal("COMPUTER_WAKING", "another change is under way");
     }
     const made: OperationEntry = {
       op_id: operation.op_id, computer_id: operation.computer_id, generation: operation.generation, kind, input_digest: operation.input_digest, input: operation.input,
@@ -108,6 +126,7 @@ export class ComputerHost {
       }
       if (open) {
         this.journal.putOperation({ ...open, state: "failed", problem: new ComputerRefusal("COMPUTER_ROOM_OFF").toProblem() });
+        overtakes(open.op_id);
         this.log("overtaken", { computer: operation.computer_id, lease });
       }
       this.want(entry, made, desired);
@@ -128,12 +147,12 @@ export class ComputerHost {
     if (entry && newer && desired.workspace.from === "keep" && entry.filling_generation > entry.filled_generation) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "its workspace is only half put back");
     const base: ComputerEntry = entry ?? {
       computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: null,
-      filled_generation: 0, filling_generation: 0, made: false, machine: null, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, problem: null,
+      filled_generation: 0, filling_generation: 0, made: false, machine: null, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, held_ms: null, problem: null,
     };
     this.journal.putComputer({
       ...base, desired, generation: operation.generation, newest_lease: Math.max(base.newest_lease, desired.lease_generation),
       // A new generation is a new machine. What was said of the old one doesn't hold for it.
-      ...(newer ? { made: false, boot: null, open_lease: 0, ...this.before(entry, desired), // Files that come from elsewhere have nothing to do with the copies of these.
+      ...(newer ? { made: false, boot: null, open_lease: 0, held_ms: null, ...this.before(entry, desired), // Files that come from elsewhere have nothing to do with the copies of these.
         ...(desired.workspace.from === "keep" ? {} : { changed_ms: null, saved_copy: null }) } : {}),
     }, this.now());
   }
@@ -207,7 +226,7 @@ export class ComputerHost {
       const view = there.get(computer) ?? null, entry = this.journal.computer(computer)!;
       if (entry.revision !== revision || this.working.has(computer) || this.journal.openOperation(computer)) continue;
       // Held, so that an operation that comes in meanwhile waits for it.
-      await this.hold(computer, async () => { await this.noticed(entry, view); await this.setUp(computer); });
+      await this.hold(computer, async () => { await this.noticed(entry, view); await this.loosen(computer); await this.setUp(computer); });
     }
     for (const view of there.values()) {
       if (isTemplateMachine(view.computer_id) || this.journal.computer(view.computer_id)) continue;
@@ -218,7 +237,7 @@ export class ComputerHost {
         this.log("found_without_record", { computer: view.computer_id, generation: view.generation });
         this.journal.putComputer({
           computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: view.machine,
-          filled_generation: view.generation, filling_generation: 0, made: true, machine: view.machine, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), problem: null,
+          filled_generation: view.generation, filling_generation: 0, made: true, machine: view.machine, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), held_ms: null, problem: null,
         }, this.now());
       });
     }
@@ -315,6 +334,8 @@ export class ComputerHost {
     this.closing = true;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
+    // A copy can take many minutes. It is made again from the start.
+    for (const limit of this.limits.values()) limit.abort();
     await Promise.allSettled(this.working.values());
     for (const call of this.beforeClose) await call();
   }
@@ -326,16 +347,20 @@ export class ComputerHost {
     operation.state = "running";
     operation.attempts += 1;
     this.journal.putOperation(operation);
+    const limit = new AbortController();
+    this.limits.set(operation.op_id, limit);
     try {
       const handler = this.handlers.get(operation.kind);
       if (handler) await handler(operation, this.journal.computer(computer)!);
       else if (operation.kind === "ensure") await this.converge(operation);
+      else if (operation.kind === "save") await this.save(operation);
       else throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "this host doesn't know such an operation");
       if (this.counts(operation)) this.end(operation, "done", null);
-      await this.setUp(computer);
     } catch (error) {
-      if (this.counts(operation)) this.failed(operation, error);
-    }
+      if (this.counts(operation) && !(this.closing && limit.signal.aborted)) this.failed(operation, error);
+    } finally { this.limits.delete(operation.op_id); }
+    await this.loosen(computer);
+    await this.setUp(computer);
   }
   /** Whether nothing took its place meanwhile. */
   private counts(operation: OperationEntry): boolean {
@@ -351,7 +376,26 @@ export class ComputerHost {
     this.journal.putOperation(operation);
   }
 
+  private placeOf(operation: OperationEntry): CopyPlace {
+    const place = this.places.get(operation.op_id);
+    if (!place) throw new Placeless();
+    return place;
+  }
+
   private failed(operation: OperationEntry, error: unknown): void {
+    const late = this.now() >= operation.made_ms + COMPUTER_LIMITS.saveSeconds * 1000;
+    if (error instanceof Placeless && !late) {
+      // Nothing was tried, so it doesn't count as a try.
+      operation.attempts -= 1; operation.note["placeless"] = true; operation.due_ms = this.now() + RETRY_MS[2]!;
+      return this.journal.putOperation(operation);
+    }
+    if (operation.kind === "save" && !(error instanceof ComputerRefusal)) {
+      if (!(error instanceof ProviderError || error instanceof Placeless)) this.log("fault", { computer: operation.computer_id, error: error instanceof Error ? error.name : "unknown" });
+      // The computer is as it was, whatever went wrong.
+      if (late || operation.attempts >= TRIES || isFault(error, "refused") || isFault(error, "stale") || isFault(error, "wrong_state") || isFault(error, "missing")) return this.end(operation, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
+      operation.due_ms = this.now() + RETRY_MS[Math.min(operation.attempts - 1, RETRY_MS.length - 1)]!;
+      return this.journal.putOperation(operation);
+    }
     if (error instanceof Ended) return this.end(operation, error.state, error.problem, error.seen);
     if (error instanceof ComputerRefusal) return this.end(operation, "refused", error.toProblem());
     if (isFault(error, "no_space")) {
@@ -360,9 +404,10 @@ export class ComputerHost {
     }
     if (isFault(error, "gone")) return this.end(operation, "failed", faultProblem("COMPUTER_LOST"), "none");
     if (isFault(error, "called_off") || isFault(error, "refused")) return this.end(operation, "failed", faultProblem("COMPUTER_CANNOT_START"), "failed");
-    if (!(error instanceof ProviderError)) this.log("fault", { computer: operation.computer_id, error: error instanceof Error ? error.name : "unknown" });
+    if (!(error instanceof ProviderError || error instanceof Placeless)) this.log("fault", { computer: operation.computer_id, error: error instanceof Error ? error.name : "unknown" });
     // The answer was lost, nothing answers, or something broke that nobody thought of. What was done can be done again.
-    if (operation.attempts >= TRIES) return this.end(operation, "failed", new ComputerRefusal("COMPUTER_UNREACHABLE").toProblem());
+    if (operation.attempts >= TRIES && error instanceof BrokenCopy) return this.end(operation, "failed", faultProblem("COMPUTER_COPY_BROKEN"), "failed");
+    if (operation.attempts >= TRIES || error instanceof Placeless) return this.end(operation, "failed", new ComputerRefusal("COMPUTER_UNREACHABLE").toProblem());
     operation.due_ms = this.now() + RETRY_MS[Math.min(operation.attempts - 1, RETRY_MS.length - 1)]!;
     this.journal.putOperation(operation);
   }
@@ -375,13 +420,19 @@ export class ComputerHost {
       if (seen) this.set(operation.computer_id, { seen, open_lease: 0, problem });
       else this.set(operation.computer_id, problem ? {} : { problem: null });
     });
+    this.places.delete(operation.op_id);
     if (problem) this.log("operation_ended", { computer: operation.computer_id, kind: operation.kind, state, code: problem.code });
   }
 
   set(computer: string, change: Partial<ComputerEntry>): ComputerEntry {
-    const entry = this.journal.computer(computer)!, now = this.now();
+    const entry = this.journal.computer(computer)!, now = this.now(), ended = change.seen !== undefined && ["off", "none", "stored", "removed"].includes(change.seen);
+    // Two things can happen in one thousandth of a second. A change after a copy began isn't in it, and has to look that way.
+    const copied = this.copying.get(computer) ?? (entry.saved_copy ? Date.parse(entry.saved_copy.taken_at) : null);
+    if (change.changed_ms && copied !== null) change = { ...change, changed_ms: Math.max(change.changed_ms, copied + 1) };
+    // Another start isn't enough: they may have been held in that one, before anybody noticed it. Letting go what isn't held does no harm.
+    if (ended) change = { ...change, held_ms: null };
     this.journal.putComputer({ ...entry, ...change, seen_ms: change.seen !== undefined && change.seen !== entry.seen ? now : entry.seen_ms }, now);
-    if (change.boot || (change.seen !== undefined && ["off", "none", "stored", "removed"].includes(change.seen))) this.programsGone(computer, change.boot ?? null);
+    if (change.boot || ended) this.programsGone(computer, change.boot ?? null);
     return this.journal.computer(computer)!;
   }
 
@@ -427,7 +478,7 @@ export class ComputerHost {
       if (this.journal.computer(entry.computer_id)!.filled_generation !== entry.generation) {
         if (desired.workspace.from === "saved") {
           this.set(entry.computer_id, { filling_generation: entry.generation });
-          await this.ports.restore.restore(target, desired.workspace.saved_copy!);
+          await this.ports.copies.putBack(target, desired.workspace.saved_copy!, this.placeOf(operation), this.limits.get(op)!.signal);
           this.go(operation);
         }
         // Files that came with the machine are not a change to them.
@@ -553,6 +604,40 @@ export class ComputerHost {
     // Once it is being taken away there is no way back.
     if (operation.note["taking"] !== true && this.unsaved(entry)) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "there are changes that no saved copy has");
     await this.toGone(operation, entry, entry.saved_copy ? "stored" : "none");
+  }
+
+  /* ----------------------------------------------------- saved copies -- */
+
+  private async save(operation: OperationEntry): Promise<void> {
+    const { saved_copy_id: id, hold } = operation.input as SaveInput, computer = operation.computer_id, entry = this.journal.computer(computer)!;
+    if (entry.saved_copy?.id === id) return;
+    if (entry.seen !== "awake") throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "it doesn't run");
+    const place = this.placeOf(operation);
+    let begun = 0;
+    // On paper first, so that whoever comes after a crash lets them go on.
+    if (hold) this.set(computer, { held_ms: this.now() });
+    try {
+      const { digest } = await this.ports.copies.take({ computer_id: computer, generation: entry.generation }, id, place, {
+        hold, signal: this.limits.get(operation.op_id)!.signal,
+        begin: () => { begun = Math.max(this.now(), this.journal.computer(computer)!.changed_ms ?? 0); this.copying.set(computer, begun); },
+      });
+      this.go(operation);
+      this.set(computer, { saved_copy: { id, digest, taken_at: iso(begun) }, ...(hold ? { held_ms: this.now() } : {}) });
+    } finally { this.copying.delete(computer); }
+  }
+
+  /** Lets programs go on that were held for a copy, unless what it was for is still to come. */
+  private async loosen(computer: string): Promise<void> {
+    const entry = this.journal.computer(computer), last = this.journal.lastOperation(computer);
+    if (!entry || entry.held_ms === null || entry.seen !== "awake" || this.journal.openOperation(computer)) return;
+    if (last?.kind === "save" && last.state === "done" && (last.input as SaveInput).hold && this.now() < entry.held_ms + COMPUTER_LIMITS.holdSeconds * 1000) return;
+    try { await this.goOn(entry); } catch (error) { this.log("programs_still_held", { computer, error: error instanceof ProviderError ? error.fault : error instanceof Error ? error.name : "unknown" }); }
+  }
+  /** The same at once, for a command that may need what stands still. */
+  async goOn(target: Target): Promise<void> {
+    if (this.journal.computer(target.computer_id)?.held_ms == null) return;
+    await this.ports.copies.release(target);
+    this.set(target.computer_id, { held_ms: null });
   }
 
   /** Files are being changed for as long as `act` takes, so nothing counts as saved until it ended. */

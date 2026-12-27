@@ -100,3 +100,11 @@ export async function* until(signal: AbortSignal, source: AsyncIterable<Uint8Arr
     if (!ended) void Promise.resolve(parts.return?.()).catch(() => {});
   }
 }
+/** The same for one thing. What becomes of it afterwards is nobody's concern. */
+export function orStopped<T>(signal: AbortSignal, act: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new ProviderError("unreachable", "it was stopped")), done = () => signal.removeEventListener("abort", stop);
+    act.then((value) => { done(); resolve(value); }, (error: unknown) => { done(); reject(error); });
+    if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+  });
+}
