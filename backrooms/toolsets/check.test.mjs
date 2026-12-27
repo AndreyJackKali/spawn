@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { checkDefaults, checkDockerfile, checkToolset, load, pinOf } from "./check.mjs";
+import { checkDefaults, checkDockerfile, checkSmoke, checkToolset, load, pinOf } from "./check.mjs";
 
 const [{ files }] = load(), good = JSON.parse(files["toolset.json"].toString());
 const digest = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -69,6 +69,13 @@ test("a Dockerfile leaves nothing open", () => {
   refused(file('ENTRYPOINT ["x"]'), /ENTRYPOINT/);
   refused(file('CMD ["sleep", "infinity"]\nRUN true').concat(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\nCMD ["bash"]`))), /has to end with/);
   refused(checkDockerfile(Buffer.from(`# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
+});
+
+test("a smoke test ends at the first failure", () => {
+  const said = (text) => checkSmoke(Buffer.from(text)).join("; ");
+  assert.equal(said("#!/bin/sh\n# why\nset -eu\ncc -o a a.c\n[ \"$(./a)\" = built ]; echo ok\nif a && b; then exit 1; fi\n"), "");
+  assert.match(said("#!/bin/sh\nset -eu\ncc -o a a.c && [ \"$(./a)\" = built ]; echo ok\n"), /doesn't end it/);
+  assert.match(said("#!/bin/sh\ncc -o a a.c\n"), /set -eu/);
 });
 
 test("every kind of room starts with a set that is in use", () => {

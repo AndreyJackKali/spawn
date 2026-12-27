@@ -19,7 +19,7 @@
   "files": {
     "Dockerfile": "sha256:d4eeee88059b17a9ffe84d51cee0388f1dc7d0505b27c6cd3c3e421924862c6e",
     "packages.txt": "sha256:b6c42ede3dc7cb0ed9660db3b1049bb3cd213ed882198f974e7f3b846aadea5c",
-    "smoke.sh": "sha256:c8b52728663f8752e1be208861003a4c2beb7f9af0663d90d4c9c165767a9d97"
+    "smoke.sh": "sha256:0dcbee8eb01b11e0e91aeff480986f575e5453c39be30a3ac5929d235eb3757c"
   },
   "review": { "state": "proposed", "reviewed_by": null }
 }

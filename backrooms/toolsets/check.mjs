@@ -69,10 +69,20 @@ export function checkToolset(folder, files) {
     for (const name of sources) if (Object.hasOwn(set.files, name) && set.files[name] !== `sha256:${sha256(files[name])}`) bad(`files: ${name} changed. Read it again, then run check.mjs --pin`);
   }
   problems.push(...checkDockerfile(files["Dockerfile"]).map((what) => `${folder}/Dockerfile: ${what}`));
+  if (files["smoke.sh"]) problems.push(...checkSmoke(files["smoke.sh"]).map((what) => `${folder}/smoke.sh: ${what}`));
   for (const [name, bytes] of Object.entries(files)) {
     const all = Buffer.from(bytes).toString("latin1");
     if (SECRET_PATTERNS.some((pattern) => pattern.test(all)) || labelledKey(all) !== null) bad(`${name} holds something that looks like a key`);
   }
+  return problems;
+}
+
+/** A smoke test that goes on after something failed shows nothing. */
+export function checkSmoke(bytes) {
+  const problems = [], lines = Buffer.from(bytes).toString().split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+  if (!/^set -[a-z]*e/.test(lines[0] ?? "")) problems.push("has to begin with set -eu, so that it ends at the first failure");
+  // `set -e` doesn't count a failure in front of &&.
+  if (lines.some((line) => line.includes("&&") && !/^(?:if|elif|while|until)\s/.test(line))) problems.push("one command to a line instead of &&, because a failure in front of && doesn't end it");
   return problems;
 }
 
