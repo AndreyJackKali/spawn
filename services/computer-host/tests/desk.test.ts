@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
-import { COMPUTER_LIMITS } from "../src/contract.ts";
+import { COMPUTER_LIMITS, ComputerRefusal } from "../src/contract.ts";
 import { answerConnectedComputerTool } from "../../../protocol/spawn-backend/src/core/room-computer-connected.ts";
 import { COMPUTER_TOOLS_VERSION, type DeskData, type DeskReply } from "../../../protocol/spawn-backend/src/core/room-computer-desk.ts";
 import { DeskBench } from "../src/testing/desk-bench.ts";
@@ -79,6 +79,26 @@ test("a refused start leaves nothing behind, so the key can be used again", asyn
   assert.equal(code(await b.ask(ROOM, run("k", ["pwd"], { folder: "none" }))), "COMPUTER_FILE_UNKNOWN");
   assert.equal(b.db.prepare("SELECT count(*) AS n FROM room_computer_commands_v1").get()!["n"], 0);
   got("command", await b.ask(ROOM, run("k", ["mkdir", "-p", "none"])));
+});
+
+test("of two identical starts at once, a late refusal of one takes nothing from the other", async (t) => {
+  const b = await open(t);
+  got("command", await b.ask(ROOM, run("first", ["true"])));
+  const start = b.client.start.bind(b.client), rows = () => b.db.prepare("SELECT count(*) AS n FROM room_computer_commands_v1").get()!["n"];
+  for (const [key, both] of [["k", false], ["l", true]] as const) {
+    const go = Promise.withResolvers<void>();
+    let calls = 0;
+    const no = () => { throw new ComputerRefusal("COMPUTER_LIMIT_REACHED", "commands at once"); };
+    b.client.start = async (...given) => { if (++calls === 1) { await go.promise; return no(); } return both ? no() : start(...given); };
+    const words = ["echo", key], late = b.ask(ROOM, run(key, words)), before = rows();
+    while (calls === 0) await new Promise((resolve) => setImmediate(resolve));
+    const other = await b.ask(ROOM, run(key, words));
+    go.resolve();
+    assert.equal(code(await late), "COMPUTER_LIMIT_REACHED");
+    b.client.start = start;
+    if (both) { assert.deepEqual([code(other), rows()], ["COMPUTER_LIMIT_REACHED", before], "neither runs"); continue; }
+    assert.equal(got("command", await b.ask(ROOM, { action: "command", command_id: got("command", other).command_id })).untrusted_output, "k\n");
+  }
 });
 
 test("a long command goes on, and is read and stopped later", async (t) => {

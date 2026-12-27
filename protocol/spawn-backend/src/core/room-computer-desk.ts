@@ -137,6 +137,8 @@ const SHOWN = 10;
 export class RoomComputerDesk {
   private ports: DeskPorts;
   private lately = new Map<string, number[]>();
+  /** Starts that are on their way, and whether one of them may have been taken. */
+  private starting = new Map<string, { calls: number; keep: boolean }>();
   constructor(ports: DeskPorts) {
     this.ports = ports;
     // What was started, so that it is never started again on another server, and no agent reads another room's.
@@ -241,15 +243,25 @@ export class RoomComputerDesk {
       if (before && before.server !== record.server) throw new Fault(new ComputerRefusal("COMPUTER_GENERATION_STALE").toProblem());
       if (!before) {
         await this.check(asker, room, "use");
-        this.ports.sql.exec("INSERT INTO room_computer_commands_v1(command_id,computer_id,server,digest,state,program,made_ms) VALUES(?,?,?,?,'accepted',?,?)", id, computer, record.server!, about, request.words[0]!.slice(0, 80), now());
+        this.ports.sql.exec("INSERT INTO room_computer_commands_v1(command_id,computer_id,server,digest,state,program,made_ms) VALUES(?,?,?,?,'accepted',?,?) ON CONFLICT(command_id) DO NOTHING", id, computer, record.server!, about, request.words[0]!.slice(0, 80), now());
       }
+      // The same request can be on its way twice, and the later one can be let in after the first was refused.
+      const calling = this.starting.get(id) ?? { calls: 0, keep: before !== null };
+      this.starting.set(id, calling); calling.calls++;
       const operation = makeOperation("command", { op_id: operationIdFor(computer, "command", id), computer_id: computer, generation: record.generation, expires_at: new Date(now() + 60_000).toISOString(), input });
       try {
-        return this.seen(await calls.start(record.server!, operation, Math.min(request.wait_seconds, Math.max(0, Math.floor((until - now()) / 1000)))), asker.most ?? REPLY_BYTES);
+        const view = await calls.start(record.server!, operation, Math.min(request.wait_seconds, Math.max(0, Math.floor((until - now()) / 1000))));
+        calling.keep = true;
+        return this.seen(view, asker.most ?? REPLY_BYTES);
       } catch (error) {
         // Refused is certain: it doesn't run. Without an answer nobody knows, so it stays written down.
-        if (!before && error instanceof ComputerRefusal && error.code !== "COMPUTER_UNREACHABLE") this.ports.sql.exec("DELETE FROM room_computer_commands_v1 WHERE command_id=?", id);
+        if (!(error instanceof ComputerRefusal) || error.code === "COMPUTER_UNREACHABLE") calling.keep = true;
         throw error;
+      } finally {
+        if (--calling.calls === 0) {
+          this.starting.delete(id);
+          if (!calling.keep) this.ports.sql.exec("DELETE FROM room_computer_commands_v1 WHERE command_id=?", id);
+        }
       }
     };
     // Its host knows it also while the computer sleeps, so nobody is woken for an answer that is there.
