@@ -167,7 +167,7 @@ This is the same suite that every provider passes in this repository, here with 
 M="node src/measure.ts $A --gateway 10.64.0.10"
 $M --rounds 2                                    # does it work at all?
 $M --rounds 20 | tee measured.jsonl
-$M --rounds 1 --fill 14 | tee full.jsonl         # how many are awake at once, then all put to sleep
+$M --rounds 1 --fill 14 | tee fill.jsonl         # how many are awake at once, then all put to sleep
 ```
 
 | Look for | It means |
@@ -184,6 +184,28 @@ $M --rounds 1 --fill 14 | tee full.jsonl         # how many are awake at once, t
 Run it on the server itself, since it reads there what listens. For these seconds it opens listeners of its own that only say hello, on a free port and on those of SSH, the web, virtax and the host where nobody has them, so that silence can't come from nobody being there. It tries them over every address of the server, over the computer's own way out, and over the gateway's address, where only port 80 may answer.
 
 The times and sizes replace this repository's guesses: `SCHEDULE` in `room-computer-scheduler.ts`, and the figures in [Limits and capacity](backroom-computers.md#limits-and-capacity). Keep the files as the evidence.
+
+### Does it hold?
+
+Four of the [ten checks](backroom-computers.md#tests) that a server has to pass before a stranger uses it. Each takes its computers away afterwards, and its last line says `"passed":true`, or what it found.
+
+```sh
+C="node src/checks.ts"
+$C sleeps $A --many 20                           # does it work at all?
+$C copies $A | tee copies.jsonl                  # 100 computers from one template
+$C full $A   | tee full.jsonl
+$C crowd $A  | tee crowd.jsonl
+$C sleeps $A | tee sleeps.jsonl                  # 1,000 times. The line after 50 says how long all of it will take
+```
+
+| Check | What it does | What it can find |
+| --- | --- | --- |
+| `copies` | Makes 100 computers from one template, one after another, and reads who each is | Two with the same machine id, SSH key or random numbers, or one that was open before it had its own |
+| `full` | Makes computers that count, until none fits | One that is half made, a count that stopped, or no room though one went. **It ends sooner when the disk is 65% full**, and says how many were awake then. That is this server's limit, and it needs more disk or a smaller number |
+| `crowd` | Lets one computer use up its memory, disk, processors and output, one after another, while its neighbour works | A neighbour whose work is wrong, or takes more than twice as long, also once the other one is gone. `--slower` sets another limit, a number over 1. It fails too when the greedy one took too little or stopped early, because then it shows nothing |
+| `sleeps` | Sleeps and wakes, and tells a program something new each time | A file or a byte of memory that isn't as it was, or a program that started anew |
+
+**One that fails keeps strangers off this server.** The other checks need the host, a second server or somebody who pulls the plug: 1 through the gateway, 3 to 6, and 10.
 
 ## 8. The host
 
@@ -216,6 +238,7 @@ $D new lobby registry.npmjs.org
 $D run lobby curl -sS -o /dev/null -w '%{http_code}\n' https://registry.npmjs.org/left-pad      # 200: on its list
 $D run lobby curl -sS https://example.com                                                       # refused: not on it
 $D sleep lobby && $D wake lobby
+$D new inner localtest.me && $D run inner curl -sS http://localtest.me     # ADDRESS_REFUSED, though it is on the list: that name leads to 127.0.0.1
 ```
 
 It gives a lease of four minutes at `new` and `wake`. `$D leases` in a second terminal keeps renewing it.
@@ -226,11 +249,11 @@ It gives a lease of four minutes at `new` and `wake`. `$D leases` in a second te
 2. The same, then `sudo pkill -u virtax-gateway`. `curl` in the computer is refused until the next lease, and works after it.
 3. `$D sleep lobby`, then `sudo reboot`. Afterwards `$D wake lobby`, and the count goes on.
 
-Remove what you made (`$D remove lobby`) and delete `~/drive` before a room comes.
+Remove what you made (`$D remove lobby`, `$D remove inner`) and delete `~/drive` before a room comes.
 
 ## 9. Before the first room
 
-- [ ] All of steps 6, 7 and 8 passed, and the files are kept
+- [ ] All of steps 6, 7 and 8 passed, the four checks at the end of 7 too, and the files are kept
 - [ ] The host has SPAWN's signing key, and yours is out of `host.json`
 - [ ] Its certificate is one that SPAWN trusts, and something renews it. The host reads it when it starts
 - [ ] Only SSH and 8443 answer from outside. Look from another computer
