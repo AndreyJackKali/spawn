@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream";
 import { connect as connectTls } from "node:tls";
 import { plainAddress, type Outside } from "./address.ts";
-import type { Book, Caller, Key, Wish } from "./book.ts";
+import { under, type Book, type Caller, type Key, type Wish } from "./book.ts";
 import { NotAllowed, connectTo, type Lookup } from "./connect.ts";
 import { siteName } from "./contract.ts";
 import { HELLO_MOST, readHello } from "./hello.ts";
@@ -134,7 +134,7 @@ export function gatewayServer(options: GatewayOptions): Server {
     const key = book.key(caller, asked[1]!);
     if (!key) return refuse(response, caller, book.allows(caller, null) ? "KEY_NOT_ALLOWED" : "NOT_OPEN");
     if (!key.paths.some((allowed) => under(asked[2]!, allowed))) return refuse(response, caller, "PATH_NOT_ALLOWED");
-    await pass(caller, { key: key.name }, request, response, { site: key.site, port: options.test?.https ?? 443, path: asked[2]! + (asked[3] ?? ""), secret: key });
+    await pass(caller, { key, path: asked[2]! }, request, response, { site: key.site, port: options.test?.https ?? 443, path: asked[2]! + (asked[3] ?? ""), secret: key });
   }
 
   async function pass(caller: Caller, wish: Wish, request: IncomingMessage, response: ServerResponse, to: { site: string; port: number; path: string; secret: Key | null }): Promise<void> {
@@ -195,11 +195,6 @@ export function gatewayServer(options: GatewayOptions): Server {
 /** The name as rules have it, or null when it is none: an address, a port, a dot at its end. */
 function siteOf(given: string): string | null {
   try { return siteName(given.toLowerCase(), "site"); } catch { return null; }
-}
-/** Whether a path is plainly under one that is allowed. One that a site might read in another way isn't. */
-export function under(path: string, allowed: string): boolean {
-  if (!/^\/[\x21-\x7e]*$/.test(path) || /\\|%(?:2e|2f|5c|00|25)/i.test(path) || path.split("/").some((part, index, all) => /^\.{1,2}(?:;|$)/.test(part) || (part === "" && index > 0 && index < all.length - 1))) return false;
-  return path === allowed || path.startsWith(allowed.endsWith("/") ? allowed : `${allowed}/`);
 }
 function headersOf(raw: readonly string[], without: readonly string[]): OutgoingHttpHeaders {
   const headers: Record<string, string | string[]> = Object.create(null), drop = new Set([...HOP, ...without]);

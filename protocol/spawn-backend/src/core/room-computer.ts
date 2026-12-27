@@ -189,6 +189,8 @@ export const COMPUTER_LIMITS = Object.freeze({
   requestAgeSeconds: 60,
   sweepAfterSeconds: 900,
   requestBytes: 64 * 1024,
+  /** The leases of 100 computers, each with 16 keys of the largest size, also when JSON doubles every letter. */
+  leasesBytes: 16 * 1024 * 1024,
 });
 
 /* -------------------------------------------------------------- reading -- */

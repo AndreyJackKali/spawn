@@ -16,6 +16,8 @@ export interface Call {
 export interface Route {
   method: "GET" | "PUT" | "POST" | "DELETE";
   path: RegExp;
+  /** For the few that need more than the usual size. */
+  most?: number;
   handle(call: Call): unknown | Promise<unknown>;
 }
 
@@ -53,7 +55,7 @@ export function computerRoutes(host: ComputerHost): Route[] {
         return host.page(after === null ? "" : computerId(after, "after"));
       },
     },
-    { method: "PUT", path: /^\/v1\/leases$/, handle: ({ query, body }) => (only(query), host.lease(readLeases(body))) },
+    { method: "PUT", path: /^\/v1\/leases$/, most: COMPUTER_LIMITS.leasesBytes, handle: ({ query, body }) => (only(query), host.lease(readLeases(body))) },
     { method: "GET", path: /^\/v1\/health$/, handle: ({ query }) => (only(query), host.health()) },
   ];
 }
@@ -156,8 +158,9 @@ export function fileRoutes(files: Files): Route[] {
 export function serveHost(host: ComputerHost, options: { keys: SigningKeys; routes: Route[]; tls?: { key: string; cert: string } }): Server {
   const answer = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
-      const body = await readBody(request);
       const path = request.url ?? "/", method = request.method ?? "";
+      // Whoever asks isn't known yet, so nobody makes this hold more than one such message.
+      const body = await readBody(request, options.routes.find((route) => route.method === method && route.path.test(path.split("?")[0]!))?.most);
       const { once, until_ms } = await verifyRequest(
         { server: host.server, method, path, body },
         { get: (name) => { const value = request.headers[name]; return typeof value === "string" ? value : null; } },
@@ -189,12 +192,12 @@ export function serveHost(host: ComputerHost, options: { keys: SigningKeys; rout
   return server;
 }
 
-async function readBody(request: IncomingMessage): Promise<Uint8Array> {
+async function readBody(request: IncomingMessage, most = COMPUTER_LIMITS.requestBytes): Promise<Uint8Array> {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of request as AsyncIterable<Buffer>) {
     size += part.byteLength;
-    if (size > COMPUTER_LIMITS.requestBytes) { request.resume(); throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the body is too large"); }
+    if (size > most) { request.resume(); throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the body is too large"); }
     parts.push(part);
   }
   return Buffer.concat(parts);

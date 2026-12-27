@@ -15,6 +15,7 @@ import type { ComputerLeases } from "../src/contract.ts";
 import { gatewayServer, type GatewayOptions } from "../src/proxy.ts";
 
 const SECRET = "sk-very-secret-0123456789", ME: Caller = { machine: "mch_1", computer_id: "cmp_" + "a".repeat(24), generation: 2 };
+const KEY = { name: "model", site: "api.example", paths: ["/v1/"], header: "authorization", value: `Bearer ${SECRET}` };
 const NAMES: Record<string, string[]> = { "site.example": ["127.0.0.1"], "other.example": ["127.0.0.1"], "api.example": ["127.0.0.1"], "inner.example": ["10.0.0.1"], "mixed.example": ["127.0.0.1", "169.254.169.254"], "gone.example": [] };
 /** The one inner address that stands for the internet here. */
 class Here extends Outside { override has(address: string): boolean { return address === "127.0.0.1" || super.has(address); } }
@@ -47,7 +48,7 @@ async function bench(t: TestContext, over: Partial<GatewayOptions> = {}): Promis
   const bench: Bench = {
     book, port, logged, seen, site, me, asked, ca, ms,
     open: ({ lease = 7, sites = ["site.example", "api.example", "inner.example", "mixed.example", "gone.example"], keys = ["model"], ...caller } = {}) => book.open({ ...ME, ...caller, lease_generation: lease, rules: { sites, keys } }),
-    lease: (given = {}, issued = ms.now) => book.lease({ schema: "spawn.room-computer.v1", issued_at: at(issued), leases: [{ computer_id: ME.computer_id, generation: 2, lease_generation: 7, expires_at: at(ms.now + 240_000), keys: [{ name: "model", site: "api.example", paths: ["/v1/"], header: "authorization", value: `Bearer ${SECRET}` }], ...given }] })[0]!.state,
+    lease: (given = {}, issued = ms.now) => book.lease({ schema: "spawn.room-computer.v1", issued_at: at(issued), leases: [{ computer_id: ME.computer_id, generation: 2, lease_generation: 7, expires_at: at(ms.now + 240_000), keys: [KEY], ...given }] })[0]!.state,
   };
   bench.open(); bench.lease();
   return bench;
@@ -193,6 +194,9 @@ test("what is under way ends when the permission does", async (t) => {
     () => b.open({ lease: 8 }),
     () => b.book.sync([], []),
     () => { b.lease({ expires_at: at(b.ms.now - 1) }, b.ms.now + 1); },
+    // The key is still there, for another path or another site.
+    () => { b.book.open({ ...ME, lease_generation: 7, rules: { sites: [], keys: ["model"] } }); b.lease({ keys: [{ ...KEY, paths: ["/v2/"] }] }, b.ms.now + 1); },
+    () => { b.book.open({ ...ME, lease_generation: 7, rules: { sites: [], keys: ["model"] } }); b.lease({ keys: [{ ...KEY, site: "other.example" }] }, b.ms.now + 1); },
   ]) {
     b.ms.now += 10; b.open(); b.lease();
     const both = await hold();

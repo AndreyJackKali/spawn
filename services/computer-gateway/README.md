@@ -27,7 +27,7 @@ Who calls is virtax's word, asked anew for each connection. When a permission en
 A refusal has a code in the header `x-spawn-gateway` and says in a sentence what to do.
 
 - A name that leads to a private, internal or link-local address, or to one of SPAWN's servers, is refused, also when only one of its addresses does. The connection goes to the address that was checked.
-- An answer never brings a key back. If the site repeats it, plain, escaped, in hex, Base64 or percent-encoded, it is cut out. A packed answer can't be checked, so it isn't passed on.
+- An answer never brings a key back. If the site repeats it, plain, escaped, in hex, in Base64, or with some or all letters percent-encoded, it is cut out. A packed answer can't be checked, so it isn't passed on.
 - A redirect goes back to the program, which has to ask again. The key doesn't follow it.
 - Only HTTPS to port 443 and HTTP to port 80 get out. A database client that knows no HTTP proxy doesn't.
 

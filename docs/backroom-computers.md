@@ -451,7 +451,7 @@ So each machine is given **no way out at all**, and one exception that virtax ma
 - The gateway asks virtax who is calling for every connection and remembers no answers, because an address can be given to another machine later.
 - **Leases last 5 minutes and SPAWN renews them.** If a server is cut off from SPAWN, its computers lose keys and the internet within 5 minutes by themselves. The five minutes go by a clock on the server that nobody can set back.
 - **Two have to agree: the host, which opened this very machine, and SPAWN, whose lease holds.** Both name the generation and the room lease, and the host names virtax's own id of the machine too. An address that another machine has by now therefore opens nothing.
-- **What is under way ends with the permission.** A download or a tunnel doesn't outlive the lease, the room's power or a site that the owner took off the list.
+- **What is under way ends with the permission.** A download or a tunnel doesn't outlive the lease, the room's power or a site that the owner took off the list. The same holds for a request with a key once the key is for another site or path.
 - The host passes leases on and never writes them down, because key values are in them. The gateway keeps everything in memory only. After either of them restarts, the gateway is shut until the host has looked around and SPAWN has renewed.
 - A site's redirect goes back to the program without the key. An answer that is packed can't be searched for the key, so with a key the gateway asks for a plain one and passes no other on.
 

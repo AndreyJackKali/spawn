@@ -3,8 +3,9 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { Outside, isPublic } from "../src/address.ts";
 import { Hide, formsOf, hide } from "../src/hide.ts";
+import { under } from "../src/book.ts";
 import { hostAndPort, readSettings } from "../src/main.ts";
-import { under } from "../src/proxy.ts";
+
 import { whoOnVirtax } from "../src/who.ts";
 
 test("only addresses of the public internet are outside", () => {
@@ -28,11 +29,14 @@ test("a path is under another only when nobody could read it otherwise", () => {
 
 test("a key is hidden in every form that a site may repeat, cut anywhere", async () => {
   const token = `sk/${randomBytes(18).toString("base64")}+x`, forms = formsOf(`Bearer ${token}`);
-  const text = Buffer.from([`plain ${token}.`, `url ${encodeURIComponent(token)}`, `json ${JSON.stringify({ token })}`, `php ${token.replaceAll("/", "\\/")}`, `packed ${Buffer.from(token).toString("base64")}`, `both ${Buffer.from(`Bearer ${token}`).toString("base64")}`, `hex ${Buffer.from(token).toString("hex")}`, "and the rest"].join("\n"));
+  const every = (one: string) => [...Buffer.from(one, "latin1")].map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
+  const text = Buffer.from([`plain ${token}.`, `url ${encodeURIComponent(token)}`, `json ${JSON.stringify({ token })}`, `php ${token.replaceAll("/", "\\/")}`, `packed ${Buffer.from(token).toString("base64")}`, `both ${Buffer.from(`Bearer ${token}`).toString("base64")}`, `hex ${Buffer.from(token).toString("hex")}`, `every letter ${every(token)}`, `some ${token.slice(0, 5)}${every(token.slice(5, 9)).toUpperCase()}${token.slice(9)}`, `100% sure, 5%20 off`, "and the rest"].join("\n"));
   const wanted = hide(text, forms);
   assert.equal(wanted.byteLength, text.byteLength);
-  for (const part of [token, encodeURIComponent(token), Buffer.from(token).toString("base64").replace(/=+$/, ""), Buffer.from(token).toString("hex")]) assert.equal(wanted.includes(part), false);
-  assert.ok(wanted.includes("and the rest") && wanted.includes("plain ***"));
+  for (const part of [token, every(token), encodeURIComponent(token), Buffer.from(token).toString("base64").replace(/=+$/, ""), Buffer.from(token).toString("hex")]) assert.equal(wanted.includes(part), false);
+  assert.ok(wanted.includes("and the rest") && wanted.includes("plain ***") && wanted.includes("100% sure, 5%20 off"));
+  // Whatever is left can't be decoded into it either.
+  assert.equal(decodeURIComponent(wanted.toString().replace(/100% sure/, "")).includes(token), false);
   for (const size of [1, 2, 3, 7, 50, 1000]) {
     const stream = new Hide(forms), parts: Buffer[] = [];
     stream.on("data", (part: Buffer) => parts.push(part));

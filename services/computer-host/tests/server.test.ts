@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { readSigningKeys, signRequest, type SignedHeaders } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 import { Commands } from "../src/commands.ts";
-import { COMPUTER_SCHEMA, makeOperation, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
+import { COMPUTER_SCHEMA, makeOperation, type ComputerLeases, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
 import { Files } from "../src/files.ts";
 import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, serveHost } from "../src/server.ts";
 import type { Target } from "../src/provider.ts";
@@ -97,6 +97,16 @@ test("what isn't in the agreed form is refused in plain words", async (t) => {
   refused(await call("GET", path), 404, "COMPUTER_COMMAND_UNKNOWN");
   const large = JSON.stringify({ a: "x".repeat(70_000) });
   refused(await send("PUT", path, large, await sign("PUT", path, large)), 400, "COMPUTER_REQUEST_INVALID");
+});
+
+test("the largest set of leases fits through the door, and nothing else that large does", async (t) => {
+  const { bench, call } = await open(t), given: ComputerLeases[] = [];
+  bench.host.lease = async (value) => { given.push(value); return { schema: COMPUTER_SCHEMA, answers: value.leases.map((one) => ({ computer_id: one.computer_id, state: "taken" })) }; };
+  const keys = Array.from({ length: 16 }, (_, at) => ({ name: `key-${at}`, site: "api.example", paths: ["/v1/"], header: "authorization", value: "\\".repeat(4096) }));
+  const value = { schema: COMPUTER_SCHEMA, issued_at: new Date(bench.ms).toISOString(), leases: Array.from({ length: 100 }, () => ({ computer_id: newId("cmp"), generation: 1, lease_generation: 1, expires_at: new Date(bench.ms + 240_000).toISOString(), keys })) };
+  const said = await call("PUT", "/v1/leases", value);
+  assert.deepEqual([said.status, given[0]!.leases.length, (said.body["answers"] as unknown[]).length], [200, 100, 100]);
+  refused(await call("PUT", `/v1/computers/${newId("cmp")}`, value), 400, "COMPUTER_REQUEST_INVALID");
 });
 
 test("signing keys are one or two, with names", async () => {

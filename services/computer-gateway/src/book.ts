@@ -25,9 +25,16 @@ interface Lease {
   until: number;
   keys: Map<string, Key>;
 }
-export type Wish = { site: string } | { key: string } | null;
+/** A key goes to one site, in one place, for one path. Under the same name another lease can allow something else. */
+export type Wish = { site: string } | { key: Key; path: string } | null;
 /** Something that goes on under a permission, and ends with it. */
 export interface Held { caller: Caller; wish: Wish; cut: () => void }
+
+/** Whether a path is plainly under one that is allowed. One that a site might read in another way isn't. */
+export function under(path: string, allowed: string): boolean {
+  if (!/^\/[\x21-\x7e]*$/.test(path) || /\\|%(?:2e|2f|5c|00|25)/i.test(path) || path.split("/").some((part, index, all) => /^\.{1,2}(?:;|$)/.test(part) || (part === "" && index > 0 && index < all.length - 1))) return false;
+  return path === allowed || path.startsWith(allowed.endsWith("/") ? allowed : `${allowed}/`);
+}
 
 export class Book {
   private openings = new Map<string, Opening>();
@@ -84,7 +91,10 @@ export class Book {
   }
   allows(caller: Caller, wish: Wish): boolean {
     if (wish === null) return this.lookup(caller) !== null;
-    return "site" in wish ? this.lookup(caller)?.opening.rules.sites.includes(wish.site) ?? false : this.key(caller, wish.key) !== null;
+    if ("site" in wish) return this.lookup(caller)?.opening.rules.sites.includes(wish.site) ?? false;
+    // A newer value alone cuts nothing: SPAWN renews short ones while a long answer still comes.
+    const now = this.key(caller, wish.key.name);
+    return now !== null && now.site === wish.key.site && now.header === wish.key.header && now.paths.some((allowed) => under(wish.path, allowed));
   }
 
   /** Cuts it off as soon as it isn't allowed any more. Call what this answers once it ended. */
