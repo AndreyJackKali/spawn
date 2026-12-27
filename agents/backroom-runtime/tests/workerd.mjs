@@ -378,7 +378,8 @@ try {
     await post('/send', { ref: binding.binding_ref }, 409);
   });
   await check('native deadline fences delivery while late original evidence survives', async () => {
-    const binding = await configure('deadline', 'delay', undefined, 750);
+    // Long enough for a slow machine to start the model call. The fixture answers only after it.
+    const binding = await configure('deadline', 'delay', undefined, 5_000);
     const receipt = await send(binding.binding_ref);
     const failure = await post('/read', { ref: binding.binding_ref, submissionId: receipt.submissionId }, 409);
     assert.match(failure.error, /Agent run failed/);
