@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { COMPUTER_LIMITS, ComputerRefusal, type ComputerRefusalCode, type DesiredComputer, type SaveInput } from "../src/contract.ts";
+import { COMPUTER_LIMITS, ComputerRefusal, type ComputerRefusalCode, type ComputerReport, type DesiredComputer, type SaveInput } from "../src/contract.ts";
 import { BrokenCopy } from "../src/ports.ts";
 import { ProviderError, type Target } from "../src/provider.ts";
 import { MemoryProvider } from "../src/providers/memory.ts";
@@ -358,13 +358,13 @@ test("an error nobody thought of is tried again with pauses, and then given up",
   assert.equal((await done(b, id, 1, { wanted: "off", lease_generation: 2 })).seen, "off");
 });
 
-test("a workspace that was only half put back is not kept", async (t) => {
+for (const [what, first] of [["put back", { workspace: { from: "saved", saved_copy: saved } }], ["filled with published files", { cloned_from: { id: `pub_${"1".repeat(24)}`, digest: saved.digest } }]] as [string, Partial<DesiredComputer>][]) test(`a workspace that was only half ${what} is not kept`, async (t) => {
   const b = bench(t), id = newId("cmp");
   b.ports.fill = async (target) => { await b.host.provider.files.write(target, "/workspace/a.txt", Buffer.from("a")); throw new ProviderError("unreachable"); };
-  assert.equal((await done(b, id, 1, { workspace: { from: "saved", saved_copy: saved } })).operation?.state, "failed");
+  assert.equal((await done(b, id, 1, first)).operation?.state, "failed");
   assert.throws(() => b.host.accept("ensure", b.ensure(id, 2, KEEP)), refusal("COMPUTER_REQUEST_INVALID"));
   b.ports.fill = null;
-  assert.equal((await done(b, id, 2, { workspace: { from: "saved", saved_copy: saved } })).seen, "awake");
+  assert.equal((await done(b, id, 2, first)).seen, "awake");
   assert.equal((await done(b, id, 3, KEEP)).seen, "awake");
 });
 
@@ -554,6 +554,7 @@ test("a new machine is set up once, after it was opened, and a failure is tried 
 const STORIES: Record<string, { before: [number, Partial<DesiredComputer>][]; then: [number, Partial<DesiredComputer>]; seen: string }> = {
   make: { before: [], then: [1, {}], seen: "awake" },
   "make from a saved copy": { before: [], then: [1, { workspace: { from: "saved", saved_copy: saved } }], seen: "awake" },
+  "make a clone": { before: [], then: [1, { cloned_from: { id: `pub_${"1".repeat(24)}`, digest: saved.digest } }], seen: "awake" },
   sleep: { before: [[1, {}]], then: [1, { wanted: "asleep" }], seen: "asleep" },
   wake: { before: [[1, {}], [1, { wanted: "asleep" }]], then: [1, { lease_generation: 2 }], seen: "awake" },
   "turn off": { before: [[1, {}]], then: [1, { wanted: "off", lease_generation: 2 }], seen: "off" },
@@ -803,6 +804,74 @@ test("one that is being put away and is overtaken by its next generation says no
   const report = b.host.report(id, next.op_id)!;
   // It has no copy of its own on this server. SPAWN knows which one its files are in.
   assert.deepEqual([report.generation, report.seen, report.operation?.state], [2, "none", "done"]);
+});
+
+/** A copy that nothing waits for, stopped in its middle until `go` is resolved. */
+async function midway(b: HostBench, id: string) {
+  const { take } = b.ports.copies, there = Promise.withResolvers<void>(), go = Promise.withResolvers<void>(), save = b.save(id, b.host.journal.computer(id)!.generation);
+  b.ports.copies.take = async (target, name, place, options) => { b.ports.copies.take = take; options.signal.addEventListener("abort", () => go.resolve()); const answer = await take(target, name, place, options); there.resolve(); await go.promise; return answer; };
+  b.host.accept("save", save, PLACE); await there.promise;
+  return { save, end: async () => { go.resolve(); await b.settle(); return b.host.report(id, save.op_id)!; } };
+}
+test("a computer in use stays usable while it is copied, and what changes meanwhile isn't in that copy", async (t) => {
+  const b = bench(t), id = newId("cmp"), target = { computer_id: id, generation: 1 }; await done(b, id, 1);
+  const dirty = (report: ComputerReport) => report.changed_at !== null && report.changed_at > report.saved_copy!.taken_at;
+  const quiet = await midway(b, id);
+  assert.deepEqual(b.host.usable(id, 1), target);
+  assert.throws(() => b.host.usable(id, 2), refusal("COMPUTER_GENERATION_STALE"));
+  await b.host.goOn(target);
+  // Something else that changes the machine still waits.
+  assert.throws(() => b.host.accept("ensure", b.ensure(id, 1, { wanted: "asleep" }), null), refusal("COMPUTER_WAKING"));
+  assert.throws(() => b.host.accept("save", b.save(id, 1, { hold: true }), PLACE), refusal("COMPUTER_WAKING"));
+  const first = await quiet.end();
+  assert.deepEqual([first.operation?.state, dirty(first)], ["done", false]);
+  const second = await midway(b, id);
+  b.host.set(id, { changed_ms: b.ms, last_used_ms: b.ms });
+  assert.ok(dirty(await second.end()), "it was written while the copy was taken");
+  // For what comes next to it, nothing may change after the copy, or begin before what it was for.
+  for (const over of [{ hold: true }, { only_idle: true }]) {
+    b.ports.copies.take = async (_target, _name, _place, options) => { assert.throws(() => b.host.usable(id, 1), refusal("COMPUTER_WAKING")); options.begin(); return { digest: SAVED.workspace.saved_copy.digest }; };
+    assert.equal((await saves(b, id, over)).report.operation?.state, "done");
+  }
+});
+
+test("while its copy waits for the next try a computer is looked after like any other", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  let setups = 0; b.host.firstOpened = async () => { if (++setups < 3) throw new ComputerRefusal("COMPUTER_UNREACHABLE"); };
+  await done(b, id, 1);
+  b.ports.copies.take = async () => { throw new ProviderError("unreachable"); };
+  const save = b.save(id, 1); b.host.accept("save", save, PLACE);
+  for (let round = 0; round < 30; round++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(b.host.report(id, save.op_id)!.operation?.state, "running");
+  assert.deepEqual(b.host.usable(id, 1), { computer_id: id, generation: 1 });
+  await b.host.look();
+  assert.equal(setups, 3, "what a new machine needs doesn't wait for a copy");
+  // Its machine stopped by itself. Nobody has to wait for the end of the copy to hear that.
+  [...b.server.machines.values()][0]!.state = "stopped"; await b.host.look();
+  assert.deepEqual([b.host.report(id)!.seen, b.ports.open.has(id)], ["off", false]);
+});
+
+test("a gateway that starts anew while a computer is copied opens it again", async (t) => {
+  const b = bench(t), id = newId("cmp"); await done(b, id, 1);
+  const copy = await midway(b, id);
+  b.ports.open.clear(); await b.host.look();
+  assert.ok(b.ports.open.has(id), "a copy can take a quarter of an hour");
+  await copy.end();
+});
+
+test("a copy that nothing waits for lets go first what an earlier one held, and a command waits only for that", async (t) => {
+  const b = bench(t), id = newId("cmp"), target = { computer_id: id, generation: 1 }; await done(b, id, 1);
+  await saves(b, id, { hold: true }); assert.notEqual(b.host.journal.computer(id)!.held_ms, null);
+  const { release } = b.ports.copies, letting = Promise.withResolvers<void>(), gone = Promise.withResolvers<void>(); b.ports.said = [];
+  b.ports.copies.release = async (one) => { letting.resolve(); await gone.promise; await release(one); };
+  const copying = midway(b, id); await letting.promise;
+  let went = 0; const commands = [b.host.goOn(target), b.host.goOn(target)].map((one) => one.then(() => { went++; }));
+  for (let round = 0; round < 20; round++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(went, 0, "they still stand still");
+  gone.resolve(); const copy = await copying; await Promise.all(commands);
+  assert.deepEqual([went, b.host.journal.computer(id)!.held_ms, b.host.report(id, copy.save.op_id)!.operation?.state], [2, null, "running"]);
+  assert.match(b.ports.said.join(), /^release,save/);
+  assert.equal((await copy.end()).operation?.state, "done");
 });
 
 test("two commands at once let them go once, and the setup of a machine doesn't begin while they are held", async (t) => {

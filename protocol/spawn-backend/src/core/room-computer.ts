@@ -32,6 +32,8 @@ export const COMPUTER_REFUSALS = Object.freeze({
   COMPUTER_DISK_FULL: { status: 507, retry: false, message: "The computer's disk is full. Remove something in it first." },
   COMPUTER_TOOLSET_RETIRED: { status: 409, retry: false, message: "This tool set is no longer used. The owner has to choose another." },
   COMPUTER_SAVE_FAILED: { status: 503, retry: true, message: "The files could not be saved, so nothing was changed. Try again later." },
+  COMPUTER_SECRET_FOUND: { status: 422, retry: false, message: "A picked file holds what looks like a key or a password. Take that out and pick again." },
+  COMPUTER_PICK_TOO_LARGE: { status: 413, retry: false, message: "These files are too many or too large to publish. Pick fewer." },
   COMPUTER_REQUEST_INVALID: { status: 400, retry: false, message: "The request is not in the agreed form." },
   COMPUTER_REQUEST_UNSIGNED: { status: 401, retry: false, message: "The request is not signed as it has to be." },
 } satisfies Record<string, RefusalEntry>);
@@ -69,6 +71,7 @@ export const COMPUTER_FAULTS = Object.freeze({
   COMPUTER_RULES_DIFFER: "The computer was not set up as asked, so it was not opened.",
   COMPUTER_STAYED_AWAKE: "The computer could not go to sleep just now, so it stays awake.",
   COMPUTER_COPY_BROKEN: "The saved copy can't be read. The owner can put back another one.",
+  COMPUTER_PUBLICATION_BROKEN: "The published files that this computer starts with can't be read.",
   COMPUTER_LOST: "The server lost this computer. Its last saved copy is used from here on.",
 } as const);
 export type ComputerFaultCode = keyof typeof COMPUTER_FAULTS;
@@ -192,6 +195,11 @@ export const COMPUTER_LIMITS = Object.freeze({
   fileCallsAtOnce: 8,
   copiesAtOnce: 2,
   folderPage: 100,
+  /** What a published computer can carry. Its files are read through and searched for keys, so that is less than a workspace holds. */
+  pickedFiles: 2000,
+  pickedBytes: 64 * 1024 * 1024,
+  pickedNameBytes: 256 * 1024,
+  picks: 200,
   programsShown: 20,
   outputPageBytes: 24 * 1024,
   outputKeptBytes: 16 * 1024 * 1024,
@@ -241,7 +249,7 @@ export const listOf = <T>(reader: Reader<T>, most: number, least = 0): Reader<T[
   if (!Array.isArray(value) || value.length > most || value.length < least) bad(`${at} is not a list of ${least} to ${most}`);
   return (value as unknown[]).map((item, index) => reader(item, `${at}[${index}]`));
 };
-const exactly = <const T extends string>(only: T): Reader<T> => (value, at) => (value === only ? only : bad(`${at} is not ${only}`));
+export const exactly = <const T extends string>(only: T): Reader<T> => (value, at) => (value === only ? only : bad(`${at} is not ${only}`));
 
 /** One spelling for a time, so that a digest over it has one value too. */
 export const time: Reader<string> = (value, at) => {
@@ -279,7 +287,7 @@ export const toolsetPin = objectOf({ id: toolsetId, version: whole(1, 1_000_000)
 export type ToolsetPin = ReturnType<typeof toolsetPin>;
 export const savedCopyPin = objectOf({ id: savedCopyId, digest, taken_at: time });
 export type SavedCopyPin = ReturnType<typeof savedCopyPin>;
-const publicationPin = objectOf({ id: publicationId, digest });
+export const publicationPin = objectOf({ id: publicationId, digest });
 export type PublicationPin = ReturnType<typeof publicationPin>;
 
 export const problem: Reader<ComputerProblem> = (value, at) => {
@@ -292,7 +300,7 @@ export const problem: Reader<ComputerProblem> = (value, at) => {
   return known;
 };
 
-const noDuplicates = (reader: Reader<string[]>): Reader<string[]> => (value, at) => {
+export const noDuplicates = (reader: Reader<string[]>): Reader<string[]> => (value, at) => {
   const read = reader(value, at);
   if (new Set(read).size !== read.length) bad(`${at} names something twice`);
   return read;
@@ -400,7 +408,7 @@ export interface ComputerOperation<Input> {
   expires_at: string;
   input: Input;
 }
-export type OperationKind = "ensure" | "command" | "stop_command" | "write_file" | "remove_file" | "save" | "copy_artifact";
+export type OperationKind = "ensure" | "command" | "stop_command" | "write_file" | "remove_file" | "save" | "copy_artifact" | "pack_files";
 
 export function makeOperation<Input>(
   kind: OperationKind,
@@ -433,7 +441,7 @@ export function readEnsure(value: unknown): ComputerOperation<DesiredComputer> {
 }
 
 /** A program and its arguments. There is no shell in between unless the caller names one. */
-const words: Reader<string[]> = (value, at) => {
+export const commandWords: Reader<string[]> = (value, at) => {
   const read = listOf(text(/^[^\0]{0,8192}$/u), 128, 1)(value, at);
   if (read[0]!.trim() === "") bad(`${at}[0] names no program`);
   if (!read.every(wellFormed)) bad(`${at} is not proper text`);
@@ -454,7 +462,7 @@ export const workspacePath: Reader<string> = (value, at) => {
 
 const commandInput = objectOf({
   command_id: commandId,
-  words,
+  words: commandWords,
   folder: workspacePath,
   time_limit_seconds: whole(1, COMPUTER_LIMITS.commandSecondsMost),
   /** Who asked, as SPAWN names them. The host only writes it in its journal. */
@@ -524,6 +532,45 @@ export function readPlacedSave(value: unknown): { operation: ComputerOperation<S
   if (place === null || place.put_address === null) return bad("request.place doesn't say where the copy goes");
   return { operation: readSave(operation), place };
 }
+/** What an owner picks for others to start with: files, and folders with all that is in them. */
+const packInput = objectOf({ publication_id: publicationId, paths: noDuplicates(listOf(workspacePath, COMPUTER_LIMITS.picks, 1)) });
+export type PackInput = ReturnType<typeof packInput>;
+export function readPlacedPack(value: unknown): { operation: ComputerOperation<PackInput>; place: CopyPlace } {
+  const { operation, place } = placed(value, "request");
+  if (place === null || place.put_address === null) return bad("request.place doesn't say where the files go");
+  return { operation: readOperation("pack_files", packInput, operation), place };
+}
+/** What a file is, in a word that its owner knows. `other` is no text, and nobody looked into it. */
+export const FILE_KINDS = ["code", "words", "settings", "data", "log", "media", "other"] as const;
+/** What its owner should look at before it is for everybody. None of it is surely a key. */
+export const LOOK_AT = ["unread", "random", "words_in_a_row", "email", "home_folder"] as const;
+/** A file as it was packed. `searched` is false for one that isn't text, in which a key can't be found. */
+export const packedFile = objectOf({ path: workspacePath, bytes: whole(0, COMPUTER_LIMITS.pickedBytes), sha256: digest, program: flag, searched: flag, kind: oneOf(FILE_KINDS) });
+export type PackedFile = ReturnType<typeof packedFile>;
+const packView = objectOf({
+  schema: exactly(COMPUTER_SCHEMA), op_id: operationId, state: oneOf(["running", "done", "failed"]),
+  /** Exactly what is in it, in the order of their names. */
+  files: listOf(packedFile, COMPUTER_LIMITS.pickedFiles),
+  /** Things in picked folders that are never packed, the first hundred by name. */
+  left_out: listOf(objectOf({ path: workspacePath, why: oneOf(["link", "history", "spawn", "no_file", "hidden"]) }), 100), left_out_count: whole(0, Number.MAX_SAFE_INTEGER),
+  /** Packed files that hold something to look at first, the first hundred by name. For the owner alone. */
+  look_at: listOf(objectOf({ path: workspacePath, holds: noDuplicates(listOf(oneOf(LOOK_AT), LOOK_AT.length)) }), 100), look_at_count: whole(0, COMPUTER_LIMITS.pickedFiles),
+  /** Files with what looks like a key. What it is isn't said, since that would pass it on. */
+  found: listOf(objectOf({ path: workspacePath, what: oneOf(["key", "file_for_keys"]) }), 100),
+  /** The digest of the packed and encrypted files, as they are kept. */
+  digest: orNull(digest), problem: orNull(problem),
+});
+export type PackView = ReturnType<typeof packView>;
+export function readPackView(value: unknown): PackView {
+  const read = packView(value, "pack");
+  if ((read.state === "done") !== (read.digest !== null)) bad("pack: its digest goes with done");
+  if ((read.state === "failed") !== (read.problem !== null)) bad("pack.problem goes with failed");
+  if (read.found.length > 0 && read.state === "done") bad("pack: something was found in it");
+  const packed = new Set(read.files.map((file) => file.path));
+  if (read.look_at.length > read.look_at_count || read.look_at.some((one) => !packed.has(one.path))) bad("pack.look_at: only files that were packed");
+  return read;
+}
+
 const artifactInput = objectOf({
   direction: oneOf(["in", "out"]),
   path: workspacePath,
@@ -724,6 +771,26 @@ export function readHealth(value: unknown): HostHealth {
   if (read.memory_free_bytes > read.memory_bytes || read.pool_used_bytes > read.pool_bytes) bad("health: more used than there is");
   return read;
 }
+
+/** What a host does to a computer. Each of these is timed from the moment that SPAWN asked. */
+export const COMPUTER_WORK = ["make", "make_with_files", "wake", "start", "restart", "new_rules", "sleep", "stop", "save", "store", "remove"] as const;
+export type ComputerWork = (typeof COMPUTER_WORK)[number];
+const short = text(/^[A-Za-z][A-Za-z0-9_]{0,59}$/);
+const measures = objectOf({
+  schema: exactly(COMPUTER_SCHEMA), server: serverId, at: time,
+  /** Everything that is counted here is counted from this moment on, when the host started. */
+  since: time,
+  computers: listOf(objectOf({ seen: oneOf(SEEN_STATES), count: whole(1, 1_000_000) }), SEEN_STATES.length),
+  /** Of the last thousand of each that ended well: the median, and what one in a hundred took longer than. */
+  times: listOf(objectOf({ what: oneOf(COMPUTER_WORK), done: counter, not_done: counter, median_ms: orNull(counter), slowest_ms: orNull(counter) }), COMPUTER_WORK.length),
+  /** How often something happened that shouldn't happen often, by its name in the host's log. */
+  events: listOf(objectOf({ name: short, count: counter, last_at: time }), 100),
+  /** Null when it doesn't answer. */
+  gateway: orNull(objectOf({ open: counter, leased: counter, running_out: counter, connections: counter, refused: listOf(objectOf({ code: short, count: counter }), 50) })),
+});
+/** Numbers and names from fixed lists. No room, command, file, site or key is ever in it. */
+export type HostMeasures = ReturnType<typeof measures>;
+export const readMeasures = (value: unknown): HostMeasures => measures(value, "measures");
 
 /* ----------------------------------------------------------------- names -- */
 

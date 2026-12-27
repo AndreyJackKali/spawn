@@ -1,10 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readPlacedEnsure, readPlacedSave, readFileRemove, readFileWrite, readLeases, workspacePath } from "./contract.ts";
+import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readPlacedEnsure, readPlacedPack, readPlacedSave, readFileRemove, readFileWrite, readLeases, workspacePath } from "./contract.ts";
 import type { RoomAgent } from "./agent.ts";
 import type { Files } from "./files.ts";
 import type { Commands } from "./commands.ts";
 import type { ComputerHost } from "./host.ts";
+import type { Measures } from "./measures.ts";
+import type { Packs } from "./packs.ts";
 import { bodyDigest, verifyRequest, type SigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 
 export interface Call {
@@ -158,6 +160,36 @@ export function fileRoutes(files: Files): Route[] {
         files.copied(parts[0]!, op);
         await files.wait(op, ms);
         return files.copied(parts[0]!, op);
+      },
+    },
+  ];
+}
+
+export function measureRoutes(host: ComputerHost, measures: Measures): Route[] {
+  return [{ method: "GET", path: /^\/v1\/measures$/, handle: ({ query }) => (only(query), measures.view(host)) }];
+}
+
+export function packRoutes(packs: Packs): Route[] {
+  return [
+    {
+      method: "POST", path: new RegExp(`^/v1/computers/${ID}/packs$`), most: 512 * 1024,
+      async handle({ parts, query, body }) {
+        only(query, "wait");
+        const { operation, place } = readPlacedPack(body), ms = count(query, "wait", COMPUTER_LIMITS.callWaitSeconds) * 1000;
+        if (operation.computer_id !== parts[0]) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the path names another computer");
+        packs.start(operation, place);
+        await packs.wait(operation.op_id, ms);
+        return packs.read(parts[0]!, operation.op_id);
+      },
+    },
+    {
+      method: "GET", path: new RegExp(`^/v1/computers/${ID}/packs/(op_[A-Za-z0-9]{1,80})$`),
+      async handle({ parts, query }) {
+        only(query, "wait");
+        const op = operationId(parts[1]!, "operation"), ms = count(query, "wait", COMPUTER_LIMITS.callWaitSeconds) * 1000;
+        packs.read(parts[0]!, op);
+        await packs.wait(op, ms);
+        return packs.read(parts[0]!, op);
       },
     },
   ];

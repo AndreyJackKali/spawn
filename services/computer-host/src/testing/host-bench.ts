@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPUTER_LIMITS, makeOperation, type ComputerLeases, type ComputerOperation, type CopyPlace, type DesiredComputer, type SaveInput } from "../contract.ts";
-import { ComputerHost } from "../host.ts";
+import { ComputerHost, type HostOptions } from "../host.ts";
 import { Journal } from "../journal.ts";
 import type { Opening } from "../../../computer-gateway/src/book.ts";
 import type { CopiesPort, HostPorts } from "../ports.ts";
@@ -41,6 +41,7 @@ export class PortsBench implements HostPorts {
       return { closed: [...before.keys()].filter((computer) => !this.open.has(computer)).length };
     },
     lease: async (message: ComputerLeases) => { this.leased.push(...message.leases); return message.leases.map(({ computer_id }) => ({ computer_id, state: "taken" as const })); },
+    state: async () => ({ open: this.open.size, leased: this.leased.length, running_out: 0, connections: 0, refused: [] }),
   };
   leased: ComputerLeases["leases"] = [];
   agent = {
@@ -53,6 +54,7 @@ export class PortsBench implements HostPorts {
   copies: CopiesPort = {
     take: async (_target, id, _place, { hold, begin }) => { this.step(); this.said.push(`${hold ? "hold and save" : "save"} ${id.slice(0, 7)}`); begin(); this.step(); return { digest: `sha256:${createHash("sha256").update(id).digest("hex")}` }; },
     putBack: async (target, copy) => { this.step(); this.said.push(`restore ${copy.id.slice(0, 7)}`); await this.fill?.(target); this.step(); },
+    store: async (id) => { this.step(); this.said.push(`store ${id.slice(0, 7)}`); return { digest: `sha256:${createHash("sha256").update(id).digest("hex")}` }; },
     release: async () => { this.step(); this.said.push("release"); this.step(); },
   };
   fill: ((target: Target) => Promise<void>) | null = null;
@@ -70,6 +72,7 @@ export class HostBench {
   server = new MemoryServer({ memoryBytes: 32 * 1024 ** 3, now: () => this.ms });
   ports = new PortsBench();
   logged: string[] = [];
+  onLog: NonNullable<HostOptions["log"]> = () => {};
   host!: ComputerHost;
   /** Counts every write, change and call to a port, and dies at one of them. */
   steps = 0;
@@ -89,7 +92,7 @@ export class HostBench {
     this.ports.step = step;
     this.server.between = step;
     // Time goes on with every look at the clock, so that a wait for the next try ends.
-    this.host = new ComputerHost(journal, this.make(this.server), this.ports, { server: "srv_one", now: () => (this.ms += 1), log: (event) => this.logged.push(event) });
+    this.host = new ComputerHost(journal, this.make(this.server), this.ports, { server: "srv_one", now: () => (this.ms += 1), log: (event, about) => { this.logged.push(event); this.onLog(event, about); } });
     this.wire(this.host, this);
   }
   /** The process died at some step. A new one starts on the same files. */

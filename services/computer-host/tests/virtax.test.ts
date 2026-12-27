@@ -299,7 +299,7 @@ test("what virtax keeps back of its pool isn't there for computers, so they all 
   assert.deepEqual([pool_bytes, pool_used_bytes], [45 * GIB, 8 * GIB]);
   const computers: ComputerLoad[] = [], one = (at: number): ComputerLoad => ({
     computer_id: `cmp_${String(at).padStart(20, "0")}`, owner: `owner_${at}`, size: "small", server: null, wanted: "awake", seen: "none", powered: true, holds_memory: false, waits_ms: 1, seen_ms: 0, last_used_ms: 0,
-    commands_running: 1, stay_awake_until_ms: null, unsaved: false, giving_way: false,
+    commands_running: 1, stay_awake_until_ms: null, unsaved: false, saved_ms: null, saving: false, tried_ms: null, busy: false, giving_way: false,
   });
   for (let round = 0; round < 40; round++) {
     // Each that got in wrote a GiB by the time that the next one asks.

@@ -123,9 +123,11 @@ export class Book {
     this.timers.set(computer, timer);
   }
 
-  state(): { open: number; leased: number; running_out: number; connections: number } {
+  /** How often each kind of request was refused since the start. Only counts: who and where to stay out of it. */
+  readonly refused = new Map<string, number>();
+  state(): { open: number; leased: number; running_out: number; connections: number; refused: { code: string; count: number }[] } {
     const now = this.steady(), left = [...this.openings.keys()].map((computer) => (this.leases.get(computer)?.until ?? 0) - now);
-    return { open: this.openings.size, leased: left.filter((ms) => ms > 0).length, running_out: left.filter((ms) => ms < 60_000).length, connections: [...this.held.values()].reduce((sum, all) => sum + all.size, 0) };
+    return { open: this.openings.size, leased: left.filter((ms) => ms > 0).length, running_out: left.filter((ms) => ms < 60_000).length, connections: [...this.held.values()].reduce((sum, all) => sum + all.size, 0), refused: [...this.refused].map(([code, count]) => ({ code, count })) };
   }
   end(): void { for (const timer of this.timers.values()) clearTimeout(timer); this.openings.clear(); for (const computer of [...this.held.keys()]) this.review(computer); for (const timer of this.timers.values()) clearTimeout(timer); }
 }

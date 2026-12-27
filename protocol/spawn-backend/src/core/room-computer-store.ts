@@ -2,7 +2,7 @@ import {
   COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, canonical, computerRules, faultProblem, flag, isRefusalCode, isSettled, listOf, makeOperation, objectOf, oneOf, operationIdFor, readComputerRecord,
   readEnsure, readReport, readSave, savedCopyIdFor, savedCopyPin, seenCanBecome, siteName, toolsetPin,
   type ComputerOperation, type ComputerProblem, type ComputerRecord, type ComputerReport, type ComputerRules, type ComputerSize, type DesiredComputer,
-  type PublicationPin, type SaveInput, type SavedCopyPin, type SeenState, type ToolsetPin,
+  type PublicationPin, type SaveInput, type SavedCopyPin, type SeenState, type ToolsetPin, type WantedState,
 } from "./room-computer.ts";
 import type { ComputerLoad } from "./room-computer-scheduler.ts";
 
@@ -118,11 +118,26 @@ interface OpRow {
   problem: string | null;
 }
 
+/** Of one computer, without anything that its room wrote. */
+export interface ComputerFacts {
+  room_id: string; computer_id: string; server: string | null; size: ComputerSize; wanted: WantedState; seen: SeenState; seen_ms: number;
+  /** When its server last spoke of it. */
+  heard_ms: number;
+  /** It is awake, and nothing gets out of it. */
+  shut: boolean;
+  /** Files changed that no saved copy has. */
+  unsaved: boolean;
+  saved_copy: SavedCopyPin | null;
+  problem: string | null;
+  /** Something is on its way to it. */
+  busy: boolean;
+}
+
 /** Something to send. A `copy` needs a place beside it (`CopyPlace`): one-use
  * addresses and the key of that copy, which the caller makes anew each time.
  * They are never part of the records. */
 export type DueOperation =
-  | { kind: "ensure"; server: string; operation: ComputerOperation<DesiredComputer>; /** The one that the workspace is put back from. */ copy: string | null }
+  | { kind: "ensure"; server: string; operation: ComputerOperation<DesiredComputer>; /** What the workspace is filled from: a saved copy, or a published version by its `pub_` name. */ copy: string | null }
   | { kind: "save"; server: string; operation: ComputerOperation<SaveInput>; /** The one that is taken. */ copy: string };
 
 export type ObserveResult =
@@ -153,6 +168,7 @@ export class RoomComputerStore {
     // The saved copies that SPAWN gave a place for. A host's word about any other is not taken.
     port.sql.exec("CREATE TABLE IF NOT EXISTS room_computer_copies_v1(saved_copy_id TEXT PRIMARY KEY, computer_id TEXT NOT NULL, generation INTEGER NOT NULL)");
     port.sql.exec(`CREATE INDEX IF NOT EXISTS room_computer_operations_open_v1 ON room_computer_operations_v1(computer_id,seq) WHERE ${OPEN}`);
+    port.sql.exec("CREATE INDEX IF NOT EXISTS room_computer_operations_saves_v1 ON room_computer_operations_v1(ended_ms) WHERE kind='save'");
   }
 
   /* ---------------------------------------------------------- reading -- */
@@ -181,8 +197,10 @@ export class RoomComputerStore {
 
   /** What the scheduler has to know of every computer. Who owns a room is the caller's to add. */
   loads(): (Omit<ComputerLoad, "owner"> & { room_id: string })[] {
-    const open = new Map<string, { wakes: boolean; yields: boolean; stores: boolean }>();
-    for (const op of this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE ${OPEN}`)) {
+    const open = new Map<string, { wakes: boolean; yields: boolean; stores: boolean }>(), under = this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE ${OPEN}`);
+    const waitedFor = new Set(under.map((op) => op.after_op)), saving = new Set(under.filter((op) => op.kind === "save" && !waitedFor.has(op.op_id)).map((op) => op.computer_id));
+    const tried = new Map(this.all<{ computer_id: string; ms: number }>("SELECT computer_id, max(ended_ms) AS ms FROM room_computer_operations_v1 WHERE kind='save' AND ended_ms>? GROUP BY computer_id", this.port.now() - 86_400_000).map(({ computer_id, ms }) => [computer_id, ms]));
+    for (const op of under) {
       const before = open.get(op.computer_id);
       open.set(op.computer_id, { wakes: wakes(op) || (before?.wakes ?? false), yields: isForOthers(op) || (before?.yields ?? false), stores: isStore(op) || (before?.stores ?? false) });
     }
@@ -192,7 +210,25 @@ export class RoomComputerStore {
       const waits = !holds && record.seen !== "unknown" && (ops !== undefined || (record.server === null && record.seen !== "failed"));
       return {
         room_id: record.room_id, computer_id: row.computer_id, size: record.size, server: record.server, wanted: ops?.stores && record.wanted !== "awake" ? "stored" : ops?.yields && record.wanted === "awake" ? "asleep" : record.wanted, seen: record.seen, powered: row.powered, holds_memory: holds, waits_ms: waits ? row.waits_ms : null,
-        seen_ms: Date.parse(record.seen_at), last_used_ms: record.last_used_at === null ? null : Date.parse(record.last_used_at), commands_running: row.commands, stay_awake_until_ms: row.stay_until_ms, unsaved: isDirty(row), giving_way: row.giving_way,
+        seen_ms: Date.parse(record.seen_at), last_used_ms: record.last_used_at === null ? null : Date.parse(record.last_used_at), commands_running: row.commands, stay_awake_until_ms: row.stay_until_ms, unsaved: isDirty(row), saved_ms: record.saved_copy === null ? null : Date.parse(record.saved_copy.taken_at), saving: saving.has(row.computer_id), tried_ms: tried.get(row.computer_id) ?? null, busy: ops !== undefined, giving_way: row.giving_way,
+      };
+    });
+  }
+  /** Saved copies that the records still point at. These must not be deleted, however old they are. */
+  copiesInUse(roomId: string): Set<string> {
+    const row = this.forRoom(roomId), used = new Set<string>();
+    for (const one of row === null ? [] : [row, ...(row.undo === null ? [] : [parseRow(row.undo.row)])]) for (const copy of [one.record.saved_copy, one.workspace.saved_copy, one.highest.workspace.saved_copy]) if (copy) used.add(copy.id);
+    if (row) for (const { act } of this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE computer_id=? AND ${OPEN}`, row.computer_id)) { const wish = JSON.parse(act) as ComputerAct; if (wish.act === "restore") used.add(wish.saved_copy.id); }
+    return used;
+  }
+  /** What a watch and a meter have to know of every computer, and of those named that are gone by now. */
+  facts(also: readonly string[] = []): ComputerFacts[] {
+    const query = "SELECT body FROM room_computers_v1", gone = also.flatMap((computer) => this.all<{ body: string }>(`${query} WHERE computer_id=? AND seen='removed'`, computer));
+    return [...this.all<{ body: string }>(`${query} WHERE seen<>'removed' ORDER BY computer_id`), ...gone].map(({ body }) => {
+      const row = parseRow(body), { record } = row;
+      return {
+        room_id: record.room_id, computer_id: row.computer_id, server: record.server, size: record.size, wanted: record.wanted, seen: record.seen, seen_ms: Date.parse(record.seen_at), heard_ms: row.heard_ms,
+        shut: record.seen === "awake" && (row.opened_lease ?? 0) === 0, unsaved: isDirty(row), saved_copy: record.saved_copy, problem: record.problem?.code ?? null, busy: this.openCount(row.computer_id) > 0,
       };
     });
   }
@@ -540,7 +576,7 @@ export class RoomComputerStore {
     }
     this.port.sql.exec("UPDATE room_computer_operations_v1 SET state='sent',wire=?,attempts=attempts+1,due_ms=? WHERE op_id=?", JSON.stringify(wire), now + retryAfter(op.attempts), op.op_id);
     const { input } = wire as ComputerOperation<DesiredComputer>;
-    return { kind: "ensure", server: row.record.server!, operation: wire as ComputerOperation<DesiredComputer>, copy: input.wanted === "awake" ? input.workspace.saved_copy?.id ?? null : null };
+    return { kind: "ensure", server: row.record.server!, operation: wire as ComputerOperation<DesiredComputer>, copy: input.wanted === "awake" ? input.workspace.saved_copy?.id ?? input.cloned_from?.id ?? null : null };
   }
 
   private forRest(row: ComputerRow): boolean { return row.resting && row.record.wanted === "asleep"; }
@@ -764,6 +800,10 @@ export class RoomComputerStore {
       this.save(row);
       return row.stay_until_ms === null ? null : iso(row.stay_until_ms);
     });
+  }
+  staysAwakeUntil(roomId: string): string | null {
+    const until = this.forRoom(roomId)?.stay_until_ms ?? null;
+    return until === null || until <= this.port.now() ? null : iso(until);
   }
   /** These computers finish the commands that run and take no new ones, until a later call leaves them out. */
   giveWay(computers: ReadonlySet<string>): void {

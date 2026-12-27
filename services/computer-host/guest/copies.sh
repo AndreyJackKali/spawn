@@ -2,7 +2,9 @@
 # as it does with the room agent. What it reads and writes is the workspace alone.
 #
 #   save <folder>      Writes the folder as a tar archive to its output
-#   restore <folder>   Empties the folder and unpacks the archive from its input
+#   restore <folder> [<user>]
+#                      Empties the folder and unpacks the archive from its input.
+#                      With a user, all of it belongs to that one afterwards
 #   hold               Holds every program of the calling user still
 #   release            Lets them go on
 #
@@ -31,6 +33,8 @@ case $action in
     # What an earlier try left.
     find . -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf -- {} + || exit 3
     tar --extract --file=- --blocking-factor=512 --numeric-owner --same-owner --preserve-permissions --delay-directory-restore || exit 4
+    # Published files belong to whoever starts with them.
+    if [ -n "${3:-}" ]; then find . -xdev ! -name lost+found -exec chown -h "$3:$3" -- {} + || exit 6; fi
     sync -f . || exit 5
     ;;
   hold)

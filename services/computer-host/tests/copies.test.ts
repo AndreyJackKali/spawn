@@ -3,15 +3,17 @@ import { execFileSync, spawn, type ChildProcessByStdio } from "node:child_proces
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync, closeSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import test, { type TestContext } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { Copies, WINDOW, seal, unseal } from "../src/copies.ts";
 import type { CopyPlace } from "../src/contract.ts";
 import { BrokenCopy } from "../src/ports.ts";
 import { ProviderError, isFault, type CommandEnd, type ComputerProvider, type Pipe, type PipeSpec, type Target } from "../src/provider.ts";
 import { MemoryProvider, MemoryServer } from "../src/providers/memory.ts";
 import { HostBench, TOOLSET, newId } from "../src/testing/host-bench.ts";
+import { END, after, before } from "../src/tar.ts";
 import type { Transfer } from "../src/transfer.ts";
 
 const KEY = randomBytes(32).toString("base64url"), ID = newId("sav"), MIB = 1024 * 1024;
@@ -178,6 +180,17 @@ test("few copies at a time, and one that was stopped leaves its place to the nex
   await Promise.all(targets.map((target) => copies.take(target, newId("sav"), place(), options())));
 });
 
+test("what somebody waits for goes before copies that nothing waits for, in the order it was asked for", async (t) => {
+  const { store, copies, make } = await machine(t), targets = await Promise.all(Array.from({ length: 7 }, () => make(newId("cmp")))), order: string[] = [], gate = Promise.withResolvers<void>();
+  store.onPut = () => gate.promise;
+  const names = ["plain 1", "plain 2", "plain 3", "held 1", "plain 4", "held 2"], began = names.map((name, at) => copies.take(targets[at]!, newId("sav"), place(), options({ hold: name.startsWith("held"), begin: () => { order.push(name); } })));
+  while (store.puts < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  gate.resolve(); await Promise.all(began);
+  assert.deepEqual(order.slice(0, 2).sort(), ["plain 1", "plain 2"]);
+  assert.deepEqual(new Set(order.slice(2, 4)), new Set(["held 1", "held 2"]), order.join());
+  assert.equal(order.length, 6);
+});
+
 test("one that hangs ends as soon as it is stopped", async (t) => {
   const { provider, store, copies, make } = await machine(t), one = await make(newId("cmp")), stop = new AbortController();
   store.give = () => { stop.abort(); return Buffer.alloc(0); };
@@ -212,7 +225,7 @@ function here(workspace: string) {
   const provider = {
     async pipe(_target: Target, { words }: PipeSpec): Promise<Pipe> {
       assert.ok(words[4] === "save" || words[4] === "restore", String(words[4]));
-      const child: ChildProcessByStdio<Writable, Readable, null> = spawn("sh", [...words.slice(1, -1), workspace] as string[], { stdio: ["pipe", "pipe", "ignore"] }), queue: Buffer[] = [];
+      const child: ChildProcessByStdio<Writable, Readable, null> = spawn("sh", words.slice(1).map((word) => (word === "/workspace" ? workspace : word)) as string[], { stdio: ["pipe", "pipe", "ignore"] }), queue: Buffer[] = [];
       let wake = () => {}, over = false;
       child.stdin.on("error", () => {});
       child.stdout.on("data", (part: Buffer) => { queue.push(part); state.waiting += part.byteLength; state.most = Math.max(state.most, state.waiting); wake(); }).on("end", () => { over = true; wake(); });
@@ -266,6 +279,37 @@ test("a large workspace never piles up in the host, however slow the line is", r
   await copies.take(target, ID, place(), options());
   assert.ok(store.kept!.byteLength > 50 * MIB);
   assert.ok(state.most <= 3 * WINDOW, `${state.most} bytes were waiting`);
+});
+
+test("what the host packs itself, a real tar unpacks", real, async (t) => {
+  const store = new Store(), to = folder(t), spool = { folder: join(folder(t), "spool") }, id = `pub_${"1".repeat(24)}`;
+  const letters = "ü".repeat(40), files: [string, boolean, Buffer][] = [["a", false, Buffer.alloc(0)], ["-rf *", false, Buffer.from("a name")], ["line\nbreak", false, randomBytes(512)], ["run.sh", true, Buffer.from("#!/bin/sh\n")], [`${"n".repeat(97)}`, false, Buffer.from("just fits")], [`${"m".repeat(98)}`, false, Buffer.from("just doesn't")], [`${letters}/${letters}/${"deep/".repeat(30)}end`, false, randomBytes(3 * MIB + 5)]];
+  async function* archive() {
+    const folders = new Set<string>();
+    for (const [path, program, content] of files) {
+      const parts = path.split("/").slice(0, -1);
+      for (const [at] of parts.entries()) { const up = parts.slice(0, at + 1).join("/"); if (!folders.has(up)) { folders.add(up); yield before({ path: up, folder: true, program: false, bytes: 0 }, 946_684_800); } }
+      yield before({ path, folder: false, program, bytes: content.byteLength }, 946_684_800); yield content; yield after(content.byteLength);
+    }
+    yield END;
+  }
+  const { digest } = await new Copies(here(to).provider, store, spool).store(id, archive(), place(), never());
+  assert.equal(digest, sha(store.kept!));
+  const plain = gunzipSync(await all(unseal(pieces(store.kept!, 7919), place().key, id)));
+  // Its owner is the room's user by number. Nothing says whose files they were.
+  const listed = execFileSync("tar", ["--list", "--verbose", "--numeric-owner", "--file=-"], { input: plain, stdio: ["pipe", "pipe", "pipe"] }).toString().trim().split("\n");
+  assert.ok(listed.length > files.length && listed.every((line) => /^[-d]rw[-x]r-[-x]r-[-x] 1000\/1000 /.test(line)), listed.join("\n"));
+  if (process.getuid!() === 0) {
+    writeFileSync(join(to, "left"), "x");
+    await new Copies(here(to).provider, store, spool).putBack(target, { id, digest }, place(), never(), "4321");
+  } else execFileSync("tar", ["--extract", "--no-same-owner", "--preserve-permissions", "--file=-", "-C", to], { input: plain });
+  const names = readdirSync(to, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => relative(to, join(entry.parentPath, entry.name)));
+  assert.deepEqual(names.sort(), files.map(([path]) => path).sort());
+  for (const [path, program, content] of files) {
+    const about = lstatSync(join(to, path));
+    assert.ok(readFileSync(join(to, path)).equals(content), path);
+    assert.deepEqual([about.mode & 0o7777, about.mtimeMs, process.getuid!() === 0 ? about.uid : 4321], [program ? 0o755 : 0o644, 946_684_800_000, 4321]);
+  }
 });
 
 test("files that change while they are read don't stop a copy", real, async (t) => {

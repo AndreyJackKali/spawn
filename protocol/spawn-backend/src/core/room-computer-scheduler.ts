@@ -53,6 +53,14 @@ export interface ComputerLoad {
   stay_awake_until_ms: number | null;
   /** Files changed that no saved copy has. */
   unsaved: boolean;
+  /** When the last saved copy was taken. */
+  saved_ms: number | null;
+  /** A copy is being taken that nothing waits for. */
+  saving: boolean;
+  /** When the last try to take a copy ended. */
+  tried_ms: number | null;
+  /** Something is on its way to it. */
+  busy: boolean;
   /** An earlier plan told it to give way. It stays the one until nobody needs its place. */
   giving_way: boolean;
 }
@@ -79,6 +87,8 @@ export interface Plan {
   /** They finish the commands that run, take no new ones, and then go to sleep, because others waited long enough. */
   give_way: string[];
   store: { computer_id: string; why: "unused" | "space" | "emptying" }[];
+  /** Awake for long with changes that no saved copy has. They stay awake and in use. Few at a time on each server. */
+  save: string[];
   /** For a person. */
   alerts: { server: string; why: "pool" | "silent" }[];
 }
@@ -102,7 +112,7 @@ interface Room { server: ServerLoad; memory: number; pool: number; /** What is o
 
 export function plan(now: number, computers: readonly ComputerLoad[], servers: readonly ServerLoad[], given: { rules?: Schedule; awakePerOwner?: (owner: string) => number } = {}): Plan {
   const rules = given.rules ?? SCHEDULE, limit = given.awakePerOwner ?? (() => COMPUTER_LIMITS.awakePerOwner);
-  const out: Plan = { wake: [], place: [], wait: [], sleep: [], give_way: [], store: [], alerts: [] };
+  const out: Plan = { wake: [], place: [], wait: [], sleep: [], give_way: [], store: [], save: [], alerts: [] };
   const sleeping = new Set<string>(), rooms = new Map<string, Room>(), awake = new Map<string, number>(), here = new Map<string, ComputerLoad[]>();
 
   /* what every server has */
@@ -209,6 +219,17 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
   }
   out.give_way = [...giveWay];
 
+  /* so that a lost server costs no more than this */
+  for (const [name, all] of here) {
+    if (!rooms.get(name)?.server.answers) continue;
+    // A host takes few at a time. Whoever was asked for last comes last, so that those that fail keep nobody else from a copy.
+    const lastAsked = (one: ComputerLoad) => Math.max(one.saved_ms ?? 0, one.seen_ms, one.tried_ms ?? 0);
+    const old = all.filter((one) => one.seen === "awake" && one.wanted === "awake" && !one.busy && one.unsaved && !sleeping.has(one.computer_id)
+      && now - Math.max(one.saved_ms ?? 0, one.seen_ms) >= COMPUTER_LIMITS.saveEverySeconds * 1000 && now - (one.tried_ms ?? 0) >= SAVE_AGAIN_MS);
+    old.sort((a, b) => lastAsked(a) - lastAsked(b) || (a.computer_id < b.computer_id ? -1 : 1));
+    out.save.push(...old.slice(0, Math.max(0, COMPUTER_LIMITS.savesAtOnce - all.filter((one) => one.saving).length)).map((one) => one.computer_id));
+  }
+
   /* what nobody used for long, and what takes space */
   const storable = (one: ComputerLoad) => one.server !== null && (one.seen === "asleep" || one.seen === "off") && !one.holds_memory && one.waits_ms === null && !one.unsaved && one.wanted !== "stored" && one.wanted !== "removed";
   const movable = (one: ComputerLoad) => storable({ ...one, waits_ms: null, seen: one.seen === "waiting" ? "asleep" : one.seen });
@@ -230,6 +251,21 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
   return out;
 }
 
+/** One that couldn't be taken isn't asked for again before this. */
+const SAVE_AGAIN_MS = 10 * 60_000;
+const DAY_MS = 86_400_000, WEEK_MS = 7 * DAY_MS;
+/** Weeks begin on Monday. The first day that a computer counts was a Thursday. */
+const weekOf = (ms: number) => Math.floor((ms + 3 * DAY_MS) / WEEK_MS);
+/** Which saved copies of one computer nobody needs any more: all but the last three, and the first of each
+ * calendar week for four weeks. The first one stays the first however often this is asked, so it does get old. `named` are those that the records still point at (`RoomComputerStore.copiesInUse`). A copy of
+ * the last day always stays, because the records may not have heard of it yet. */
+export function copiesToDrop(copies: readonly { id: string; taken_ms: number }[], named: ReadonlySet<string>, now: number): string[] {
+  const sorted = [...copies].sort((a, b) => b.taken_ms - a.taken_ms || (a.id < b.id ? -1 : 1)), keep = new Set(sorted.slice(0, 3).map((copy) => copy.id));
+  const firsts = new Map(sorted.map((copy) => [weekOf(copy.taken_ms), copy]));
+  for (const { id, taken_ms } of firsts.values()) if (now - taken_ms <= 4 * WEEK_MS) keep.add(id);
+  return sorted.filter((copy) => !keep.has(copy.id) && !named.has(copy.id) && now - copy.taken_ms > DAY_MS).map((copy) => copy.id);
+}
+
 /** One round: a plan from the records as they are, written down in them, and the operations to send.
  * Without it (`RoomComputerStore.take` alone) nothing would keep a server from being overfilled. */
 export function schedule(store: RoomComputerStore, now: number, servers: readonly ServerLoad[], given: {
@@ -244,6 +280,7 @@ export function schedule(store: RoomComputerStore, now: number, servers: readonl
   store.giveWay(new Set(made.give_way));
   for (const { computer_id: id, why } of made.sleep) ask(id, { act: "rest", for_others: why !== "idle" });
   for (const { computer_id: id } of made.store) ask(id, { act: "store" });
+  for (const id of made.save) ask(id, { act: "save" });
   for (const { computer_id: id, server } of made.place) attempt(() => store.place(rooms.get(id)!, server));
   for (const { computer_id: id } of made.wait) attempt(() => store.wait(rooms.get(id)!));
   const letIn = new Set(made.wake);

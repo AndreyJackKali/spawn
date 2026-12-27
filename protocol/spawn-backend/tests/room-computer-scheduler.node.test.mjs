@@ -138,6 +138,9 @@ test("a server that is to be empty finishes what runs, stores what is there, and
   // Its changes can only be read while it runs, and it runs where its disk is.
   assert.deepEqual([found.wake, found.wait], [[dirtyWaits.computer_id], []]);
   assert.deepEqual(plan(NOW, [fresh()], [going]).place, []);
+  // Until its commands end, it gets its hourly copy like any other. One that goes to sleep is read then anyway.
+  const old = { unsaved: true, seen_ms: NOW - 2 * HOUR, saved_ms: NOW - 2 * HOUR }, runs = computer({ ...old, commands_running: 1 }), ends = computer(old);
+  assert.deepEqual([plan(NOW, [runs, ends], [going]).save, plan(NOW, [runs, ends], [{ ...going, emptying: false }]).save.length], [[runs.computer_id], 2]);
   // A few at a time, and none on a server that doesn't answer.
   const all = many(9, (index) => asleep({ wanted: index < 3 ? "stored" : "asleep" }));
   assert.equal(plan(NOW, all, [going]).store.length, SCHEDULE.storeAtOnce - 3);

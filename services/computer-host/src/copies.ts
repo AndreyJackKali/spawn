@@ -31,22 +31,41 @@ export class Copies implements CopiesPort {
   private quietMs: number;
   private unpackedMost: number;
   private free: number = COMPUTER_LIMITS.savesAtOnce;
-  private waiting: (() => void)[] = [];
+  private waiting: { go: () => void; first: boolean }[] = [];
   /** `folder` is on the server's own disk. Only encrypted copies pass through it, and none has a name there. */
   constructor(provider: ComputerProvider, transfer: Transfer, options: { folder: string; quietMs?: number; unpackedMost?: number }) {
     this.provider = provider; this.transfer = transfer; this.folder = options.folder; this.quietMs = options.quietMs ?? QUIET_MS; this.unpackedMost = options.unpackedMost ?? UNPACKED_MOST;
   }
 
   async take(target: Target, id: string, place: CopyPlace, options: { hold: boolean; signal: AbortSignal; begin: () => void }): Promise<{ digest: string }> {
-    return this.turn(options.signal, async (signal) => {
+    // Something waits for a copy that holds programs, so that one goes first.
+    return this.keep(place, options.signal, options.hold, async (file, signal) => {
+      if (options.hold) await this.hold(target);
+      options.begin();
+      return this.pack(target, id, place, file, signal);
+    });
+  }
+
+  /** An archive that the host wrote itself, kept in the same form. */
+  store(id: string, archive: AsyncIterable<Uint8Array>, place: CopyPlace, signal: AbortSignal): Promise<{ digest: string }> {
+    return this.keep(place, signal, false, async (file, signal) => {
+      const packed = pipeline(Readable.from(until(signal, archive), { objectMode: false }), createGzip({ level: 6 }), () => {});
+      const { bytes, result } = measured(seal(packed, place.key, id));
+      let at = 0;
+      for await (const part of bytes) { await file.write(part, 0, part.byteLength, at); at += part.byteLength; }
+      return result();
+    });
+  }
+
+  /** Has it written to a file without a name, sends that, and reads it back. */
+  private keep(place: CopyPlace, given: AbortSignal, first: boolean, write: (file: FileHandle, signal: AbortSignal) => Promise<{ sha256: string; bytes: number }>): Promise<{ digest: string }> {
+    return this.turn(given, first, async (signal) => {
       // An object store wants to know the size first, and nobody does before it is packed.
       await mkdir(this.folder, { recursive: true, mode: 0o700 });
       const path = join(this.folder, `${randomBytes(12).toString("hex")}.copy`), file = await open(path, "wx+", 0o600);
       try {
         await unlink(path);
-        if (options.hold) await this.hold(target);
-        options.begin();
-        const packed = await this.pack(target, id, place, file, signal);
+        const packed = await write(file, signal);
         await this.transfer.put(place.put_address!, contents(file, packed.bytes), packed.bytes, signal);
         const back = measured(until(signal, this.transfer.get(place.get_address, packed.bytes, signal)));
         for await (const _ of back.bytes);
@@ -86,9 +105,9 @@ export class Copies implements CopiesPort {
     } finally { pipe.stop(); }
   }
 
-  async putBack(target: Target, copy: { id: string; digest: string }, place: CopyPlace, signal: AbortSignal): Promise<void> {
-    await this.turn(signal, async (signal) => {
-      const pipe = await this.provider.pipe(target, { words: ["sh", "-c", COPIES, "spawn-copies", "restore", WORKSPACE], user: "root" });
+  async putBack(target: Target, copy: { id: string; digest: string }, place: CopyPlace, signal: AbortSignal, owner?: string): Promise<void> {
+    await this.turn(signal, true, async (signal) => {
+      const pipe = await this.provider.pipe(target, { words: ["sh", "-c", COPIES, "spawn-copies", "restore", WORKSPACE, ...(owner === undefined ? [] : [owner])], user: "root" });
       try {
         const source = measured(until(signal, this.transfer.get(place.get_address, COMPUTER_LIMITS.savedCopyBytes, signal)));
         const files = pipeline(Readable.from(unseal(source.bytes, place.key, copy.id), { objectMode: false }), createGunzip(), () => {});
@@ -123,16 +142,17 @@ export class Copies implements CopiesPort {
   /** What a host that died in between left on the disk. */
   async tidy(): Promise<void> { await rm(this.folder, { recursive: true, force: true }); }
 
-  /** Few at a time, since each keeps a disk and a line busy. */
-  private async turn<T>(given: AbortSignal, act: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  /** Few at a time, since each keeps a disk and a line busy. What somebody waits for goes `first`. */
+  private async turn<T>(given: AbortSignal, first: boolean, act: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const signal = AbortSignal.any([given, AbortSignal.timeout(COMPUTER_LIMITS.saveSeconds * 1000)]);
     if (this.free > 0) this.free--;
     else {
       let mine!: () => void;
       const turn = new Promise<void>((resolve) => { mine = resolve; });
-      this.waiting.push(mine);
+      const place = { go: mine, first };
+      this.waiting.push(place);
       try { await orStopped(signal, turn); } catch (error) {
-        const at = this.waiting.indexOf(mine);
+        const at = this.waiting.indexOf(place);
         // It was given to this one at the same moment.
         if (at >= 0) this.waiting.splice(at, 1); else this.next();
         throw error;
@@ -143,7 +163,7 @@ export class Copies implements CopiesPort {
       throw error;
     } finally { this.next(); }
   }
-  private next(): void { const next = this.waiting.shift(); if (next) next(); else this.free++; }
+  private next(): void { const at = Math.max(0, this.waiting.findIndex((one) => one.first)), [next] = this.waiting.splice(at, 1); if (next) next.go(); else this.free++; }
 }
 
 const NEXT = Buffer.from("\n");

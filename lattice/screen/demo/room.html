@@ -1,0 +1,48 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>A room with a screen</title>
+<style>html,body{margin:0;height:100%;background:#020806;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/three/three.module.js"}}</script>
+<script type="module">
+  // A plain room of its own, to see the screen in.
+  import * as T from "three";
+  import { createRoomScreen } from "/hologram.mjs";
+  import { createFeed } from "/feed.mjs";
+  const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.toneMapping = T.ACESFilmicToneMapping; document.body.append(renderer.domElement);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(50, 1, 0.1, 100); scene.background = new T.Color("#040a0c"); scene.fog = new T.Fog("#040a0c", 9, 24);
+  const box = (w, h, d, x, y, z, color, rough = 0.7) => { const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshStandardMaterial({ color, roughness: rough, metalness: 0.2 })); mesh.position.set(x, y, z); scene.add(mesh); return mesh; };
+  box(12, 0.1, 18, 0, -0.05, 2, "#16211f", 0.35); box(12, 4, 0.2, 0, 2, -4, "#1b2a2c"); box(0.2, 4, 18, -6, 2, 2, "#152022"); box(0.2, 4, 18, 6, 2, 2, "#152022"); box(12, 0.1, 18, 0, 4, 2, "#0c1416");
+  for (const z of [-2, 2, 6]) for (const x of [-5.85, 5.85]) { const lamp = box(0.05, 2.6, 0.08, x, 1.9, z, "#9df5cf"); lamp.material.emissive.set("#46c891"); }
+  box(3.2, 0.72, 0.9, 0, 0.36, -2.2, "#2a3533"); box(0.9, 0.5, 0.9, -3.6, 0.25, 0.4, "#3a2f2a"); box(0.9, 0.5, 0.9, 3.6, 0.25, 0.4, "#3a2f2a");
+  scene.add(new T.HemisphereLight("#d3efe6", "#32443f", 2.6)); for (const [x, z] of [[-3, 0], [3, 0], [0, 5]]) { const light = new T.PointLight("#a5f2d2", 5, 12); light.position.set(x, 2.3, z); scene.add(light); }
+  // What came from the feed, and when, so that a film can show it at its own pace.
+  const came = [], hang = (more) => { const made = createRoomScreen({ T, address: () => `/feed${location.search}`, room: "DRAFTLOT-71", ...more }); made.object.position.set(0, 2.05, -2.6); scene.add(made.object); return made; };
+  let screen = window.screen3d = hang({ feed: (given) => createFeed({ ...given, onChange: (now) => { came.push({ at: Date.now(), now: structuredClone(now) }); given.onChange(now); } }) });
+  // From the door up to the screen, and there it stays. `at` in the address holds it at one place.
+  const held = new URLSearchParams(location.search).get("at"), path = new T.CatmullRomCurve3([new T.Vector3(3.4, 2.4, 10), new T.Vector3(1.6, 2.1, 5.2), new T.Vector3(0.25, 2.05, 1.4), new T.Vector3(0, 2.05, -0.75)]);
+  const look = new T.Vector3(0, 2.0, -2.6), size = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }; addEventListener("resize", size); size();
+  window.place = (part) => { const eased = part * part * (3 - 2 * part); camera.position.copy(path.getPoint(Math.min(1, eased))); camera.lookAt(look); };
+  window.draw = (seconds) => { screen.update(camera, seconds); renderer.render(scene, camera); };
+  window.leave = () => { camera.position.set(0, 2, 40); };
+  /** The flight drawn frame by frame, with what the feed really said at each moment. The answer is an IVF file in Base64. */
+  window.film = async ({ from, seconds, flight, fps }) => {
+    screen.dispose(); renderer.setSize(1280, 720); camera.aspect = 1280 / 720; camera.updateProjectionMatrix();
+    let at = from; const replay = { now: came[0].now, start() {}, stop() {}, close() {} }, parts = [];
+    screen = hang({ now: () => at, feed: () => replay });
+    const encoder = new VideoEncoder({ output: (chunk) => { const bytes = new Uint8Array(12 + chunk.byteLength), view = new DataView(bytes.buffer); view.setUint32(0, chunk.byteLength, true); view.setBigUint64(4, BigInt(Math.round(chunk.timestamp * fps / 1e6)), true); chunk.copyTo(bytes.subarray(12)); parts.push(bytes); }, error: (error) => { throw error; } });
+    encoder.configure({ codec: "vp09.00.31.08", width: 1280, height: 720, bitrate: 3_500_000, framerate: fps });
+    const count = Math.round(seconds * fps);
+    for (let index = 0; index < count; index++) {
+      at = from + index * 1000 / fps;
+      replay.now = came.findLast((one) => one.at <= at)?.now ?? came[0].now;
+      place(Math.min(1, index / fps / flight)); draw(index / fps);
+      const frame = new VideoFrame(renderer.domElement, { timestamp: Math.round(index * 1e6 / fps), duration: Math.round(1e6 / fps) });
+      encoder.encode(frame, { keyFrame: index % (fps * 2) === 0 }); frame.close();
+      if (encoder.encodeQueueSize > 4) await new Promise((resolve) => encoder.addEventListener("dequeue", resolve, { once: true }));
+    }
+    await encoder.flush();
+    const head = new Uint8Array(32), view = new DataView(head.buffer); head.set(new TextEncoder().encode("DKIF")); view.setUint16(6, 32, true); head.set(new TextEncoder().encode("VP90"), 8); view.setUint16(12, 1280, true); view.setUint16(14, 720, true); view.setUint32(16, fps, true); view.setUint32(20, 1, true); view.setUint32(24, count, true);
+    const url = await new Promise((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(new Blob([head, ...parts])); });
+    return url.slice(url.indexOf(",") + 1);
+  };
+  if (!new URLSearchParams(location.search).has("manual")) { const start = performance.now(); renderer.setAnimationLoop((now) => { place(held === null ? Math.min(1, (now - start) / 9000) : Number(held)); draw(now / 1000); }); }
+</script>

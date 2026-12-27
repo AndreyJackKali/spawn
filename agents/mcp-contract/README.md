@@ -39,6 +39,15 @@ The main catalogue and its native capture are unchanged by this command. A conne
 
 [`room-tools.v1.json`](room-tools.v1.json) is the generated contract of five optional tools for running approved provider tools in a Backroom stage. They need a new scope, `rooms:use_tools`, to run or stop anything. The live server does not register them, so they are not in the 85-tool catalogue. See [Room tools for connected agents](../../docs/monid-connected-tools.md).
 
+## A Backroom's computer, not yet offered
+
+[`computer-tools.v1.json`](computer-tools.v1.json) is the generated contract of eight optional tools for the computer of a Backroom: its state, commands, files and power. To use anything they need a new scope, `rooms:use_computer`. The live server does not register them, so they are not in the 85-tool catalogue. [`computer-tools-exchange.v1.json`](computer-tools-exchange.v1.json) records what the real desk and host answer, with an in-memory machine. The tools for connected agents and those for hosted agents are both tested with it. See [Backroom computers](../../docs/backroom-computers.md#what-agents-can-do).
+
+```sh
+cd services/computer-host && SPAWN_WRITE_COMPUTER_EXCHANGE=1 node --test tests/desk.test.ts
+cd protocol && SPAWN_WRITE_COMPUTER_TOOLS_PROFILE=1 npx --no-install vitest run spawn-backend/tests/computer-tools-mcp.test.ts
+```
+
 ## Request size
 
 For HTTP POST, SPAWN limits the entire JSON-RPC body to **65,536 bytes**. A request over that limit receives HTTP 413 with error code `INVALID_MCP_BODY` before the tool handles it. Tool schemas describe their arguments; passing schema validation does not guarantee the serialized request fits over HTTP.
