@@ -62,8 +62,9 @@ test("host keys that a template brought are made anew", linux, async (t) => {
 
 test("the tool set's programs are ended and started anew, and one that doesn't run is told", linux, async (t) => {
   const machine = new FolderMachine(t), agent = new RoomAgent(machine.provider()), name = `spawn-test-${process.pid}`, program = join(machine.root, name), start = join(machine.root, "usr/local/lib/spawn/start", name);
-  copyFileSync("/bin/sleep", program);
-  writeFileSync(start, `#!/bin/sh\necho $$ >> ${machine.root}/started\nexec ${program} 60\n`, { mode: 0o755 });
+  // A shell, since what stands for one of several small tools looks at its own name.
+  copyFileSync("/bin/sh", program);
+  writeFileSync(start, `#!/bin/sh\necho $$ >> ${machine.root}/started\nexec ${program} -c 'while :; do sleep 1; done'\n`, { mode: 0o755 });
   const alive = (pid: number) => { try { return !readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z "); } catch { return false; } };
   const started = () => machine.read("started").trim().split("\n").map(Number);
   t.after(() => { for (const pid of existsSync(join(machine.root, "started")) ? started() : []) if (alive(pid)) process.kill(pid, "SIGKILL"); });
