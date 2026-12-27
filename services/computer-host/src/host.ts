@@ -1,6 +1,6 @@
 import {
   COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, faultProblem, readHealth, readLeaseAnswers, readReport,
-  type ComputerFaultCode, type ComputerLeases, type ComputerOperation, type ComputerProblem, type ComputerReport, type CopyPlace, type DesiredComputer, type HostHealth, type LeaseAnswers, type OperationState, type SaveInput, type SeenState,
+  type ComputerFaultCode, type ComputerLeases, type ComputerOperation, type ComputerProblem, type ComputerReport, type CopyPlace, type DesiredComputer, type ComputerWork, type HostHealth, type LeaseAnswers, type OperationState, type SaveInput, type SeenState,
 } from "./contract.ts";
 import type { Opening } from "../../computer-gateway/src/book.ts";
 import type { ComputerEntry, Journal, OperationEntry } from "./journal.ts";
@@ -60,6 +60,8 @@ export class ComputerHost {
   private limits = new Map<string, AbortController>();
   /** Computers whose files are being copied just now, and since when. */
   private copying = new Map<string, number>();
+  /** Commands that wait for a computer's programs to go on. */
+  private untilLoose = new Map<string, (() => void)[]>();
   readonly handlers = new Map<string, (operation: OperationEntry, entry: ComputerEntry) => Promise<void>>();
   readonly beforeRest: ((target: Target) => Promise<void> | void)[] = [];
   readonly recovered: (() => void)[] = [];
@@ -177,11 +179,17 @@ export class ComputerHost {
       commands_running: this.commandsRunning(computer), filled: entry.filled_generation === entry.generation, operation: operation && { op_id: operation.op_id, state: operation.state, problem: operation.problem }, problem: entry.problem,
     });
   }
+  /** Whether something is under way that its agent has to wait for. A copy of a computer in use
+   * only reads its files, and can take many minutes. Its agent goes on meanwhile. */
+  private changesIt(computer: string): boolean {
+    const open = this.journal.openOperation(computer);
+    return open !== null && !(open.kind === "save" && !(open.input as SaveInput).hold && !(open.input as SaveInput).only_idle);
+  }
   /** For commands and files: the machine, if it is open and nothing about it is changing. */
   usable(computer: string, generation: number | null): Target {
     const entry = this.journal.computer(computer);
     if (!entry || (generation !== null && entry.generation !== generation)) throw new ComputerRefusal("COMPUTER_GENERATION_STALE");
-    if (entry.seen !== "awake" || entry.open_lease === 0 || this.journal.openOperation(computer)) throw new ComputerRefusal("COMPUTER_WAKING");
+    if (entry.seen !== "awake" || entry.open_lease === 0 || this.changesIt(computer)) throw new ComputerRefusal("COMPUTER_WAKING");
     return { computer_id: computer, generation: entry.generation };
   }
   /** Replaced by the part that runs commands. */
@@ -226,7 +234,7 @@ export class ComputerHost {
     const there = new Map((await this.provider.list()).map((view) => [view.computer_id, view]));
     for (const [computer, revision] of before) {
       const view = there.get(computer) ?? null, entry = this.journal.computer(computer)!;
-      if (entry.revision !== revision || this.working.has(computer) || this.journal.openOperation(computer)) continue;
+      if (entry.revision !== revision || this.working.has(computer) || this.changesIt(computer)) continue;
       // Held, so that an operation that comes in meanwhile waits for it.
       await this.hold(computer, async () => { await this.noticed(entry, view); await this.loosen(computer); await this.setUp(computer); });
     }
@@ -253,7 +261,8 @@ export class ComputerHost {
         const openings: Opening[] = [], leave: string[] = [];
         for (const entry of this.journal.computers()) {
           // Whoever works on it opens and shuts it. An older word from here could undo that.
-          if (this.working.has(entry.computer_id) || this.journal.openOperation(entry.computer_id)) leave.push(entry.computer_id);
+          // Whoever only copies its files does neither, and the gateway may have started anew since that began.
+          if (!this.copying.has(entry.computer_id) && (this.working.has(entry.computer_id) || this.changesIt(entry.computer_id))) leave.push(entry.computer_id);
           else if (entry.seen === "awake" && entry.open_lease > 0 && entry.machine !== null && entry.desired) openings.push({ machine: entry.machine, computer_id: entry.computer_id, generation: entry.generation, lease_generation: entry.open_lease, rules: entry.desired.rules });
         }
         return { openings, leave };
@@ -306,7 +315,7 @@ export class ComputerHost {
   private async setUp(computer: string): Promise<void> {
     const entry = this.journal.computer(computer)!;
     // A command can't begin while the programs are held, and this one is asked for from in here.
-    if (entry.seen !== "awake" || entry.held_ms !== null || entry.setup_machine === entry.identity_machine || this.journal.openOperation(computer)) return;
+    if (entry.seen !== "awake" || entry.held_ms !== null || entry.setup_machine === entry.identity_machine || this.changesIt(computer)) return;
     try {
       await this.firstOpened(entry);
       this.set(computer, { setup_machine: entry.identity_machine });
@@ -349,6 +358,7 @@ export class ComputerHost {
     if (!operation || operation.due_ms > this.now()) return;
     operation.state = "running";
     operation.attempts += 1;
+    operation.note["what"] ??= whatOf(operation, this.journal.computer(computer)!);
     this.journal.putOperation(operation);
     const limit = new AbortController();
     this.limits.set(operation.op_id, limit);
@@ -387,6 +397,7 @@ export class ComputerHost {
 
   private failed(operation: OperationEntry, error: unknown): void {
     const late = this.now() >= operation.made_ms + COMPUTER_LIMITS.saveSeconds * 1000;
+    if (isFault(error, "lost", "unclear", "unreachable")) this.log("answer_unclear", { computer: operation.computer_id, what: String(operation.note["what"]), fault: error.fault });
     if (error instanceof Placeless && !late) {
       // Nothing was tried, so it doesn't count as a try.
       operation.attempts -= 1; operation.note["placeless"] = true; operation.due_ms = this.now() + RETRY_MS[2]!;
@@ -424,7 +435,7 @@ export class ComputerHost {
       else this.set(operation.computer_id, problem ? {} : { problem: null });
     });
     this.places.delete(operation.op_id);
-    if (problem) this.log("operation_ended", { computer: operation.computer_id, kind: operation.kind, state, code: problem.code });
+    this.log("operation_ended", { computer: operation.computer_id, what: String(operation.note["what"]), state, code: problem?.code ?? null, tries: operation.attempts, ms: this.now() - operation.made_ms });
   }
 
   set(computer: string, change: Partial<ComputerEntry>): ComputerEntry {
@@ -635,6 +646,8 @@ export class ComputerHost {
     let begun = 0;
     // On paper first, so that whoever comes after a crash lets them go on.
     if (hold) this.set(computer, { held_ms: this.now() });
+    // An earlier copy may have held them for something that didn't come. This one takes long, and nobody waits for it.
+    else await this.letGo(entry);
     try {
       const { digest } = await this.ports.copies.take({ computer_id: computer, generation: entry.generation }, id, place, {
         hold, signal: this.limits.get(operation.op_id)!.signal,
@@ -664,7 +677,10 @@ export class ComputerHost {
       if (this.journal.computer(computer)!.held_ms === null) return;
       const busy = this.working.get(computer);
       if (!busy) break;
-      await busy;
+      // It may let them go itself, long before it is over.
+      const loose = Promise.withResolvers<void>(), waiting = this.untilLoose.get(computer) ?? [];
+      this.untilLoose.set(computer, [...waiting, loose.resolve]);
+      await Promise.race([busy, loose.promise]);
     }
     let failed: { error: unknown } | null = null;
     await this.hold(computer, async () => { try { await this.letGo(target); } catch (error) { failed = { error }; } });
@@ -674,6 +690,8 @@ export class ComputerHost {
     if (this.journal.computer(target.computer_id)?.held_ms == null) return;
     await this.ports.copies.release(target);
     this.set(target.computer_id, { held_ms: null });
+    for (const go of this.untilLoose.get(target.computer_id) ?? []) go();
+    this.untilLoose.delete(target.computer_id);
   }
 
   /** Files are being changed for as long as `act` takes, so nothing counts as saved until it ended. */
@@ -721,6 +739,15 @@ const seenOf = (view: MachineView): SeenState => (view.state === "running" ? "aw
 const mayWrite = (entry: ComputerEntry) => entry.ran_boot != null && entry.held_ms === null && entry.seen !== "asleep";
 /** When its files changed last, as far as anybody can tell from outside. */
 const changedAt = (entry: ComputerEntry, now: number): number | null => (mayWrite(entry) ? Math.max(now, entry.changed_ms ?? 0, entry.saved_copy ? Date.parse(entry.saved_copy.taken_at) + 1 : 0) : entry.changed_ms);
+/** What an operation is, in a word, for whoever wants to know how long such a thing takes. */
+function whatOf(operation: OperationEntry, entry: ComputerEntry): ComputerWork {
+  if (operation.kind !== "ensure") return "save";
+  const { wanted, workspace, cloned_from, restart } = operation.input as DesiredComputer;
+  if (wanted !== "awake") return ({ asleep: "sleep", off: "stop", stored: "store", removed: "remove" } as const)[wanted];
+  if (!entry.made) return workspace.from === "saved" || cloned_from !== null ? "make_with_files" : "make";
+  if (restart) return "restart";
+  return entry.seen === "asleep" ? "wake" : entry.seen === "awake" ? "new_rules" : "start";
+}
 /** Whether everything of it was taken off this server on purpose. */
 const putAway = (entry: ComputerEntry) => entry.seen === "removed" || entry.seen === "stored" || (entry.seen === "none" && entry.desired?.wanted === "stored");
 /** Whether the provider really has what was asked for. */

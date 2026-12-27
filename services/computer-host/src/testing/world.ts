@@ -131,8 +131,8 @@ export class World {
   }
   /** Whether a call for its files or programs would be let in now. */
   usable(): boolean {
-    const { host } = this.bench, entry = host.journal.computer(this.id);
-    return !this.bench.died && entry !== null && entry.seen === "awake" && entry.open_lease > 0 && host.journal.openOperation(this.id) === null && this.machine?.state === "running";
+    if (this.bench.died || this.machine?.state !== "running") return false;
+    try { this.bench.host.usable(this.id, null); return true; } catch (error) { if (error instanceof ComputerRefusal) return false; throw error; }
   }
   say(what: string): void {
     const now = `${what} | ${this.record.wanted}/${this.record.seen} g${this.record.generation} | ${this.bench.host.report(this.id)?.seen ?? "-"} | ${this.onDisk()}`;
@@ -154,9 +154,9 @@ export class World {
   /** A command that leaves a program running when it ends. */
   leave(): void {
     if (!this.usable() || !this.sameMachine()) return;
-    const { host } = this.bench, now = host.now();
-    try { host.set(this.id, { changed_ms: now, last_used_ms: now, ran_boot: host.journal.computer(this.id)!.boot }); } catch (error) { if (error instanceof Killed || (error as Error).message === "the disk is full") return; throw error; }
-    const name = this.nameNow();
+    const { host } = this.bench, now = host.now(), name = this.nameNow();
+    // The host asks the machine for this. What it wrote down can be from before the power went.
+    try { host.set(this.id, { changed_ms: now, last_used_ms: now, ran_boot: `${name}:${this.machine!.boots}` }); } catch (error) { if (error instanceof Killed || (error as Error).message === "the disk is full") return; throw error; }
     this.left.set(name, this.machine!.boots);
     this.say("left a program running");
   }

@@ -196,6 +196,7 @@ HTTPS, JSON, one name per server.
 | `GET /v1/computers/{id}/packs/{op}` | How that went |
 | `GET /v1/computers/{id}/activity` | How full its memory and disks are, and which programs run. Good to show, and nothing is decided by it. Asking doesn't count as use |
 | `GET /v1/health` | Space, versions, and whether virtax answers |
+| `GET /v1/measures` | How long its work takes, how often something went wrong, and what the gateway refused, as numbers |
 
 Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id, with Ed25519. The digest is also a header, so the host knows who asks before it reads a body, and a stranger's is never read. The host holds only SPAWN's public keys, so a stolen server can't sign as SPAWN. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
 
@@ -421,8 +422,9 @@ A saved copy is a tar archive of `/workspace` without `.spawn/cache`, compressed
 - **It is checked.** The program that wrote the archive has to end well, and the archive has to have its end. Then the host reads the stored copy back and compares its size and digest before it reports it as taken. A copy counts from the moment that it began, so what changed after that is still unsaved.
 - **It passes through the server's own disk, encrypted**, because an object store wants to know the size first. The file has no name there, so a crash leaves nothing behind.
 - **At most 4.9 GiB**, which is all that a full 5 GiB workspace can hold, since one upload to S3-like storage takes 5 GiB at most. A larger workspace whose files don't pack that small can't be saved until copies are sent in several uploads. An owner who is given one has to be told so.
-- **Two at a time on each server, and 15 minutes for each.**
-- **Kept:** the last 3, plus one a week for 4 weeks.
+- **Two at a time on each server, and 15 minutes for each.** SPAWN asks for two hourly copies at once on a server, the oldest first. One that failed comes after those that weren't tried. A copy that a sleep, a stop or a restore waits for goes before the hourly ones.
+- **The hourly copy keeps nobody waiting.** It holds no programs, and agents run commands and use files while it is taken. What they change meanwhile counts as unsaved. Only a copy that something waits for, like a sleep, shuts the computer until that is done.
+- **Kept:** the last 3, everything of the last day, and the first of each calendar week for 4 weeks. It is the first of a week and not the newest, because the newest is always replaced by the next and none would ever get old.
 - **It is the way between servers, providers and virtax versions.** It holds files only, so none of them has to understand another's disk format.
 
 The archive comes from inside a machine that the room's agents control. It is therefore only ever unpacked inside a computer of the same room, never on the host. There it is unpacked before the machine has an identity of its own and while its network is shut. The host stops at more bytes than any workspace can hold, whatever the archive says.
@@ -598,15 +600,29 @@ Rows, saved copies and recipes stay after a switch-off, and an owner can downloa
 
 ## Watching it, and what it costs
 
-**Measured for every server:** computers in each state, time to make, wake, sleep and save (median and slowest 1%), operations with an unclear answer, memory and pool in use, writes that wait, sweeps, age of the oldest unsaved change, gateway refusals and lease age. virtax offers its own metrics for pool, memory pressure and node health **[V]**.
+**Measured for every server:** computers in each state, time to make, wake, sleep and save (median and slowest 1%, from the moment that SPAWN asked), operations with an unclear answer, memory and pool in use, writes that wait, sweeps, age of the oldest unsaved change, gateway refusals, and how many computers lose their lease within a minute. The host counts these from its own log, in memory, and says since when. virtax offers its own metrics for pool, memory pressure and node health **[V]**.
 
-**Alerts go to a person for:** a server silent for 2 minutes, the pool over 85%, a saved copy older than 3 hours on an awake computer, a machine without a row or a row without its machine, a closed gateway after a start, and any machine whose rules differ from what was asked.
+**Alerts go to a person for:**
+
+| What | After |
+| --- | --- |
+| A server doesn't answer | 2 minutes |
+| Its host answers, and virtax doesn't or has an untested version | 2 minutes |
+| The pool is 95% full. At 85% the scheduler already makes and wakes no more | At once |
+| An awake computer has changes that no saved copy has | 3 hours |
+| A machine without a row, or a row without its machine | 10 minutes |
+| The server lost a computer's files | At once |
+| A gateway stays closed after a start | 5 minutes |
+| A machine's rules differ from what was asked | At once |
+| A server is ahead of SPAWN's records, so they are probably from a backup | At once |
+
+Each is said once, and once more when it is over. One that couldn't be passed on is said again. While a server is silent, nothing about its computers is called over.
 
 **The owner sees:** the state and why, tool set, space, what ran and who ran it, the last saved copy, the allowed sites, keys by name, and time used this month.
 
 **Never logged:** command output, file contents, keys, or what was sent to a site. The journal keeps who, which room, the command's first word, times, sizes and the result.
 
-**Cost.** virtax itself is free for companies under 25 people, contractors included, and under $10M revenue **[V] [D7]**. The cost is servers, storage for saved copies and traffic. Usage is recorded in seconds awake by size and GiB stored by day, for each computer, from the first day. **No price is part of this work.** Commercial jobs keep their own budgets, and a computer never spends from them.
+**Cost.** virtax itself is free for companies under 25 people, contractors included, and under $10M revenue **[V] [D7]**. The cost is servers, storage for saved copies and traffic. Usage is recorded in seconds awake by size and GiB of saved copies by day, for each computer, from the first day. Time in which SPAWN couldn't see a computer isn't counted. **No price is part of this work.** Commercial jobs keep their own budgets, and a computer never spends from them.
 
 virtax sends its maker an hourly report with counts and sizes, no names or content, and turning it off needs a license **[V]**. SPAWN's privacy page has to say so.
 

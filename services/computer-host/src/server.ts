@@ -5,6 +5,7 @@ import type { RoomAgent } from "./agent.ts";
 import type { Files } from "./files.ts";
 import type { Commands } from "./commands.ts";
 import type { ComputerHost } from "./host.ts";
+import type { Measures } from "./measures.ts";
 import type { Packs } from "./packs.ts";
 import { bodyDigest, verifyRequest, type SigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 
@@ -162,6 +163,10 @@ export function fileRoutes(files: Files): Route[] {
       },
     },
   ];
+}
+
+export function measureRoutes(host: ComputerHost, measures: Measures): Route[] {
+  return [{ method: "GET", path: /^\/v1\/measures$/, handle: ({ query }) => (only(query), measures.view(host)) }];
 }
 
 export function packRoutes(packs: Packs): Route[] {

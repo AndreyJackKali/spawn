@@ -1,7 +1,7 @@
 import {
   type ArtifactCopyInput, type ArtifactView, type CommandInput, type CommandView, type ComputerActivity, type ComputerLeases, type ComputerOperation, type ComputerReport, type CopyPlace,
-  type DesiredComputer, type FileChange, type FilePart, type FolderView, type HostHealth, type LeaseAnswers, type PackInput, type PackView, type SaveInput, type WriteFileInput,
-  ComputerRefusal, isRefusalCode, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readLeaseAnswers, readPackView, readReport, readReportPage,
+  type DesiredComputer, type FileChange, type FilePart, type FolderView, type HostHealth, type HostMeasures, type LeaseAnswers, type PackInput, type PackView, type SaveInput, type WriteFileInput,
+  ComputerRefusal, isRefusalCode, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readLeaseAnswers, readMeasures, readPackView, readReport, readReportPage,
 } from "./room-computer.ts";
 import { signRequest } from "./room-computer-signing.ts";
 import type { DueOperation, ObserveResult, RoomComputerStore } from "./room-computer-store.ts";
@@ -42,6 +42,7 @@ export class ComputerClient {
   save(server: string, operation: ComputerOperation<SaveInput>, place: CopyPlace): Promise<ComputerReport> { return this.call(server, "POST", `/v1/computers/${operation.computer_id}/saves`, { operation, place }, readReport); }
   report(server: string, computer: string, operation: string | null = null): Promise<ComputerReport> { return this.call(server, "GET", `/v1/computers/${computer}${operation === null ? "" : `?operation=${operation}`}`, undefined, readReport); }
   reports(server: string, after: string | null = null): Promise<{ computers: ComputerReport[]; next: string | null }> { return this.call(server, "GET", `/v1/computers${after === null ? "" : `?after=${after}`}`, undefined, readReportPage); }
+  measures(server: string): Promise<HostMeasures> { return this.call(server, "GET", "/v1/measures", undefined, readMeasures); }
   health(server: string): Promise<HostHealth> { return this.call(server, "GET", "/v1/health", undefined, readHealth); }
   leases(server: string, leases: ComputerLeases): Promise<LeaseAnswers> { return this.call(server, "PUT", "/v1/leases", leases, readLeaseAnswers); }
 

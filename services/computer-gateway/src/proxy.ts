@@ -60,7 +60,10 @@ export function gatewayServer(options: GatewayOptions): Server {
     const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), options.whoMs ?? 3_000); });
     try { return await Promise.race([options.who(address), late]); } catch { return null; } finally { clearTimeout(timer!); }
   }
-  const refused = (caller: Caller | null, code: Refusal, site?: string) => log("refused", { code, ...(caller ? { computer: caller.computer_id } : {}), ...(site ? { site } : {}) });
+  const refused = (caller: Caller | null, code: Refusal, site?: string) => {
+    book.refused.set(code, (book.refused.get(code) ?? 0) + 1);
+    log("refused", { code, ...(caller ? { computer: caller.computer_id } : {}), ...(site ? { site } : {}) });
+  };
 
   function refuse(response: ServerResponse, caller: Caller | null, code: Refusal, site?: string): void {
     refused(caller, code, site);
