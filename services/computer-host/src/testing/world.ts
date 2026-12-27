@@ -117,7 +117,7 @@ export class World {
     if (!this.usable()) return;
     const { host, server } = this.bench, machine = this.machine!;
     // It is written down first, as the host does it. Should it die there, nothing was written.
-    try { host.set(this.id, { changed_ms: host.now(), last_used_ms: host.now() }); } catch (error) { if (error instanceof Killed) return; throw error; }
+    try { host.set(this.id, { changed_ms: host.now(), last_used_ms: host.now() }); } catch (error) { if (error instanceof Killed || (error as Error).message === "the disk is full") return; throw error; }
     this.last = `w${++this.serial}`;
     server.disks.get(machine.workspace!)!.files.set(FILE, { type: "file", bytes: Buffer.from(this.last), modified_ms: 0 });
     // A restore that is still on its way takes this too, if it may. Whether one that has to save first did so is checked at rest.
@@ -164,7 +164,7 @@ export class World {
     if (result === "stray" && report.seen !== "stored" && !this.bench.died) {
       const now = this.bench.host.report(report.computer_id);
       if (this.record.server === null && now && now.generation === report.generation) {
-        try { this.bench.host.accept("ensure", this.bench.ensure(report.computer_id, report.generation, { wanted: "removed", lease_generation: this.lease }, newId("op"))); this.say("a stray goes"); } catch (error) { if (!(error instanceof ComputerRefusal || error instanceof Killed)) throw error; }
+        try { this.bench.host.accept("ensure", this.bench.ensure(report.computer_id, report.generation, { wanted: "removed", lease_generation: this.lease }, newId("op"))); this.say("a stray goes"); } catch (error) { if (!(error instanceof ComputerRefusal || error instanceof Killed || (error as Error).message === "the disk is full")) throw error; }
       }
     }
   }
@@ -186,7 +186,7 @@ export class World {
     if (this.bench.died) return;
     let report: ComputerReport;
     try { report = this.bench.host.accept(kind, operation); } catch (error) {
-      if (!(error instanceof ComputerRefusal)) { if (this.bench.died) return; throw error; }
+      if (!(error instanceof ComputerRefusal)) { if (this.bench.died || (error as Error).message === "the disk is full") return this.say("the host had an error"); throw error; }
       const { code } = error;
       return this.send(() => { this.store.refused(operation.op_id, code); this.say(`refused ${operation.op_id.slice(-4)}: ${code}`); });
     }

@@ -18,8 +18,8 @@ export class CommandWorld extends World {
     let world: CommandWorld | null = null;
     super(seed, (host) => {
       const { journal } = host, run = journal.run.bind(journal);
-      // A write that fails now and then, in what the commands write alone.
-      journal.run = (query, ...given) => { if (/\bcommands\b|command_output/.test(query) && world && world.roll() < world.faults / 4) throw new Error("the disk is full"); return run(query, ...given); };
+      // A write to the journal that fails now and then.
+      journal.run = (query, ...given) => { if (world && world.roll() < world.faults / 6) throw new Error("the disk is full"); return run(query, ...given); };
       COMMANDS.set(host, new Commands(host, { gatherMs: 0, againMs: [0, 1, 2], restMs: 3, stopAgainMs: 3 }));
     });
     world = this;
