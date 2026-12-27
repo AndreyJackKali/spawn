@@ -129,7 +129,7 @@ test("commands and files are bounded before a host does anything", () => {
   const start = (over) => operation("command", { command_id: id.command, words: ["ls", "-la"], folder: "", time_limit_seconds: 600, asked_by: "agent_1", ...over });
   assert.deepEqual(readCommandStart(start()), start());
   readCommandStart(start({ words: ["sh", "-c", ""] }));
-  for (const over of [{ words: [] }, { words: [""] }, { words: ["  "] }, { words: ["a\0b"] }, { words: "ls" }, { words: ["\ud800"] }, { words: Array(5).fill("x".repeat(8000)) }, { time_limit_seconds: 0 }, { time_limit_seconds: COMPUTER_LIMITS.commandSecondsMost + 1 }, { asked_by: "a b" }]) {
+  for (const over of [{ words: [] }, { words: [""] }, { words: ["  "] }, { words: ["a\0b"] }, { words: "ls" }, { words: ["\ud800"] }, { words: Array(5).fill("x".repeat(8000)) }, { words: ["echo", ...Array(4).fill("\x01".repeat(8000))] }, { time_limit_seconds: 0 }, { time_limit_seconds: COMPUTER_LIMITS.commandSecondsMost + 1 }, { asked_by: "a b" }]) {
     assert.throws(() => readCommandStart(start(over)), invalid, JSON.stringify(over).slice(0, 80));
   }
   assert.throws(() => readCommandStart(start({ folder: "../.." })), refusal("COMPUTER_PATH_REFUSED"));

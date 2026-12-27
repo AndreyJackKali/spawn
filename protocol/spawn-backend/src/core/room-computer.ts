@@ -412,7 +412,8 @@ const words: Reader<string[]> = (value, at) => {
   const read = listOf(text(/^[^\0]{0,8192}$/u), 128, 1)(value, at);
   if (read[0]!.trim() === "") bad(`${at}[0] names no program`);
   if (!read.every(wellFormed)) bad(`${at} is not proper text`);
-  if (Buffer.byteLength(read.join("\0")) > 32 * 1024) bad(`${at} is too long`);
+  // As JSON a character can take six bytes, and the whole request has to fit.
+  if (Buffer.byteLength(read.join("\0")) > 32 * 1024 || Buffer.byteLength(JSON.stringify(read)) > COMPUTER_LIMITS.requestBytes - 4096) bad(`${at} is too long`);
   return read;
 };
 /** Relative to `/workspace`, already normal: no empty part, `.` or `..`. */
