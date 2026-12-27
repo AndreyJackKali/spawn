@@ -8,8 +8,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { isFault } from "../src/provider.ts";
-import { HttpsTransfer, measured } from "../src/transfer.ts";
+import { HttpsTransfer, measured, until } from "../src/transfer.ts";
 
 /** An object store over real TLS, that does what a test says. */
 async function store(t: TestContext, answer: (request: IncomingMessage, response: ServerResponse) => void): Promise<{ address: string; transfer: HttpsTransfer } | null> {
@@ -75,4 +77,21 @@ test("an unknown certificate and a call that was stopped end it", async (t) => {
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 20);
   await assert.rejects(all(there.transfer.get(there.address, 10, stop.signal)));
+});
+
+test("a long transfer doesn't keep what it passed on, and ends at once when it is stopped", async () => {
+  setFlagsFromString("--expose_gc");
+  let gone = 0;
+  const collect = runInNewContext("gc") as () => void, seen = new FinalizationRegistry(() => { gone++; }), limit = new AbortController();
+  const source = async function* () { for (let index = 0; index < 400; index++) { const part = new Uint8Array(256 * 1024); seen.register(part, null); yield part; await new Promise((resolve) => setImmediate(resolve)); } await new Promise(() => {}); };
+  let had = 0;
+  await assert.rejects(async () => {
+    for await (const part of until(limit.signal, source())) {
+      had += part.byteLength;
+      if (had < 400 * 256 * 1024) continue;
+      for (let tries = 0; tries < 20 && gone < 300; tries++) { collect(); await new Promise((resolve) => setTimeout(resolve, 5)); }
+      assert.ok(gone >= 300, `only ${gone} of 400 parts were let go`);
+      setTimeout(() => limit.abort(), 5);
+    }
+  }, (error) => isFault(error, "unreachable"));
 });

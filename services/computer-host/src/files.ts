@@ -7,7 +7,7 @@ import {
 import type { ComputerHost } from "./host.ts";
 import { ProviderError, isFault, type FileEntry, type Target } from "./provider.ts";
 import { Turns } from "./sweep.ts";
-import { measured, type Transfer } from "./transfer.ts";
+import { measured, until, type Transfer } from "./transfer.ts";
 
 const ROOT = "/workspace";
 const absolute = (path: string) => (path === "" ? ROOT : `${ROOT}/${path}`);
@@ -302,20 +302,6 @@ const aborted = (signal: AbortSignal) => new Promise<never>((_, reject) => {
   const stop = () => reject(new ProviderError("unreachable", "it was stopped"));
   if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
 });
-/** The same bytes, but nobody waits for the next ones once it was stopped. */
-async function* until(signal: AbortSignal, source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
-  const parts = source[Symbol.asyncIterator](), stopped = aborted(signal);
-  stopped.catch(() => {});
-  let ended = false;
-  try {
-    for (;;) {
-      const next = await Promise.race([parts.next(), stopped]);
-      if (next.done) { ended = true; return; }
-      yield next.value;
-    }
-  } finally { if (!ended) void Promise.resolve(parts.return?.()).catch(() => {}); }
-}
-
 const missing = (error: unknown) => { if (isFault(error, "missing")) return null; throw error; };
 function codeFor(error: unknown, unknown: () => void): ComputerRefusalCode {
   if (error instanceof ComputerRefusal) return error.code;

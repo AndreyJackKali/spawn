@@ -73,3 +73,26 @@ export function measured(source: AsyncIterable<Uint8Array>): { bytes: AsyncItera
     result: () => ({ sha256: `sha256:${hash.copy().digest("hex")}`, bytes: size }),
   };
 }
+
+/** The same bytes, but nobody waits for the next ones once it was stopped. Each wait
+ * can be ended by itself: racing them all against one promise that lasts as long as
+ * the transfer would keep everything that ever came. */
+export async function* until(signal: AbortSignal, source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const parts = source[Symbol.asyncIterator]();
+  let stop = () => {}, ended = false;
+  const stopped = () => stop();
+  signal.addEventListener("abort", stopped);
+  try {
+    for (;;) {
+      const next = await new Promise<IteratorResult<Uint8Array>>((resolve, reject) => {
+        stop = () => reject(new ProviderError("unreachable", "it was stopped"));
+        if (signal.aborted) stop(); else parts.next().then(resolve, reject);
+      });
+      if (next.done) { ended = true; return; }
+      yield next.value;
+    }
+  } finally {
+    signal.removeEventListener("abort", stopped);
+    if (!ended) void Promise.resolve(parts.return?.()).catch(() => {});
+  }
+}
