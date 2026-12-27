@@ -26,6 +26,7 @@ const soon = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 export class FakeVirtax {
   build = "0.1.23";
+  pool = { size: 1024 ** 4, used: 1024 ** 3, reserve: 0 };
   memory = 32 * 1024 ** 3;
   networks = new Map<string, Network>();
   disks = new Map<string, D>();
@@ -262,7 +263,7 @@ export class FakeVirtax {
         remove: (ref: string) => fake.change("point.remove", () => { const point = fake.need(fake.points, ref, "point"); for (const disk of Object.values(point.disks)) fake.disks.delete(disk); fake.points.delete(point.id); }),
       },
       node: { list: async () => [{ kind: "worker", name: "worker-1", at: "10.0.0.11", memoryTotal: fake.memory, memoryInUse: [...fake.machines.values()].filter((one) => one.phase === "running").reduce((sum, one) => sum + one.memory, 0) }] },
-      cluster: { version: async () => ({ build: fake.build, differing: [], rules: 12 }), pool: async () => ({ volumes: [{ volume: "pool", size: 1024 ** 4, used: 1024 ** 3, handed: 0, by: [] }], reserve: 0 }) },
+      cluster: { version: async () => ({ build: fake.build, differing: [], rules: 12 }), pool: async () => ({ volumes: [{ volume: "pool", handed: 0, by: [], ...fake.pool }], reserve: fake.pool.reserve }) },
       waitForReady: async (thing: { id: string }, _options?: unknown) => {
         for (;;) {
           const now = fake.points.get(thing.id) ?? fake.need(fake.disks, thing, "disk");

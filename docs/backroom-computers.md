@@ -523,9 +523,11 @@ The existing limit on Backrooms per owner is unchanged.
 
 The part in use counts the memory of the computers that are awake as well, because that is what they write there when they go to sleep. At 85% only the ones that are awake go on, and there is room for all of them to sleep. The alert goes by what is really written.
 
+**The pool counts without what virtax keeps back.** At that line every disk that exists already waits for room, and on a small pool it comes long before 85%: of 60 GiB, writes stop at 45. So the host takes the reserve off before it says how large its pool is.
+
 An asleep computer costs its changed disk plus the memory it used, so a small one is between about 1 and 4 GiB. As an example only: a server with a 100 GB disk leaves about 40 GiB after both reserves and the tool sets, which is 10 to 40 sleeping computers. Storing unused ones is what makes the number of Backrooms independent of the number of servers.
 
-An owner at their limit gets a clear refusal. When several owners wait for space, whoever has the fewest awake goes first.
+An owner at their limit gets a clear refusal. Whoever runs SPAWN can set another number of awake computers for an owner. When several owners wait for space, whoever has the fewest awake goes first.
 
 ## Where state lives, and what happens when something fails
 

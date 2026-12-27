@@ -100,7 +100,8 @@ export class VirtaxProvider implements ComputerProvider {
     const [nodes, pool] = await say(Promise.all([this.client.node.list({ kind: "worker" }), this.client.cluster.pool()]));
     const sum = (values: (number | undefined)[]) => values.reduce<number>((all, value) => all + (value ?? 0), 0);
     const memory = sum(nodes.map((node) => node.memoryTotal)), used = sum(nodes.map((node) => node.memoryInUse));
-    const size = sum(pool.volumes.map((volume) => volume.size)), held = sum(pool.volumes.map((volume) => volume.used));
+    // When only its reserve is left, virtax lets every write to a disk that is there already wait. So for a computer the pool ends before that.
+    const size = Math.max(0, sum(pool.volumes.map((volume) => volume.size)) - pool.reserve), held = sum(pool.volumes.map((volume) => volume.used));
     return { memory_bytes: memory, memory_free_bytes: Math.max(0, memory - used), pool_bytes: size, pool_used_bytes: Math.min(held, size) };
   }
 

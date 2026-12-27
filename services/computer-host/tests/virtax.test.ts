@@ -5,6 +5,7 @@ import test from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import type { Device } from "virtax";
+import { plan, type ComputerLoad } from "../../../protocol/spawn-backend/src/core/room-computer-scheduler.ts";
 import { CONFORMANCE, machineSpec, runCommand, type Bench, type Case } from "../src/conformance.ts";
 import { isFault, type ComputerProvider, type ProviderFault } from "../src/provider.ts";
 import { ONLY_IN, VirtaxProvider, translated, type VirtaxClient } from "../src/providers/virtax.ts";
@@ -288,4 +289,31 @@ test("an empty workspace that a late answer left never takes the place of the on
   await provider.sweep(() => 1, 15 * 60_000);
   assert.deepEqual(await left(spec.computer_id), { machines: 1, disks: 2, networks: 1 });
   assert.equal((await provider.files.stat(spec, "/workspace/kept.txt"))?.bytes, 4);
+});
+
+test("what virtax keeps back of its pool isn't there for computers, so they all can sleep and still write", async () => {
+  const GIB = 1024 ** 3, { server } = virtaxBench(), provider = new VirtaxProvider(server.client() as VirtaxClient);
+  // A quarter of a small pool: from there on, writes to every disk that exists wait.
+  server.pool = { size: 60 * GIB, used: 8 * GIB, reserve: 15 * GIB };
+  const { pool_bytes, pool_used_bytes } = await provider.space();
+  assert.deepEqual([pool_bytes, pool_used_bytes], [45 * GIB, 8 * GIB]);
+  const computers: ComputerLoad[] = [], one = (at: number): ComputerLoad => ({
+    computer_id: `cmp_${String(at).padStart(20, "0")}`, owner: `owner_${at}`, size: "small", server: null, wanted: "awake", seen: "none", powered: true, holds_memory: false, waits_ms: 1, seen_ms: 0, last_used_ms: 0,
+    commands_running: 1, stay_awake_until_ms: null, unsaved: false, giving_way: false,
+  });
+  for (let round = 0; round < 40; round++) {
+    // Each that got in wrote a GiB by the time that the next one asks.
+    server.pool.used = (8 + computers.length) * GIB;
+    const next = one(round), space = await provider.space();
+    const { place } = plan(1_000, [...computers, next], [{ server: "srv_one", answers: true, open: true, ...space, memory_bytes: 128 * GIB, memory_free_bytes: 128 * GIB - computers.length * 2 * GIB }]);
+    if (place.length === 0) break;
+    computers.push({ ...next, server: "srv_one", seen: "awake", holds_memory: true, waits_ms: null });
+  }
+  assert.equal(computers.length, 9);
+  assert.ok(server.pool.used + computers.length * 2 * GIB < 45 * GIB, "with all of them asleep, writes would wait");
+  // More than the line can be in use: what is new may go into the reserve.
+  server.pool = { size: 60 * GIB, used: 50 * GIB, reserve: 15 * GIB };
+  assert.deepEqual([(await provider.space()).pool_bytes, (await provider.space()).pool_used_bytes], [45 * GIB, 45 * GIB]);
+  server.pool = { size: 0, used: 0, reserve: 0 };
+  assert.equal((await provider.space()).pool_bytes, 0);
 });
