@@ -1,10 +1,7 @@
 name: Bull Solana public deployment observation
+# Started by hand only: it depends on two public servers, and one of them has
+# not served the block of the last deployment.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/bull-solana-public-observation.yml'
-      - 'protocol/verification/bull-solana-deployment-rpc.ts'
-      - 'protocol/spawn-backend/tests/bull-solana-public-observation.test.ts'
   workflow_dispatch:
 permissions:
   contents: read
