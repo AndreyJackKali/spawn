@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { serverId } from "./contract.ts";
+import { Commands } from "./commands.ts";
 import { ComputerHost } from "./host.ts";
 import { Journal } from "./journal.ts";
 import type { HostPorts } from "./ports.ts";
 import type { ComputerProvider } from "./provider.ts";
-import { computerRoutes, serveHost } from "./server.ts";
+import { commandRoutes, computerRoutes, serveHost } from "./server.ts";
 import { Templates } from "./templates.ts";
 import { readSigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 
@@ -40,8 +41,9 @@ export async function startHost(settings: HostSettings, provider: ComputerProvid
     server: settings.server,
     log: (event, about) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...about })}\n`),
   });
+  const commands = new Commands(host);
   await host.recover();
-  const server = serveHost(host, { keys, routes: computerRoutes(host), tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
+  const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...commandRoutes(commands)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(settings.listen.port, settings.listen.address, resolve); });
 
   const every = (ms: number, act: () => Promise<unknown>) => {
@@ -53,7 +55,7 @@ export async function startHost(settings: HostSettings, provider: ComputerProvid
     }, ms);
   };
   const templates = new Templates(provider, ports.agent, () => ports.toolsets.current(), { log: (event, about) => host.log(event, about) });
-  const timers = [every(300_000, () => templates.look()), every(30_000, () => host.look()), every(300_000, () => host.sweep()), every(3_600_000, async () => journal.forgetOperations(host.now() - 7 * 86_400_000))];
+  const timers = [every(300_000, () => templates.look()), every(30_000, () => host.look()), every(300_000, () => host.sweep()), every(3_600_000, async () => { const week = host.now() - 7 * 86_400_000; journal.forgetOperations(week); commands.forget(week); })];
   // Not waited for: until a template is there, computers start from the image.
   void templates.look().catch(() => {});
   return {

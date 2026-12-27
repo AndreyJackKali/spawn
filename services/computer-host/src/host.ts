@@ -52,6 +52,8 @@ export class ComputerHost {
   /** Other parts of the host that carry out operations of their own kind, or need to know of a change. */
   readonly handlers = new Map<string, (operation: OperationEntry, entry: ComputerEntry) => Promise<void>>();
   readonly beforeRest: ((target: Target) => Promise<void> | void)[] = [];
+  readonly recovered: (() => void)[] = [];
+  readonly beforeClose: (() => Promise<void>)[] = [];
 
   constructor(journal: Journal, provider: ComputerProvider, ports: HostPorts, options: HostOptions) {
     this.journal = journal; this.provider = provider; this.ports = ports; this.server = options.server;
@@ -178,6 +180,7 @@ export class ComputerHost {
     if (!supported) throw new Error(`this host was not tested with ${this.provider.name} ${version}`);
     await this.look();
     for (const operation of this.journal.openOperations()) this.kick(operation.computer_id);
+    for (const call of this.recovered) call();
   }
 
   /** Compares the journal with what is there. Run it at the start and then every half minute. */
@@ -253,6 +256,7 @@ export class ComputerHost {
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     await Promise.allSettled(this.working.values());
+    for (const call of this.beforeClose) await call();
   }
 
   private async work(computer: string): Promise<void> {

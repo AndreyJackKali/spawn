@@ -183,7 +183,7 @@ HTTPS, JSON, one name per server.
 | `GET /v1/computers/{id}` | What is there now |
 | `GET /v1/computers?after=` | All of them, a page at a time, for checking against SPAWN's rows |
 | `POST /v1/computers/{id}/commands` | Start a command |
-| `GET /v1/computers/{id}/commands/{cmd}` | Its state and output from a position |
+| `GET /v1/computers/{id}/commands/{cmd}?from=&wait=` | Its state and output from a position, at once or after waiting up to 20 seconds for more |
 | `POST /v1/computers/{id}/commands/{cmd}/stop` | End it |
 | `GET`, `PUT`, `DELETE /v1/computers/{id}/files/…` | Files under `/workspace` |
 | `POST /v1/computers/{id}/saves` | Take a saved copy now |

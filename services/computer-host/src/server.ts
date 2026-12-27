@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, readEnsure } from "./contract.ts";
+import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, readCommandStart, readCommandStop, readEnsure } from "./contract.ts";
+import type { Commands } from "./commands.ts";
 import type { ComputerHost } from "./host.ts";
 import { verifyRequest, type SigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 
@@ -51,6 +52,53 @@ export function computerRoutes(host: ComputerHost): Route[] {
       },
     },
     { method: "GET", path: /^\/v1\/health$/, handle: ({ query }) => (only(query), host.health()) },
+  ];
+}
+
+const CMD = "(cmd_[A-Za-z0-9]{16,64})";
+/** A whole number in a query, 0 when it isn't there. */
+function count(query: URLSearchParams, name: string, most: number): number {
+  const given = query.get(name);
+  if (given === null) return 0;
+  if (!/^(?:0|[1-9]\d{0,15})$/.test(given) || Number(given) > most) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", `query ${name}`);
+  return Number(given);
+}
+
+/** With `wait`, an answer comes once the command ended, or after so many seconds. */
+export function commandRoutes(commands: Commands): Route[] {
+  const seconds = (query: URLSearchParams) => count(query, "wait", COMPUTER_LIMITS.callWaitSeconds) * 1000;
+  return [
+    {
+      method: "POST", path: new RegExp(`^/v1/computers/${ID}/commands$`),
+      async handle({ parts, query, body }) {
+        only(query, "wait");
+        const operation = readCommandStart(body);
+        if (operation.computer_id !== parts[0]) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the path names another computer");
+        const ms = seconds(query);
+        await commands.start(operation);
+        await commands.wait(operation.computer_id, operation.input.command_id, ms);
+        return commands.read(operation.computer_id, operation.input.command_id);
+      },
+    },
+    {
+      method: "GET", path: new RegExp(`^/v1/computers/${ID}/commands/${CMD}$`),
+      async handle({ parts, query }) {
+        only(query, "from", "wait");
+        const from = count(query, "from", Number.MAX_SAFE_INTEGER), ms = seconds(query);
+        commands.read(parts[0]!, parts[1]!, from);
+        await commands.wait(parts[0]!, parts[1]!, ms, from);
+        return commands.read(parts[0]!, parts[1]!, from);
+      },
+    },
+    {
+      method: "POST", path: new RegExp(`^/v1/computers/${ID}/commands/${CMD}/stop$`),
+      handle({ parts, query, body }) {
+        only(query);
+        const operation = readCommandStop(body);
+        if (operation.computer_id !== parts[0] || operation.input.command_id !== parts[1]) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the path names another command");
+        return commands.stop(parts[0]!, parts[1]!);
+      },
+    },
   ];
 }
 
