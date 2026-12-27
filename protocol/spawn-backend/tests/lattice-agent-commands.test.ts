@@ -52,7 +52,7 @@ describe("Lattice agent commands", () => {
     await expect(run(s, "build", { room_id: "room_home", expected_rev: 1, parts: [] })).rejects.toThrow("LATTICE_INTERIOR_STALE");
 
     await run(s, "travel", { room_key: "003", spot: "hub", name: "Claude" });
-    expect(await run(s, "travel", { room_key: "home", spot: "worktop" })).toEqual({ agent_id: actor.agent_id, room_key: "room_home", nearby_agents: [] });
+    expect(await run(s, "travel", { room_key: "home", spot: "worktop" })).toEqual({ agent_id: actor.agent_id, room_key: "room_home", model: "R02", avatar: null, nearby_agents: [] });
     await expect(run(s, "travel", { room_key: "room_nowhere", spot: "hub" })).rejects.toThrow("LATTICE_ROOM_NOT_FOUND");
 
     const first = await run(s, "speak", { text: "hello lattice", idempotency_key: "say-0001" });

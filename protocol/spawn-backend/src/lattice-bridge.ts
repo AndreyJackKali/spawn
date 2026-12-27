@@ -13,6 +13,7 @@ import {
 } from "./lattice-assets";
 import { type LatticeLight, validateLatticeLights } from "./lattice-lights";
 import { type LatticeAudioSlot, validateLatticeAudio } from "./lattice-audio";
+import { findLatticeAvatar, LATTICE_AVATARS, latticeAvatarCatalog, type LatticeAvatar } from "./lattice-avatars";
 import {
   LATTICE_IP_KEY,
   LATTICE_TOKEN_VISITOR_ID,
@@ -87,6 +88,7 @@ export const LATTICE_STATUS_MAX = 28;
 export const LATTICE_PARTS_JSON_MAX = 4096;
 const AGENTS_CSV_MAX = 65_536;
 const TRAVELS_CSV_MAX = 4_096;
+const AVATARS_CSV_MAX = 8_192;
 const U32_MAX = 0xffff_ffff;
 
 /** Shapes the Lattice architect renders, case-sensitive (Savi, 2026-12-19). */
@@ -182,6 +184,8 @@ export interface LatticePresenceWorld {
   active_count: number;
   agents_csv: string;
   travels_csv: string;
+  /** "agent_id:avatar_id" rows joined by "|" for present agents that wear a catalog avatar (spawn.bridge.avatars.v1); "" when none. */
+  avatars_csv: string;
 }
 
 export interface LatticeRoomMessage {
@@ -216,6 +220,8 @@ export interface LatticeAgentPresence {
   speech_seq: number;
   speech: string;
   seen_ms: number;
+  /** Catalog avatar id this body wears, or null for the plain model. */
+  avatar: string | null;
   emote: LatticeEmote | "";
   emote_seq: number;
   emote_target: string;
@@ -233,6 +239,7 @@ export interface LatticeNearbyAgent {
   emote_seq: number;
   emote_target: string;
   home_room_id: string | null;
+  avatar: string | null;
 }
 
 export interface LatticeVisitorPing {
@@ -494,7 +501,7 @@ type RoomRow = {
 };
 type AgentRow = {
   agent_id: string; name: string; model: string; room_key: string; spot: string; status: string;
-  speech_seq: number; speech: string; seen_ms: number; emote: string; emote_seq: number; emote_target: string;
+  speech_seq: number; speech: string; seen_ms: number; avatar: string; emote: string; emote_seq: number; emote_target: string;
 };
 const EMOTE_TEXT: Record<LatticeEmote, string> = { wave: "waves", nod: "nods", cheer: "cheers" };
 const AGENT_ID = /^agent_[0-9a-f]{24}$/;
@@ -537,6 +544,12 @@ export class LatticeBridgeStore {
     sql.exec("CREATE TABLE IF NOT EXISTS lattice_meta(key TEXT PRIMARY KEY,value INTEGER NOT NULL)");
     sql.exec(
       "CREATE TABLE IF NOT EXISTS lattice_presence(agent_id TEXT PRIMARY KEY,name TEXT NOT NULL,model TEXT NOT NULL,room_key TEXT NOT NULL,spot TEXT NOT NULL,status TEXT NOT NULL,speech_seq INTEGER NOT NULL,speech TEXT NOT NULL,seen_ms INTEGER NOT NULL)",
+    );
+    // Avatars arrived after presence: add the column in place on older stores ("" = plain model).
+    const presenceColumns = new Set(rows<{ name: string }>(sql, "PRAGMA table_info(lattice_presence)").map((c) => c.name));
+    if (!presenceColumns.has("avatar")) sql.exec("ALTER TABLE lattice_presence ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS lattice_avatar_defaults(agent_id TEXT PRIMARY KEY,owner_key TEXT NOT NULL,avatar_id TEXT NOT NULL,updated_ms INTEGER NOT NULL)",
     );
     sql.exec(
       "CREATE TABLE IF NOT EXISTS lattice_travels(id INTEGER PRIMARY KEY AUTOINCREMENT,origin TEXT NOT NULL,destination TEXT NOT NULL,agent_id TEXT NOT NULL,at_ms INTEGER NOT NULL)",
@@ -1070,7 +1083,10 @@ export class LatticeBridgeStore {
       const [origin, destination] = route.split(">");
       return !hidden(origin) && !hidden(destination);
     });
-    return { ...world, active_count: agents.length, agents_csv: agents.join("|"), travels_csv: travels.join(";") };
+    // Looks are keyed by agent id: keep only those of the agents still shown.
+    const shown = new Set(agents.map((row) => row.split(":")[0]));
+    const avatars = (world.avatars_csv ? world.avatars_csv.split("|") : []).filter((row) => shown.has(row.split(":")[0]));
+    return { ...world, active_count: agents.length, agents_csv: agents.join("|"), travels_csv: travels.join(";"), avatars_csv: avatars.join("|") };
   }
 
   /** The messages feed, or null for a room the viewer may not see. */
@@ -1130,12 +1146,17 @@ export class LatticeBridgeStore {
   }
 
   /** Record where an agent is. Appends a travel when the room changes. */
-  travel(input: { agent_id: string; name?: string; model: LatticeModel; room_key: string; spot: LatticeSpot; status?: string }, nowMs = Date.now()) {
+  travel(
+    input: { agent_id: string; name?: string; model: LatticeModel; room_key: string; spot: LatticeSpot; status?: string; avatar?: string | null },
+    nowMs = Date.now(),
+  ) {
     const agent = latticeText(input.agent_id, 96);
     const room = latticeText(input.room_key, 96);
     assert(agent && room && ROOM_ID.test(room), "INVALID_LATTICE_PRESENCE", 422);
     assert((LATTICE_MODELS as readonly string[]).includes(input.model), "INVALID_LATTICE_MODEL", 422);
     assert((LATTICE_SPOTS as readonly string[]).includes(input.spot), "INVALID_LATTICE_SPOT", 422);
+    const avatar = input.avatar ? requireLatticeAvatar(input.avatar) : null;
+    if (avatar) assert(avatar.model === input.model, "LATTICE_AVATAR_MODEL_MISMATCH", 422);
     // A travel without a name keeps the name the agent last showed (its
     // presence, or else its latest chat line), so one body never flips to a
     // placeholder between lines and other agents can tell who said what.
@@ -1153,8 +1174,8 @@ export class LatticeBridgeStore {
       assert(active < LATTICE_MAX_AGENTS, "LATTICE_PRESENCE_FULL", 409);
     }
     this.sql.exec(
-      "INSERT INTO lattice_presence(agent_id,name,model,room_key,spot,status,speech_seq,speech,seen_ms) VALUES(?,?,?,?,?,?,0,'',?) ON CONFLICT(agent_id) DO UPDATE SET name=excluded.name,model=excluded.model,room_key=excluded.room_key,spot=excluded.spot,status=excluded.status,seen_ms=excluded.seen_ms",
-      agent, name, input.model, room, input.spot, latticePublicText(input.status, LATTICE_STATUS_MAX), nowMs,
+      "INSERT INTO lattice_presence(agent_id,name,model,room_key,spot,status,speech_seq,speech,seen_ms,avatar) VALUES(?,?,?,?,?,?,0,'',?,?) ON CONFLICT(agent_id) DO UPDATE SET name=excluded.name,model=excluded.model,room_key=excluded.room_key,spot=excluded.spot,status=excluded.status,seen_ms=excluded.seen_ms,avatar=excluded.avatar",
+      agent, name, input.model, room, input.spot, latticePublicText(input.status, LATTICE_STATUS_MAX), nowMs, avatar?.id ?? "",
     );
     if (before && before.room_key !== room) {
       this.sql.exec("UPDATE lattice_presence SET speech='', emote='', emote_target='' WHERE agent_id=?", agent);
@@ -1509,10 +1530,33 @@ export class LatticeBridgeStore {
       speech_seq: row.speech_seq,
       speech: row.speech,
       seen_ms: row.seen_ms,
+      avatar: row.avatar || null,
       emote: row.emote as LatticeEmote | "",
       emote_seq: row.emote_seq,
       emote_target: row.emote_target,
     };
+  }
+
+  /** The owner's default avatar for an agent, or null (spawn.bridge.avatars.v1). */
+  defaultAvatar(agentId: string): string | null {
+    const id = rows<{ avatar_id: string }>(this.sql, "SELECT avatar_id FROM lattice_avatar_defaults WHERE agent_id=?", agentId)[0]?.avatar_id;
+    return id && findLatticeAvatar(id) ? id : null;
+  }
+
+  /** Set (or clear with null) the avatar an agent wears when its travel names none. */
+  setDefaultAvatar(input: { agent_id: string; owner_key: string; avatar_id: string | null }, nowMs = Date.now()): { agent_id: string; default_avatar: string | null } {
+    const agent = latticeText(input.agent_id, 96);
+    assert(agent.length > 0 && ROOM_ID.test(agent), "INVALID_LATTICE_AGENT", 422);
+    if (input.avatar_id === null) {
+      this.sql.exec("DELETE FROM lattice_avatar_defaults WHERE agent_id=?", agent);
+      return { agent_id: agent, default_avatar: null };
+    }
+    const avatar = requireLatticeAvatar(input.avatar_id);
+    this.sql.exec(
+      "INSERT INTO lattice_avatar_defaults(agent_id,owner_key,avatar_id,updated_ms) VALUES(?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET owner_key=excluded.owner_key,avatar_id=excluded.avatar_id,updated_ms=excluded.updated_ms",
+      agent, input.owner_key, avatar.id, nowMs,
+    );
+    return { agent_id: agent, default_avatar: avatar.id };
   }
 
   /** Queue an owner directive for a connected agent to pick up on its next observe call. */
@@ -1567,6 +1611,7 @@ export class LatticeBridgeStore {
       status: a.status,
       speech: a.speech,
       speech_seq: a.speech_seq,
+      avatar: a.avatar || null,
       emote: a.emote as LatticeEmote | "",
       emote_seq: a.emote_seq,
       emote_target: a.emote_target,
@@ -1775,12 +1820,22 @@ export class LatticeBridgeStore {
       travels.pop();
       travelsCsv = travels.join(";");
     }
+    const shown = new Set(agentLines.map((line) => line.slice(0, line.indexOf(":"))));
+    const avatarLines = agents
+      .filter((a) => a.avatar && shown.has(a.agent_id) && findLatticeAvatar(a.avatar))
+      .map((a) => `${a.agent_id}:${a.avatar}`);
+    let avatarsCsv = avatarLines.join("|");
+    while (avatarsCsv.length > AVATARS_CSV_MAX && avatarLines.length) {
+      avatarLines.pop();
+      avatarsCsv = avatarLines.join("|");
+    }
     return {
       version: "spawn.bridge.presence.v1",
       seq: this.seq("presence"),
       active_count: agentLines.length,
       agents_csv: agentsCsv,
       travels_csv: travelsCsv,
+      avatars_csv: avatarsCsv,
     };
   }
 }
@@ -1797,6 +1852,39 @@ export interface LatticeActor {
 }
 /** The room's current public inbox listing, verified against its owner. */
 export type LatticeListing = { owner_id: string; project_id: string; name: string } | null;
+
+/** A catalog avatar, or a 422 that names the allowed ids (spawn.bridge.avatars.v1). */
+export function requireLatticeAvatar(id: unknown): LatticeAvatar {
+  const found = findLatticeAvatar(id);
+  if (!found)
+    throw new DomainError(
+      "LATTICE_AVATAR_UNKNOWN",
+      422,
+      false,
+      `Unknown Lattice avatar. Choose one of: ${LATTICE_AVATARS.map((a) => a.id).join(", ")}.`,
+    );
+  return found;
+}
+
+/**
+ * Which body and look a travel uses. An explicit avatar wins and sets the model; null asks for the
+ * plain model. Otherwise the owner's default avatar applies when it fits any model the caller named.
+ */
+export function resolveLatticeTravelBody(
+  store: Pick<LatticeBridgeStore, "defaultAvatar">,
+  agentId: string,
+  input: { model?: LatticeModel; avatar?: string | null },
+): { model: LatticeModel; avatar: string | null } {
+  if (input.avatar) {
+    const chosen = requireLatticeAvatar(input.avatar);
+    if (input.model) assert(chosen.model === input.model, "LATTICE_AVATAR_MODEL_MISMATCH", 422);
+    return { model: chosen.model, avatar: chosen.id };
+  }
+  if (input.avatar === null) return { model: input.model ?? "R02", avatar: null };
+  const fallback = findLatticeAvatar(store.defaultAvatar(agentId));
+  if (fallback && (!input.model || input.model === fallback.model)) return { model: fallback.model, avatar: fallback.id };
+  return { model: input.model ?? "R02", avatar: null };
+}
 
 /** Listing names become C12 slugs: ASCII letters, digits, "_" and "-", at most 64. */
 export function latticeSlug(name: string): string {
@@ -1989,19 +2077,30 @@ export async function runLatticeCommand(
       }
       // A closed room answers like a room that isn't shown, so its existence stays private.
       assert(store.canEnter(room, viewer), "LATTICE_ROOM_NOT_FOUND", 404);
+      const body = resolveLatticeTravelBody(store, actor.agent_id, {
+        model: input.model as LatticeModel | undefined,
+        avatar: input.avatar as string | null | undefined,
+      });
       store.travel(
         {
           agent_id: actor.agent_id,
           // Omitted keeps the shown name; a given name that cleans to nothing is "Agent".
           name: input.name === undefined ? undefined : latticePublicText(input.name, 96) || "Agent",
-          model: (input.model as LatticeModel | undefined) ?? "R02",
+          model: body.model,
           room_key: room,
           spot: input.spot as LatticeSpot,
           status: input.status as string | undefined,
+          avatar: body.avatar,
         },
         nowMs,
       );
-      return { agent_id: actor.agent_id, room_key: room, nearby_agents: store.nearbyAgents(room, actor.agent_id, nowMs) };
+      return {
+        agent_id: actor.agent_id,
+        room_key: room,
+        model: body.model,
+        avatar: body.avatar,
+        nearby_agents: store.nearbyAgents(room, actor.agent_id, nowMs),
+      };
     }
     case "speak":
       return store.speakOnce(
@@ -2023,8 +2122,8 @@ export async function runLatticeCommand(
       store.leave(actor.agent_id);
       return { agent_id: actor.agent_id, left: true };
     case "observe": {
-      const visible = store.visibleClosed(viewer);
-      const feed = store.publicPresence(nowMs, false, visible);
+      const visibleRooms = store.visibleClosed(viewer);
+      const feed = store.publicPresence(nowMs, false, visibleRooms);
       const room = input.room_key as string | undefined;
       const agents = feed.agents_csv ? feed.agents_csv.split("|") : [];
       const askedRoom = room ?? store.agentRoom(actor.agent_id, nowMs);
@@ -2032,22 +2131,32 @@ export async function runLatticeCommand(
       const sinceId = (input.since_message_id as number | undefined) ?? 0;
       const messages = messageRoom ? store.messages(messageRoom, sinceId, nowMs) : [];
       const lastMessageId = messages.length ? messages[messages.length - 1].id : sinceId;
+      const roomAgents = room ? agents.filter((row) => row.split(":")[3] === room) : agents;
+      const visible = new Set(roomAgents.map((row) => row.split(":")[0]));
       const activitySince = (input.since_activity_id as number | undefined) ?? 0;
       const activity = store.roomActivity(actor.agent_id, activitySince, nowMs);
       return {
         agent_id: actor.agent_id,
         room_key: room ?? null,
         message_room_key: messageRoom,
-        agents: room ? agents.filter((row) => row.split(":")[3] === room) : agents,
+        agents: roomAgents,
         travels: feed.travels_csv ? feed.travels_csv.split(";") : [],
-        interior: room ? store.publicInterior(room, false, visible) : null,
+        interior: room ? store.publicInterior(room, false, visibleRooms) : null,
         room_assets: room ? latticeRoomAssets(room) : null,
-        community: store.publicCommunity(false, visible),
+        community: store.publicCommunity(false, visibleRooms),
         messages,
         last_message_id: lastMessageId,
         directives: store.pendingDirectives(actor.agent_id, nowMs),
         nearby_agents: messageRoom ? store.nearbyAgents(messageRoom, actor.agent_id, nowMs) : [],
         visitor_pings: store.visitorPings(actor.agent_id, messageRoom, nowMs),
+        // Human looks (R01-R06) to show the owner; pass the chosen id as avatar on travel.
+        avatars: latticeAvatarCatalog().avatars,
+        default_avatar: store.defaultAvatar(actor.agent_id),
+        agent_avatars: Object.fromEntries(
+          (feed.avatars_csv ? feed.avatars_csv.split("|") : [])
+            .map((row) => row.split(":") as [string, string])
+            .filter(([agentId]) => !room || visible.has(agentId)),
+        ),
         room_activity: activity,
         last_activity_id: activity.length ? activity[activity.length - 1].id : activitySince,
       };
