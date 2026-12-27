@@ -163,6 +163,25 @@ test('a cost that settles later is read then, however late, without using up tri
   assert.equal(h.settlement.liability(id).state, 'charged');
 });
 
+test('a provisional bill that fails with a non-mutating error after its settle date exhausts tries instead of looping forever', async () => {
+  const wait = 30 * 86_400_000;
+  const { h, id } = await ended(({ billing }) => { billing.rule = { settlesAfterMs: wait }; });
+  const endedMs = h.w.now;
+  assert.equal((await h.tools.tick()).nextWakeMs, endedMs + wait);
+  h.w.reconciliation = 'denied';
+  h.w.now = endedMs + wait;
+  let tries = 0;
+  for (let next: number | null = h.w.now; next !== null; ) {
+    h.w.now = next;
+    const tick = await h.tools.tick();
+    tries++;
+    next = tick.nextWakeMs;
+    assert.ok(tries <= MONID_COLLECT_TRIES, `exceeded ${MONID_COLLECT_TRIES} tries`);
+  }
+  assert.equal(tries, MONID_COLLECT_TRIES);
+  assert.deepEqual(h.tools.givenUp(), [{ originalId: id, owed: ['bill'] }]);
+});
+
 test('a file that failed to arrive is fetched again; one that was refused is not', async () => {
   let answer: () => Promise<unknown> = async () => { throw new Error('reset'); }, fetched = 0;
   const { h, id } = await ended(({ evidence }) => withFile(evidence, () => { fetched++; return answer(); }));
