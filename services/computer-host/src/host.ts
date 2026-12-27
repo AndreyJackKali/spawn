@@ -1,0 +1,515 @@
+import {
+  COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, faultProblem, readHealth, readReport,
+  type ComputerFaultCode, type ComputerOperation, type ComputerProblem, type ComputerReport, type DesiredComputer, type HostHealth, type OperationState, type SeenState,
+} from "./contract.ts";
+import type { ComputerEntry, Journal, OperationEntry } from "./journal.ts";
+import type { HostPorts } from "./ports.ts";
+import { ProviderError, isFault, type ComputerProvider, type MachineSpec, type MachineView, type Target } from "./provider.ts";
+
+export interface HostOptions {
+  server: string;
+  now?: () => number;
+  /** Told of what a person may have to look at. Never gets output, file names or keys. */
+  log?: (event: string, about: Record<string, string | number | null>) => void;
+}
+
+/** After this many tries an operation is given up, and SPAWN decides what is next. */
+const TRIES = 8;
+const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
+
+/** Ends an operation with a reason that SPAWN can show. */
+class Ended extends Error {
+  state: OperationState;
+  seen: SeenState | null;
+  problem: ComputerProblem;
+  constructor(state: "refused" | "failed", problem: ComputerProblem, seen: SeenState | null = null) {
+    super(problem.code);
+    this.state = state; this.problem = problem; this.seen = seen;
+  }
+}
+/** Something newer took the place of the operation that is being carried out. */
+class Overtaken extends Error {}
+const failed = (code: ComputerFaultCode) => new Ended("failed", faultProblem(code), "failed");
+
+/** Carries out what SPAWN asks for, one change at a time for each computer.
+ *
+ * An operation is written down before anything is done. What is done can be done
+ * again without harm, so a host that died picks it up from the start: it looks
+ * at what is there and goes on to what is wanted.
+ *
+ * One thing doesn't wait: what is asked under a newer room lease takes the place
+ * of what is still under way for an older one, since that may open nothing any more. */
+export class ComputerHost {
+  readonly journal: Journal;
+  readonly provider: ComputerProvider;
+  readonly ports: HostPorts;
+  readonly server: string;
+  readonly now: () => number;
+  readonly log: NonNullable<HostOptions["log"]>;
+  private working = new Map<string, Promise<void>>();
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+  private closing = false;
+  /** Other parts of the host that carry out operations of their own kind, or need to know of a change. */
+  readonly handlers = new Map<string, (operation: OperationEntry, entry: ComputerEntry) => Promise<void>>();
+  readonly beforeRest: ((target: Target) => Promise<void> | void)[] = [];
+
+  constructor(journal: Journal, provider: ComputerProvider, ports: HostPorts, options: HostOptions) {
+    this.journal = journal; this.provider = provider; this.ports = ports; this.server = options.server;
+    this.now = options.now ?? Date.now;
+    this.log = options.log ?? (() => {});
+  }
+
+  /* ------------------------------------------------------ what it is asked -- */
+
+  /** Takes an operation in, or answers for one it has already. */
+  accept(kind: string, operation: ComputerOperation<unknown>): ComputerReport {
+    if (kind !== "ensure" && !this.handlers.has(kind)) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "this host doesn't know such an operation");
+    // The answer is made in the same transaction, so that nobody is told "refused" about something that is carried out.
+    const { taken, report } = this.journal.atomic(() => {
+      const taken = this.write(kind, operation);
+      return { taken, report: this.report(operation.computer_id, taken.op_id)! };
+    });
+    if (taken.state === "accepted" || taken.state === "running") this.kick(operation.computer_id);
+    return report;
+  }
+
+  private write(kind: string, operation: ComputerOperation<unknown>): OperationEntry {
+    const known = this.journal.operation(operation.op_id);
+    if (known) {
+      if (known.input_digest !== operation.input_digest || known.kind !== kind || known.computer_id !== operation.computer_id) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED");
+      return known;
+    }
+    const now = this.now();
+    if (Date.parse(operation.expires_at) <= now) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the operation has run out");
+    const entry = this.journal.computer(operation.computer_id);
+    if (entry && operation.generation < entry.generation) throw new ComputerRefusal("COMPUTER_GENERATION_STALE");
+    const lease = kind === "ensure" ? (operation.input as DesiredComputer).lease_generation : null, open = this.journal.openOperation(operation.computer_id);
+    if (entry && lease !== null && lease < entry.newest_lease) throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "an older room lease");
+    if (open) {
+      // Its files may be gone already. Whoever wants it back needs a new machine, with the files from the saved copy.
+      if (open.note["taking"] === true && !["stored", "removed"].includes((operation.input as Partial<DesiredComputer>).wanted!)) throw operation.generation > open.generation ? new ComputerRefusal("COMPUTER_WAKING", "it is being taken away") : new ComputerRefusal("COMPUTER_GENERATION_STALE", "this machine is being taken away. Another one needs a new generation");
+      if (lease === null || open.kind !== "ensure" || lease <= (open.input as DesiredComputer).lease_generation) throw new ComputerRefusal("COMPUTER_WAKING", "another change is under way");
+    }
+    const made: OperationEntry = {
+      op_id: operation.op_id, computer_id: operation.computer_id, generation: operation.generation, kind, input_digest: operation.input_digest, input: operation.input,
+      state: "accepted", problem: null, note: {}, attempts: 0, due_ms: now, made_ms: now,
+    };
+    if (kind === "ensure") {
+      const desired = operation.input as DesiredComputer, takes = desired.wanted === "removed" || (entry !== null && operation.generation > entry.generation && desired.workspace.from !== "keep");
+      if (entry && takes && !desired.lose_unsaved && !putAway(entry) && this.unsaved(entry)) {
+        // Written down, so that the same request gets the same answer once everything is saved.
+        Object.assign(made, { state: "refused", problem: new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem() });
+        this.journal.putOperation(made);
+        return made;
+      }
+      if (open) {
+        this.journal.putOperation({ ...open, state: "failed", problem: new ComputerRefusal("COMPUTER_ROOM_OFF").toProblem() });
+        this.log("overtaken", { computer: operation.computer_id, lease });
+      }
+      this.want(entry, made, desired);
+    } else if (!entry || entry.generation !== operation.generation) throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "no such machine");
+    this.journal.putOperation(made);
+    return made;
+  }
+
+  private want(entry: ComputerEntry | null, operation: OperationEntry, desired: DesiredComputer): void {
+    if (desired.wanted === "awake") {
+      const toolset = this.ports.toolsets.find(desired.toolset.digest);
+      // A computer that has the machine already goes on with the tool set it was made from.
+      const made = entry !== null && entry.generation === operation.generation && entry.made;
+      if (!made && (!toolset || toolset.retired)) throw new ComputerRefusal("COMPUTER_TOOLSET_RETIRED");
+    }
+    const newer = !entry || entry.generation < operation.generation;
+    if (entry && !newer && putAway(entry) && desired.wanted !== "stored" && desired.wanted !== "removed") throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "this machine was taken away. Another one needs a new generation");
+    if (entry && newer && desired.workspace.from === "keep" && entry.filling_generation > entry.filled_generation) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "its workspace is only half put back");
+    const base: ComputerEntry = entry ?? {
+      computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null,
+      filled_generation: 0, filling_generation: 0, made: false, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, problem: null,
+    };
+    this.journal.putComputer({
+      ...base, desired, generation: operation.generation, newest_lease: Math.max(base.newest_lease, desired.lease_generation),
+      // A new generation is a new machine. What was said of the old one doesn't hold for it.
+      ...(newer ? { made: false, boot: null, open_lease: 0, ...this.before(entry, desired), // Files that come from elsewhere have nothing to do with the copies of these.
+        ...(desired.workspace.from === "keep" ? {} : { changed_ms: null, saved_copy: null }) } : {}),
+    }, this.now());
+  }
+
+  /** What a computer counts as until its next generation is there. */
+  private before(entry: ComputerEntry | null, desired: DesiredComputer): Pick<ComputerEntry, "seen" | "problem"> {
+    if (!entry || putAway(entry)) return { seen: "none", problem: null };
+    // The old machine being awake says nothing about the new one.
+    if (desired.wanted === "awake" || entry.seen === "awake") return { seen: "preparing", problem: null };
+    return { seen: entry.seen, problem: entry.seen === "failed" || entry.seen === "waiting" ? entry.problem : null };
+  }
+
+  report(computer: string, about?: string): ComputerReport | null {
+    const entry = this.journal.computer(computer);
+    if (!entry) return null;
+    const named = about ? this.journal.operation(about) : this.journal.lastOperation(computer), operation = named?.computer_id === computer ? named : null;
+    return readReport({
+      schema: COMPUTER_SCHEMA, computer_id: entry.computer_id, generation: entry.generation, revision: entry.revision, lease_generation: entry.open_lease, seen: entry.seen,
+      seen_at: iso(entry.seen_ms), server: this.server, saved_copy: entry.saved_copy, last_used_at: isoOrNull(entry.last_used_ms), changed_at: isoOrNull(entry.changed_ms),
+      commands_running: this.commandsRunning(computer), filled: entry.filled_generation === entry.generation, operation: operation && { op_id: operation.op_id, state: operation.state, problem: operation.problem }, problem: entry.problem,
+    });
+  }
+  /** Replaced by the part that runs commands. */
+  commandsRunning: (computer: string) => number = () => 0;
+
+  page(after: string, most = 100): { computers: ComputerReport[]; next: string | null } {
+    const entries = this.journal.computers(after, most);
+    return { computers: entries.map((entry) => this.report(entry.computer_id)!), next: entries.length === most ? entries.at(-1)!.computer_id : null };
+  }
+
+  async health(): Promise<HostHealth> {
+    let version = "0", supported = false, answers = true, space = { memory_bytes: 0, memory_free_bytes: 0, pool_bytes: 0, pool_used_bytes: 0 };
+    try { ({ version, supported } = await this.provider.version()); space = await this.provider.space(); } catch { answers = false; }
+    return readHealth({
+      schema: COMPUTER_SCHEMA, server: this.server, at: iso(this.now()), provider: { name: this.provider.name, version, answers, supported }, ...space,
+      computers: this.journal.computers().filter((entry) => entry.seen !== "removed" && entry.seen !== "stored" && entry.seen !== "none").length,
+    });
+  }
+
+  /* --------------------------------------------------------- the machinery -- */
+
+  /** Picks up after a restart: what was under way goes on, machines that nobody
+   * wrote down are taken in closed, and what changed meanwhile is noticed. */
+  async recover(): Promise<void> {
+    const { supported, version } = await this.provider.version();
+    if (!supported) throw new Error(`this host was not tested with ${this.provider.name} ${version}`);
+    await this.look();
+    for (const operation of this.journal.openOperations()) this.kick(operation.computer_id);
+  }
+
+  /** Compares the journal with what is there. Run it at the start and then every half minute. */
+  async look(): Promise<void> {
+    // The list takes a while. What changed since it was asked for is looked at next time.
+    const before = new Map(this.journal.computers().map((entry) => [entry.computer_id, entry.revision]));
+    const there = new Map((await this.provider.list()).map((view) => [view.computer_id, view]));
+    for (const [computer, revision] of before) {
+      const view = there.get(computer) ?? null, entry = this.journal.computer(computer)!;
+      if (entry.revision !== revision || this.working.has(computer) || this.journal.openOperation(computer)) continue;
+      // Held, so that an operation that comes in meanwhile waits for it.
+      await this.hold(computer, () => this.noticed(entry, view));
+    }
+    for (const view of there.values()) {
+      if (/^cmp_template/.test(view.computer_id) || this.journal.computer(view.computer_id)) continue;
+      // The journal was lost, or this is a stray. Either way it stays shut, and SPAWN says which it is.
+      await this.hold(view.computer_id, async () => {
+        await this.ports.gateway.close(view);
+        if (this.journal.computer(view.computer_id)) return;
+        this.log("found_without_record", { computer: view.computer_id, generation: view.generation });
+        this.journal.putComputer({
+          computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null,
+          filled_generation: view.generation, filling_generation: 0, made: true, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), problem: null,
+        }, this.now());
+      });
+    }
+  }
+
+  private async noticed(entry: ComputerEntry, listed: MachineView | null): Promise<void> {
+    if (!["awake", "asleep", "off"].includes(entry.seen) || listed?.state === "moving") return;
+    // Nothing is called gone on the word of a list alone.
+    const view = listed?.generation === entry.generation ? listed : await this.provider.observe(entry.computer_id);
+    if (view?.state === "moving") return;
+    if (view?.generation !== entry.generation) {
+      const files = await this.provider.hasWorkspace(entry.computer_id);
+      // Turned off, and there is no machine of this generation, or not yet. Its files are what counts.
+      if (entry.seen === "off" && !entry.made && files) return;
+      await this.ports.gateway.close(entry);
+      this.log("machine_gone", { computer: entry.computer_id, generation: entry.generation, files: files ? "kept" : "gone" });
+      this.set(entry.computer_id, { seen: files ? "off" : "none", open_lease: 0, made: false, boot: null, problem: files ? null : faultProblem("COMPUTER_LOST") });
+      return;
+    }
+    const now = seenOf(view), restarted = view.boot !== null && entry.boot !== null && view.boot !== entry.boot;
+    if (now === entry.seen && !restarted) return;
+    // The server restarted, or its machine did. Its programs are gone, and it is opened again only through the usual steps.
+    await this.ports.gateway.close(entry);
+    this.log("machine_changed", { computer: entry.computer_id, from: entry.seen, to: now });
+    this.set(entry.computer_id, { seen: now, open_lease: 0, boot: view.boot });
+  }
+
+  /** Lets the operation of a computer go on, if there is one and nobody works on it. */
+  kick(computer: string): void {
+    if (this.closing || this.working.has(computer)) return;
+    void this.hold(computer, () => this.work(computer));
+  }
+  private hold(computer: string, act: () => Promise<void>): Promise<void> {
+    const work = act().catch((error: unknown) => { this.log("fault", { computer, error: error instanceof Error ? error.name : "unknown" }); }).finally(() => {
+      this.working.delete(computer);
+      const next = this.closing ? null : this.journal.openOperation(computer);
+      if (!next) return;
+      const timer = setTimeout(() => { this.timers.delete(timer); this.kick(computer); }, Math.max(0, next.due_ms - this.now()));
+      this.timers.add(timer);
+    });
+    this.working.set(computer, work);
+    return work;
+  }
+  /** Waits until nothing is under way or waiting for its next try. For tests and for a calm end. */
+  async idle(): Promise<void> {
+    while (this.working.size > 0 || this.timers.size > 0) { await Promise.allSettled(this.working.values()); await new Promise((resolve) => setTimeout(resolve, 1)); }
+  }
+  async close(): Promise<void> {
+    this.closing = true;
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
+    await Promise.allSettled(this.working.values());
+  }
+
+  private async work(computer: string): Promise<void> {
+    await Promise.resolve();
+    const operation = this.journal.openOperation(computer);
+    if (!operation || operation.due_ms > this.now()) return;
+    operation.state = "running";
+    operation.attempts += 1;
+    this.journal.putOperation(operation);
+    try {
+      const handler = this.handlers.get(operation.kind);
+      if (handler) await handler(operation, this.journal.computer(computer)!);
+      else if (operation.kind === "ensure") await this.converge(operation);
+      else throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "this host doesn't know such an operation");
+      if (this.counts(operation)) this.end(operation, "done", null);
+    } catch (error) {
+      if (this.counts(operation)) this.failed(operation, error);
+    }
+  }
+  /** Whether nothing took its place meanwhile. */
+  private counts(operation: OperationEntry): boolean {
+    const now = this.journal.operation(operation.op_id);
+    return now !== null && (now.state === "running" || now.state === "accepted");
+  }
+  /** Goes before each step, so that what was overtaken goes no further. */
+  private go(operation: OperationEntry): void { if (!this.counts(operation)) throw new Overtaken(); }
+  /** Writes down how far it got. */
+  private note(operation: OperationEntry, name: string, value: unknown): void {
+    this.go(operation);
+    operation.note[name] = value;
+    this.journal.putOperation(operation);
+  }
+
+  private failed(operation: OperationEntry, error: unknown): void {
+    if (error instanceof Ended) return this.end(operation, error.state, error.problem, error.seen);
+    if (error instanceof ComputerRefusal) return this.end(operation, "refused", error.toProblem());
+    if (isFault(error, "no_space")) {
+      // An asleep machine stays as it is. A new one was not made. Both wait.
+      return this.end(operation, "failed", new ComputerRefusal("COMPUTER_NO_SPACE").toProblem(), "waiting");
+    }
+    if (isFault(error, "gone")) return this.end(operation, "failed", faultProblem("COMPUTER_LOST"), "none");
+    if (isFault(error, "called_off") || isFault(error, "refused")) return this.end(operation, "failed", faultProblem("COMPUTER_CANNOT_START"), "failed");
+    if (!(error instanceof ProviderError)) this.log("fault", { computer: operation.computer_id, error: error instanceof Error ? error.name : "unknown" });
+    // The answer was lost, nothing answers, or something broke that nobody thought of. What was done can be done again.
+    if (operation.attempts >= TRIES) return this.end(operation, "failed", new ComputerRefusal("COMPUTER_UNREACHABLE").toProblem());
+    operation.due_ms = this.now() + RETRY_MS[Math.min(operation.attempts - 1, RETRY_MS.length - 1)]!;
+    this.journal.putOperation(operation);
+  }
+
+  private end(operation: OperationEntry, state: OperationState, problem: ComputerProblem | null, seen: SeenState | null = null): void {
+    this.journal.atomic(() => {
+      operation.state = state;
+      operation.problem = problem;
+      this.journal.putOperation(operation);
+      if (seen) this.set(operation.computer_id, { seen, open_lease: 0, problem });
+      else this.set(operation.computer_id, problem ? {} : { problem: null });
+    });
+    if (problem) this.log("operation_ended", { computer: operation.computer_id, kind: operation.kind, state, code: problem.code });
+  }
+
+  set(computer: string, change: Partial<ComputerEntry>): ComputerEntry {
+    const entry = this.journal.computer(computer)!, now = this.now();
+    return this.journal.putComputer({ ...entry, ...change, seen_ms: change.seen !== undefined && change.seen !== entry.seen ? now : entry.seen_ms }, now);
+  }
+
+  /* ------------------------------------------------- from wanted to there -- */
+
+  private async converge(operation: OperationEntry): Promise<void> {
+    const entry = this.journal.computer(operation.computer_id)!, desired = operation.input as DesiredComputer;
+    switch (desired.wanted) {
+      case "awake": return this.toAwake(operation, entry, desired);
+      case "asleep": return this.toAsleep(operation, entry);
+      case "off": return this.toOff(operation, entry);
+      case "stored": return this.toStored(operation, entry);
+      case "removed": return this.toGone(operation, entry, "removed");
+    }
+  }
+
+  private async toAwake(operation: OperationEntry, entry: ComputerEntry, desired: DesiredComputer): Promise<void> {
+    const target: Target = { computer_id: entry.computer_id, generation: entry.generation }, op = operation.op_id;
+    if (entry.seen === "awake" && entry.open_lease === desired.lease_generation && !desired.restart && entry.made) {
+      const view = await this.provider.observe(entry.computer_id);
+      this.go(operation);
+      // Only its rules may differ, and those are given again as a whole. All else has to be as asked, as on any other way in.
+      if (view?.state === "running" && view.boot === entry.boot && asAsked(view, entry, desired)) return this.ports.gateway.open(target, { lease_generation: desired.lease_generation, rules: desired.rules });
+    }
+    // Shut before anything else, so that nothing gets out under an older lease or identity.
+    await this.ports.gateway.close(target);
+    this.go(operation);
+    this.set(entry.computer_id, { seen: "preparing", open_lease: 0 });
+
+    if (desired.restart) await this.restart(operation, target);
+    const spec = this.spec(entry, desired);
+    this.go(operation);
+    let machine: MachineView;
+    try { machine = await this.provider.ensure(spec, op); } catch (error) {
+      // A machine without its files is of no use. What takes it away leaves every workspace alone, in case that was only a wrong answer.
+      if (isFault(error, "gone")) await this.provider.discard(target, op);
+      throw error;
+    }
+    for (;;) {
+      this.go(operation);
+      if (this.journal.computer(entry.computer_id)!.filled_generation !== entry.generation) {
+        if (desired.workspace.from === "saved") {
+          this.set(entry.computer_id, { filling_generation: entry.generation });
+          await this.ports.restore.restore(target, desired.workspace.saved_copy!);
+          this.go(operation);
+        }
+        // Files that came with the machine are not a change to them.
+        this.set(entry.computer_id, { filled_generation: entry.generation, ...(desired.workspace.from === "keep" ? {} : { changed_ms: null }) });
+      }
+      this.set(entry.computer_id, { made: true, boot: machine.boot });
+      if (this.journal.computer(entry.computer_id)!.identity_machine === machine.machine || await this.ports.agent.renew(target)) break;
+      // It may be the copy that is wrong and not the computer, so it is made once more, with its files kept.
+      // Only once it is certain that the first one went does a second failure count.
+      if (operation.note["replaced"] === true) throw failed("COMPUTER_IDENTITY_NOT_RENEWED");
+      this.log("identity_not_renewed", { computer: entry.computer_id });
+      this.go(operation);
+      await this.provider.discard(target, op);
+      this.note(operation, "replaced", true);
+      machine = await this.provider.ensure(spec, op);
+    }
+    this.go(operation);
+    this.set(entry.computer_id, { identity_machine: machine.machine });
+
+    // Read back what the provider really has. Anything else than asked keeps it shut.
+    const view = await this.provider.observe(entry.computer_id);
+    if (!view || view.state !== "running") throw new ProviderError("unclear", "it stopped again");
+    this.go(operation);
+    if (!asAsked(view, entry, desired)) {
+      await this.provider.stop(target, op, { force: true });
+      throw failed("COMPUTER_RULES_DIFFER");
+    }
+    await this.ports.gateway.open(target, { lease_generation: desired.lease_generation, rules: desired.rules });
+    if (!this.counts(operation)) { await this.ports.gateway.close(target); throw new Overtaken(); }
+    this.set(entry.computer_id, { seen: "awake", open_lease: desired.lease_generation, boot: view.boot, problem: null });
+  }
+
+  /** Stops it once. A host that died in between can tell whether that was done: it
+   * wrote it down, or the machine is stopped, or it gives another mark of its last start. */
+  private async restart(operation: OperationEntry, target: Target): Promise<void> {
+    if (operation.note["stopped"] === true) return;
+    const view = await this.provider.observe(target.computer_id);
+    if (!view || view.generation !== target.generation || view.state === "stopped") return;
+    // A machine that hangs gives no mark. It is the one that needs the restart most, so it is stopped all the same.
+    if (view.boot !== null) {
+      if (operation.note["boot"] === undefined) this.note(operation, "boot", view.boot);
+      else if (operation.note["boot"] !== view.boot) return;
+    }
+    await this.rest(target);
+    this.go(operation);
+    await this.provider.stop(target, operation.op_id);
+    this.note(operation, "stopped", true);
+  }
+
+  private spec(entry: ComputerEntry, desired: DesiredComputer): MachineSpec {
+    const toolset = this.ports.toolsets.find(desired.toolset.digest);
+    if (!toolset) throw new ComputerRefusal("COMPUTER_TOOLSET_RETIRED");
+    return {
+      computer_id: entry.computer_id, generation: entry.generation, toolset: desired.toolset, image: toolset.image, size: desired.size, boot_disk_bytes: toolset.boot_disk_bytes,
+      workspace_bytes: COMPUTER_LIMITS.workspaceBytes, // Once it was filled it is never made anew. If it isn't there then, it was lost, and that has to be said.
+      workspace: desired.workspace.from === "keep" || entry.filled_generation === entry.generation ? "keep" : "empty",
+    };
+  }
+
+  private async rest(target: Target): Promise<void> {
+    for (const call of this.beforeRest) await call(target);
+  }
+
+  private async toAsleep(operation: OperationEntry, entry: ComputerEntry): Promise<void> {
+    const target: Target = entry, view = await this.provider.observe(entry.computer_id);
+    // Only an older machine is left, or none. Neither has anything worth keeping in its memory.
+    if (view?.generation !== entry.generation) return this.toOff(operation, entry);
+    if (view.state === "running") {
+      const lease = entry.open_lease, rules = entry.desired?.rules;
+      await this.ports.gateway.close(target);
+      this.set(entry.computer_id, { open_lease: 0 });
+      this.go(operation);
+      try { await this.provider.sleep(target, operation.op_id); } catch (error) {
+        if (!isFault(error, "called_off")) throw error;
+        // It runs on, so it has to be usable again.
+        this.go(operation);
+        if (lease > 0 && rules) await this.ports.gateway.open(target, { lease_generation: lease, rules });
+        this.set(entry.computer_id, { seen: "awake", open_lease: lease });
+        throw new Ended("failed", faultProblem("COMPUTER_STAYED_AWAKE"));
+      }
+    } else await this.ports.gateway.close(target);
+    this.go(operation);
+    this.set(entry.computer_id, { seen: view.state === "stopped" ? "off" : "asleep", open_lease: 0 });
+  }
+
+  private async toOff(operation: OperationEntry, entry: ComputerEntry): Promise<void> {
+    const target: Target = entry;
+    await this.ports.gateway.close(target);
+    this.set(entry.computer_id, { open_lease: 0 });
+    const view = await this.provider.observe(entry.computer_id);
+    this.go(operation);
+    if (!view) {
+      // Its files can be there without a machine: the old one went, and the new one couldn't be made.
+      const files = await this.provider.hasWorkspace(entry.computer_id);
+      this.go(operation);
+      this.set(entry.computer_id, { seen: files ? "off" : "none", made: false, boot: null });
+      if (!files && (entry.filled_generation === entry.generation || (entry.desired?.workspace.from === "keep" && entry.filled_generation > 0))) throw new ProviderError("gone");
+      return;
+    }
+    // The one that is there can be older, when the one that should have replaced it wasn't made.
+    const there: Target = { computer_id: entry.computer_id, generation: view.generation };
+    if (there.generation !== entry.generation) await this.ports.gateway.close(there);
+    if (view.state !== "stopped") { await this.rest(there); this.go(operation); await this.provider.stop(there, operation.op_id); this.go(operation); }
+    this.set(entry.computer_id, { seen: "off", boot: null });
+  }
+
+  private async toStored(operation: OperationEntry, entry: ComputerEntry): Promise<void> {
+    // What the server lost wasn't put away. The saved copy may be older than what was there.
+    if (operation.note["taking"] !== true && entry.filled_generation === entry.generation && !await this.provider.hasWorkspace(entry.computer_id)) throw new ProviderError("gone");
+    // SPAWN has it saved first. Should it ever not have, the files count for more than the space.
+    if (this.unsaved(entry)) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "there are changes that no saved copy has");
+    await this.toGone(operation, entry, entry.saved_copy ? "stored" : "none");
+  }
+
+  /** Whether there may be changes that no saved copy has. What runs can change something at any moment. */
+  private unsaved(entry: ComputerEntry): boolean {
+    return entry.seen !== "none" && ((entry.changed_ms !== null && (entry.saved_copy === null || entry.changed_ms > Date.parse(entry.saved_copy.taken_at))) || this.commandsRunning(entry.computer_id) > 0);
+  }
+  private async toGone(operation: OperationEntry, entry: ComputerEntry, as: SeenState): Promise<void> {
+    const target: Target = entry;
+    await this.ports.gateway.close(target);
+    this.set(entry.computer_id, { open_lease: 0 });
+    await this.rest(target);
+    // Whatever wants it back from here on would find it half gone.
+    this.note(operation, "taking", true);
+    await this.provider.remove(target, operation.op_id);
+    if (await this.provider.observe(entry.computer_id)) throw new ProviderError("unclear", "it is still there");
+    this.set(entry.computer_id, { seen: as, made: false, boot: null, filled_generation: 0, filling_generation: 0 });
+  }
+
+  /** Takes away what unclear answers left on the server. */
+  async sweep(): Promise<number> {
+    const gone = await this.provider.sweep((computer) => {
+      if (this.working.has(computer) || this.journal.openOperation(computer)) return "all";
+      const entry = this.journal.computer(computer);
+      if (entry) return putAway(entry) ? null : entry.generation;
+      // A computer that the journal doesn't know means that the journal was lost, and its files may be all there is.
+      return /^cmp_template/.test(computer) ? null : "all";
+    }, COMPUTER_LIMITS.sweepAfterSeconds * 1000);
+    if (gone > 0) this.log("swept", { things: gone });
+    return gone;
+  }
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const isoOrNull = (ms: number | null) => (ms === null ? null : iso(ms));
+const seenOf = (view: MachineView): SeenState => (view.state === "running" ? "awake" : view.state === "asleep" ? "asleep" : view.state === "stopped" ? "off" : "preparing");
+/** Whether everything of it was taken off this server on purpose. */
+const putAway = (entry: ComputerEntry) => entry.seen === "removed" || entry.seen === "stored" || (entry.seen === "none" && entry.desired?.wanted === "stored");
+/** Whether the provider really has what was asked for. */
+function asAsked(view: MachineView, entry: ComputerEntry, desired: DesiredComputer): boolean {
+  const { networks, shares_network, may_reach, workspace_attached, sized } = view.facts;
+  return view.generation === entry.generation && view.toolset.digest === desired.toolset.digest && view.size === desired.size && networks === 1 && !shares_network && may_reach === "nothing" && workspace_attached && sized;
+}

@@ -81,7 +81,7 @@ flowchart LR
 | **Gateway** | The only way out of a computer. Allows named sites and adds keys on the way | New: `services/computer-gateway/` |
 | **Tool sets** | Reviewed images with tools already installed | New: `backrooms/toolsets/` |
 
-**Why a separate host service.** virtax's TypeScript SDK speaks gRPC through `@grpc/grpc-js` and needs Node 22 or Bun **[V]**, so it doesn't run in a Cloudflare Worker **[A, C04]**. The host also holds virtax's API key. virtax's documentation describes no narrower rights for a key, and its roadmap lists roles as future work **[V]**. So one key can do anything in the cluster, and it must stay in one place.
+**Why a separate host service.** virtax's TypeScript SDK speaks gRPC through `@grpc/grpc-js` and needs Node 22 or Bun **[V]**, so it doesn't run in a Cloudflare Worker: `@grpc/grpc-js` is built on `node:http2`, which Workers only have as a stub that does nothing **[V]**. The host also holds virtax's API key. virtax's documentation describes no narrower rights for a key, and its roadmap lists roles as future work **[V]**. So one key can do anything in the cluster, and it must stay in one place.
 
 **Why a separate controller.** A fault in computer control must not stop a room from opening. The controller runs as its own small Worker or module, and the room only writes a row for it.
 
@@ -160,6 +160,9 @@ Every operation carries `op_id`, `computer_id`, `generation`, a digest of its in
 - **Same `op_id`, other input:** `COMPUTER_OPERATION_REUSED`.
 - **A lower generation than the host has seen:** `COMPUTER_GENERATION_STALE`. An old message can't touch a new machine.
 - **One change at a time** for each computer. A second one waits or is refused, never interleaved.
+- **A newer room lease goes first.** What is asked under it takes the place of what is still under way under an older one, at its next step. So turning a room off never waits for a wake.
+- **An older room lease than the newest one named is refused**, whatever its generation.
+- **A host is believed only about itself.** SPAWN takes a report only from the server it asked, and a saved copy only if it gave out that copy's place for that very machine.
 
 virtax's API takes no idempotency key, and an answer can be `OutcomeUnknown`, which means the change may or may not have been made **[V]**. Machine names don't have to be unique either **[V]**. So the adapter puts the `op_id` on every machine, disk, network and point as a label, and after an unclear answer it lists by that label before it asks again.
 
@@ -187,7 +190,7 @@ HTTPS, JSON, one name per server.
 | `POST /v1/publications` | Build a published computer from a recipe |
 | `GET /v1/health` | Space, versions, and whether virtax answers |
 
-Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
+Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id, with Ed25519. The host holds only SPAWN's public keys, so a stolen server can't sign as SPAWN. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
 
 ### Refusals
 
@@ -679,6 +682,7 @@ Read on December 26 and 27, 2026: the [virtax documentation](https://docs.virtax
 | Machines kept from the servers | [Node guard](https://docs.virtax.dev/internals/node-guard) |
 | Upgrades with one worker | [Upgrades](https://docs.virtax.dev/setup/upgrades) |
 | Control state backup | [Backups](https://docs.virtax.dev/setup/backups) |
+| Workers have no working `node:http2` | [Cloudflare's list of Node.js modules](https://developers.cloudflare.com/workers/runtime-apis/nodejs/) |
 | Speeds | [Performance](https://docs.virtax.dev/internals/performance) |
 | License, roadmap (sandbox, roles, graphics cards) | [README](https://github.com/boxd-sh/virtax/blob/5e2917f3/README.md) |
 | Hourly report | [Licenses](https://docs.virtax.dev/setup/licenses) |
@@ -688,7 +692,6 @@ Read on December 26 and 27, 2026: the [virtax documentation](https://docs.virtax
 
 | Assumption | Ticket |
 | --- | --- |
-| The SDK can't run in a Worker | C04 |
 | A network for each computer scales to hundreds on one server. The documentation gives no limit | C21 |
 | The gateway address works from a machine that is allowed nothing out | C21 |
 | Machines run on while a single control node restarts | C21 |

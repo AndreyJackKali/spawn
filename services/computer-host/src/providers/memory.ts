@@ -101,7 +101,7 @@ export class MemoryProvider implements ComputerProvider {
   protected view(machine: MemoryMachine): MachineView {
     const { server } = this;
     return {
-      computer_id: machine.label.computer_id, generation: machine.label.generation, state: machine.state, toolset: machine.spec.toolset, size: machine.spec.size, boot: machine.state === "running" ? `${machine.name}:${machine.boots}` : null,
+      machine: machine.name, computer_id: machine.label.computer_id, generation: machine.label.generation, state: machine.state, toolset: machine.spec.toolset, size: machine.spec.size, boot: machine.state === "running" ? `${machine.name}:${machine.boots}` : null,
       facts: {
         networks: 1, shares_network: [...server.machines.values()].some((other) => other !== machine && other.network === machine.network),
         may_reach: machine.may_reach, workspace_attached: machine.workspace !== null && server.disks.get(machine.workspace)?.label?.computer_id === machine.label.computer_id, sized: true,
@@ -114,8 +114,11 @@ export class MemoryProvider implements ComputerProvider {
     const { server } = this, label: Label = { computer_id: spec.computer_id, generation: spec.generation, op };
     let machine = this.found(spec.computer_id);
     if (machine && machine.label.generation > spec.generation) throw new ProviderError("stale");
+    if (spec.workspace === "keep" && !await this.hasWorkspace(spec.computer_id)) throw new ProviderError("gone", "there is no workspace to keep");
+    // Its disk is gone, so it can't go on.
+    if (machine && !server.disks.has(machine.boot_disk)) { server.machines.delete(this.key(machine)); machine = null; }
     if (machine && machine.label.generation === spec.generation) {
-      if (machine.workspace === null) await this.attach(machine, spec, label);
+      if (machine.workspace === null || !server.disks.has(machine.workspace)) await this.attach(machine, spec, label);
       if (machine.state === "asleep") return this.wake(spec, op);
       if (machine.state === "stopped") return this.start(spec, op);
       return this.view(machine);
@@ -151,7 +154,7 @@ export class MemoryProvider implements ComputerProvider {
     const workspaces = [...server.disks].filter(([, disk]) => disk.kind === "workspace" && disk.label?.computer_id === spec.computer_id).sort((a, b) => b[1].label!.generation - a[1].label!.generation);
     let disk = workspaces.find(([, one]) => one.label!.generation === spec.generation || spec.workspace === "keep")?.[0];
     if (!disk) {
-      if (spec.workspace === "keep") throw new ProviderError("refused", "there is no workspace to keep");
+      if (spec.workspace === "keep") throw new ProviderError("gone", "there is no workspace to keep");
       disk = server.id("dsk");
       await this.change("disk.create", () => server.disks.set(disk!, { label, made_ms: server.now(), kind: "workspace", files: new Map(), bytes: spec.workspace_bytes }));
     }
@@ -167,6 +170,9 @@ export class MemoryProvider implements ComputerProvider {
   async observe(computer: string): Promise<MachineView | null> {
     const machine = this.found(computer);
     return machine && this.view(machine);
+  }
+  async hasWorkspace(computer: string): Promise<boolean> {
+    return [...this.server.disks.values()].some((disk) => disk.kind === "workspace" && disk.label?.computer_id === computer);
   }
   async sleep(target: Target, _op: string): Promise<MachineView> {
     const machine = this.at(target);
