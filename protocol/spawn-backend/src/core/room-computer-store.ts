@@ -1,7 +1,7 @@
 import {
   COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, canonical, computerRules, faultProblem, flag, isRefusalCode, isSettled, listOf, makeOperation, objectOf, oneOf, operationIdFor, readComputerRecord,
   readEnsure, readReport, readSave, savedCopyIdFor, savedCopyPin, seenCanBecome, siteName, toolsetPin,
-  type ComputerOperation, type ComputerProblem, type ComputerRecord, type ComputerRules, type ComputerSize, type DesiredComputer,
+  type ComputerOperation, type ComputerProblem, type ComputerRecord, type ComputerReport, type ComputerRules, type ComputerSize, type DesiredComputer,
   type PublicationPin, type SaveInput, type SavedCopyPin, type SeenState, type ToolsetPin,
 } from "./room-computer.ts";
 import type { ComputerLoad } from "./room-computer-scheduler.ts";
@@ -94,6 +94,8 @@ interface ComputerRow {
   lose_unsaved: boolean;
   /** The generation whose workspace these files began in. Every later one kept them. */
   files_since: number;
+  /** Its server said of an older generation that it lost the files, and nobody was told yet. */
+  lost_before: boolean;
   /** What the record said before an act that a host can still refuse because of changes that nobody saved. */
   undo: { generation: number; row: string; /** The sites that came with the act. */ sites: string[] | null } | null;
   /** The newest generation that was ever sent, and where its files were to come from. After an act was taken
@@ -216,7 +218,7 @@ export class RoomComputerStore {
           last_used_at: null, problem: null,
         },
         rules: { sites: given.sites, keys: [] }, powered: given.powered, workspace: { from: "empty", saved_copy: null },
-        opened_lease: null, revision: 0, failures: 0, changed_ms: null, filled: false, placed: false, must_restart: false, resting: false, waits_ms: null, commands: 0, stay_until_ms: null, giving_way: false, heard_ms: this.port.now(), off_ms: given.powered ? null : this.port.now(), lose_unsaved: true, files_since: 1, undo: null, highest: { generation: 1, workspace: { from: "empty", saved_copy: null } },
+        opened_lease: null, revision: 0, failures: 0, changed_ms: null, filled: false, placed: false, must_restart: false, resting: false, waits_ms: null, commands: 0, stay_until_ms: null, giving_way: false, heard_ms: this.port.now(), off_ms: given.powered ? null : this.port.now(), lose_unsaved: true, files_since: 1, lost_before: false, undo: null, highest: { generation: 1, workspace: { from: "empty", saved_copy: null } },
       };
       row.record.computer_id = row.computer_id;
       this.port.sql.exec("INSERT INTO room_computers_v1(computer_id,room_id,seen,wanted,server,body) VALUES(?,?,?,?,?,?)",
@@ -571,7 +573,11 @@ export class RoomComputerStore {
       }
       // The answer to an operation counts whatever the machine is by now.
       if (report.operation) this.answered(row, report.operation.op_id, report.operation.state, report.operation.problem);
-      if (report.generation < record.generation || report.revision < row.revision) { this.save(row); return { result: "older" }; }
+      if (report.generation < record.generation || report.revision < row.revision) {
+        if (report.generation < record.generation) this.olderMachine(row, report);
+        this.save(row);
+        return { result: "older" };
+      }
       row.heard_ms = this.port.now();
       row.revision = report.revision;
       // The host has taken it, and with it the decision about the files.
@@ -599,7 +605,10 @@ export class RoomComputerStore {
       if (report.seen === "off" || to === "stored" || to === "none") row.must_restart = false;
       // There was no space, and nothing of it is there. Any server may take it now.
       const free = to === "waiting" && !row.filled && row.workspace.from !== "keep" && this.openCount(row.computer_id) === 0;
-      record.problem = report.problem ?? (record.problem?.code === "COMPUTER_SAVE_FAILED" && isDirty(row) ? record.problem : null);
+      // It was put away without its files, and only what was said before tells that they were lost and not saved.
+      const lostBefore = row.lost_before && (to === "stored" || to === "none") && row.workspace.from === "keep" ? faultProblem("COMPUTER_LOST") : null;
+      row.lost_before = false;
+      record.problem = report.problem ?? lostBefore ?? (record.problem?.code === "COMPUTER_SAVE_FAILED" && isDirty(row) ? record.problem : null);
       // It can't be saved as it is, or a command would only change it again, so it isn't put away. Once it is awake and idle there is another chance.
       const refused = report.operation?.state === "refused" && report.operation.problem?.code === "COMPUTER_SAVE_FAILED";
       if (refused && record.wanted === "stored" && !gone && (!canSave(row) || report.commands_running > 0)) {
@@ -614,6 +623,20 @@ export class RoomComputerStore {
       this.enqueueNeeded(row, `seen:${record.generation}:${row.revision}`);
       return { result: "taken", through_unknown: missed };
     });
+  }
+
+  /** A server speaks of a machine that another generation was to replace, so what replaces it never came there.
+   * As long as that is on its way there is nothing to do. Otherwise nobody would ever ask again. */
+  private olderMachine(row: ComputerRow, report: ComputerReport): void {
+    const { record } = row;
+    if (report.problem?.code === "COMPUTER_LOST") row.lost_before = true;
+    // Once the new one was filled, this is only an old message that comes late.
+    if (row.filled || this.openCount(row.computer_id) > 0) return;
+    const runs = report.seen === "awake" || report.seen === "preparing";
+    if (!runs && record.seen !== "unknown") return;
+    const opId = operationIdFor(row.computer_id, "reconcile", `older:${record.generation}:${report.generation}:${report.revision}`);
+    if (this.op(opId)) return;
+    this.enqueue(row, opId, "ensure", '{"act":"reconcile"}', null, false, this.port.now() + (row.failures === 0 ? 0 : retryAfter(row.failures - 1)));
   }
 
   /** A host refused an operation outright, before it did anything. */
@@ -703,6 +726,7 @@ export class RoomComputerStore {
     this.nextGeneration(row, fromSaved(record.saved_copy));
     row.placed = row.must_restart = false;
     row.lose_unsaved = true;
+    row.lost_before = false;
     row.undo = null;
     row.revision = row.failures = 0;
     record.problem = had && !removing ? faultProblem("COMPUTER_LOST") : null;
@@ -881,6 +905,7 @@ function parseRow(body: string): ComputerRow {
   row.off_ms ??= row.powered ? null : row.heard_ms;
   row.lose_unsaved ??= true;
   row.files_since ??= row.workspace.from === "keep" ? 1 : row.record.generation;
+  row.lost_before ??= false;
   row.undo ??= null;
   row.highest ??= { generation: row.record.generation, workspace: row.workspace };
   return row;

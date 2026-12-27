@@ -780,6 +780,78 @@ test("a computer is stopped five minutes after its room was turned off, whenever
   }
 });
 
+/** Asks as SPAWN's own round does, once a minute, with a look at the server in between. */
+function minutes(bench, host, id, count) {
+  const sent = [];
+  for (let minute = 0; minute < count; minute++) {
+    bench.ms += 60_000;
+    bench.store.reconcile("room_1");
+    bench.store.observe(host.server, host.report(id));
+    for (const due of bench.store.take()) { sent.push(`${due.kind} ${due.operation.input.wanted ?? ""} ${due.operation.generation}`); bench.store.observe(host.server, host.carryOut(due)); }
+  }
+  return sent;
+}
+
+for (const what of ["reset", "restore"]) test(`an old machine that starts after its ${what} ran out is stopped`, (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id;
+  awake(bench, host); bench.ms += 1000; host.change(id); bench.ms += 1000;
+  bench.store.ask("room_1", "save", { act: "save" }, 1); settle(bench, host);
+  const { saved_copy } = bench.store.get("room_1");
+  bench.store.setPower("room_1", false, 2); settle(bench, host);
+  // On and off again. The host took the wake in, and then its server went away.
+  bench.store.setPower("room_1", true, 3);
+  const [wake] = bench.store.take();
+  bench.store.setPower("room_1", false, 4);
+  bench.store.ask("room_1", "act", what === "reset" ? { act: "reset" } : { act: "restore", saved_copy, without_saving: true }, 4);
+  for (let minute = 0; minute < 20; minute++) { bench.ms += 60_000; bench.store.take(); }
+  // It comes back, and goes on with what it had.
+  host.carryOut(wake);
+  assert.deepEqual([host.machines.get(id).seen, host.machines.get(id).generation, bench.store.get("room_1").generation], ["awake", 1, 2]);
+  assert.deepEqual(minutes(bench, host, id, 60), ["ensure off 2"], "once is enough");
+  assert.deepEqual([host.machines.get(id).seen, bench.store.get("room_1").seen], ["off", "off"]);
+});
+
+test("a server that comes back with an older machine is asked again, and its computer isn't unknown for ever", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id;
+  awake(bench, host); bench.ms += 1000; host.change(id);
+  bench.store.ask("room_1", "sleep", { act: "sleep" }, 1); settle(bench, host);
+  bench.store.ask("room_1", "act", { act: "reset" }, 1);
+  bench.store.take();
+  bench.store.silent(host.server);
+  for (let minute = 0; minute < 20; minute++) { bench.ms += 60_000; bench.store.take(); }
+  assert.equal(bench.store.get("room_1").seen, "unknown");
+  assert.deepEqual(minutes(bench, host, id, 30), ["ensure asleep 2"]);
+  assert.equal(bench.store.get("room_1").seen, "asleep");
+});
+
+test("a late word about an older machine asks for nothing once the new one is there", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id;
+  awake(bench, host);
+  const late = host.report(id);
+  bench.store.ask("room_1", "act", { act: "reset" }, 1); settle(bench, host);
+  bench.store.ask("room_1", "sleep", { act: "sleep" }, 1); settle(bench, host);
+  assert.equal(bench.store.observe(host.server, late).result, "older");
+  assert.deepEqual(bench.store.take(), []);
+});
+
+for (const [then, problem] of [["store", "COMPUTER_LOST"], ["restore", undefined]]) test(`files that the server lost during a reset, and then a ${then}`, (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id, lost = faultProblem("COMPUTER_LOST");
+  awake(bench, host); bench.ms += 1000; host.change(id); bench.ms += 1000;
+  bench.store.ask("room_1", "save", { act: "save" }, 1); settle(bench, host); bench.ms += 1000;
+  const { saved_copy } = bench.store.get("room_1");
+  bench.store.ask("room_1", "act", { act: "reset" }, 1);
+  assert.equal(bench.store.take().length, 1, "it is on its way, and is never heard of again");
+  bench.store.ask("room_1", "then", then === "store" ? { act: "store" } : { act: "restore", saved_copy, without_saving: true }, 1);
+  host.machines.get(id).seen = "none";
+  bench.store.observe(host.server, host.report(id, null, { problem: lost, filled: false }));
+  bench.ms += 16 * 60_000; settle(bench, host);
+  assert.equal(host.acts.at(-1), then === "store" ? "stored/keep" : "awake/saved");
+  const { problem: said, seen } = bench.store.get("room_1");
+  assert.deepEqual([seen, said?.code], [then === "store" ? "stored" : "awake", problem], "what was lost is said, and only when it was to be kept");
+  // It is said until it is woken again, and not after that.
+  if (then === "store") { awake(bench, host); assert.equal(bench.store.get("room_1").problem, null); }
+});
+
 test("a row that was written before these fields were there can be used", (t) => {
   const bench = new Bench(t), host = new Host(bench);
   for (const room of ["room_1", "room_2"]) bench.room(room);
