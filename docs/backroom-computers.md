@@ -454,7 +454,7 @@ People will run each other's code here, so each computer is treated as hostile t
 ### Between computers
 
 - Each computer has a network of its own. Machines on different virtax networks can't reach each other **[V]**.
-- virtax keeps machines from reaching its own servers' internal services **[V]**.
+- virtax keeps machines from reaching its own servers' internal services **[V]**. What else listens on a server, like SSH and the host, isn't said there. So `measure.ts` tries every port of the server from inside a computer, before the first room.
 - Each computer is a KVM virtual machine. **virtax's roadmap still lists a sandbox around each machine's own monitor process [V]**, so an escape from a machine would reach the server. Therefore the servers run nothing else, hold no SPAWN database or owner key, and use credentials that work only for this service. Whether that is enough for strangers' code is **[D3]**.
 - No computer has a public address, port or name. Showing a program running in a Backroom to the internet is not part of this work.
 

@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { RoomAgent } from "./agent.ts";
 import { isFault, type CommandEnd, type ComputerProvider, type MachineSpec, type Target } from "./provider.ts";
 import { connectVirtax } from "./providers/virtax.ts";
+import { LISTEN, LOOK, allClosed, reachServer, type Way } from "./reach.ts";
 import { Templates } from "./templates.ts";
 import { FileToolsets, pinOf, type Toolset } from "./toolsets.ts";
 
@@ -11,14 +12,12 @@ import { FileToolsets, pinOf, type Toolset } from "./toolsets.ts";
  * the same adapter and room agent that the host uses. Every line it writes is
  * one JSON object, so the README's figures can be made from its output alone.
  *
- * Run it while the host is stopped: it makes computers that no journal knows. */
+ * Run it on the server itself, or it looks for another server's ports, and while
+ * the host is stopped: it makes computers that no journal knows. */
 const GIB = 1024 ** 3;
 const id = (kind: "cmp" | "op" | "cmd") => `${kind}_${randomBytes(12).toString("hex")}`;
 const middle = (all: number[]) => { const sorted = [...all].sort((a, b) => a - b), at = Math.floor(sorted.length / 2); return sorted.length % 2 ? sorted[at]! : (sorted[at - 1]! + sorted[at]!) / 2; };
 const round = (ms: number) => Math.round(ms * 10) / 10;
-
-const LISTEN = "require('net').createServer((c)=>{c.on('error',()=>{});c.end('hello')}).listen(9999,'0.0.0.0',()=>console.log('listening'))";
-const CONNECT = "const s=require('net').connect(+process.argv[2],process.argv[1]);const say=(w)=>{console.log(w);process.exit()};s.setTimeout(4000);s.on('connect',()=>say('REACHED'));s.on('timeout',()=>say('silence'));s.on('error',(e)=>say(e.code))";
 
 export interface MeasureOptions {
   rounds: number;
@@ -74,20 +73,26 @@ export async function measure(provider: ComputerProvider, set: Toolset, options:
 
     await part("alone", async () => {
       const { one } = await make(), { one: other } = await make();
-      const address = (await run(other, ["hostname", "-I"])).text.split(/\s+/)[0] ?? "";
+      const addresses = async (of: Target) => (await run(of, ["hostname", "-I"])).text.split(/\s+/).filter(Boolean), theirs = await addresses(other);
       // A listener in the other one, which has to answer at home, so that silence can't come from nobody being there.
       const listener = await provider.startCommand(other, { command_id: id("cmd"), words: ["node", "-e", LISTEN], cwd: "/", user: "room" });
       for await (const some of listener.output) if (Buffer.from(some).toString().includes("listening")) break;
-      const look = async (from: Target, host: string, port: number) => (await run(from, ["node", "-e", CONNECT, host, String(port)])).text;
-      const home = address ? await look(other, address, 9999) : "its address isn't known";
-      say({ what: "alone", from: "the other computer", to: "itself", answer: home, usable: home === "REACHED" });
-      for (const [what, host, port] of [["another computer", address, 9999], ["the internet", "1.1.1.1", 443], ["a cloud's metadata", "169.254.169.254", 80]] as const) {
-        const answer = host ? await look(one, host, port) : "";
-        say({ what: "alone", to: what, answer, closed: /^(?:silence|E[A-Z]+)$/.test(answer) });
+      const look = async (from: Target, ways: Way[]) => JSON.parse((await run(from, ["node", "-e", LOOK, JSON.stringify(ways)])).text) as string[];
+      const both = (host: string, port: number): Way[] => [{ protocol: "tcp", host, port }, { protocol: "udp", host, port }], next = theirs.flatMap((address) => both(address, 9999));
+      const home = async (to: string) => { const answers = next.length > 0 ? await look(other, next) : []; say({ what: "alone", from: "the other computer", to, answers, usable: answers.length > 0 && answers.every((answer) => answer === "REACHED") }); };
+      await home("itself");
+      for (const [what, ways] of [
+        ["another computer", next],
+        ["the internet", [...["1.1.1.1", "2606:4700:4700::1111"].flatMap((host): Way[] => [{ protocol: "tcp", host, port: 443 }, { protocol: "tcp", host, port: 53 }, { protocol: "udp", host, port: 53 }])]],
+        ["a cloud's metadata", [{ protocol: "tcp", host: "169.254.169.254", port: 80 }, { protocol: "udp", host: "169.254.169.254", port: 53 }, { protocol: "tcp", host: "fd00:ec2::254", port: 80 }]],
+      ] as [string, Way[]][]) {
+        const answers = ways.length > 0 ? await look(one, ways) : [];
+        say({ what: "alone", to: what, answers, closed: allClosed(answers, ways.length) });
       }
-      if (options.gateway) { const answer = await look(one, options.gateway, 80); say({ what: "alone", to: "the gateway", answer, usable: answer === "REACHED" }); }
-      const still = address ? await look(other, address, 9999) : "";
-      say({ what: "alone", from: "the other computer", to: "itself, afterwards", answer: still, usable: still === "REACHED" });
+      // The server that it runs on: SSH, virtax, the host and whatever else listens there.
+      say({ what: "alone", to: "the server's own ports", ...await reachServer((ways) => look(one, ways), { mine: await addresses(one), ...(options.gateway ? { gateway: options.gateway } : {}) }) });
+      if (options.gateway) { const [answer] = await look(one, [{ protocol: "tcp", host: options.gateway, port: 80 }]); say({ what: "alone", to: "the gateway", answer, usable: answer === "REACHED" }); }
+      await home("itself, afterwards");
       await listener.stop();
     });
 

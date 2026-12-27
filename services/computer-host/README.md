@@ -19,7 +19,7 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | Saved copies of `/workspace`: pack, encrypt, send, read back, put back | [`guest/copies.sh`](guest/copies.sh), [`src/copies.ts`](src/copies.ts) | The real script passes with GNU tar in folders on a Linux machine, hostile archives included. Its bytes went over virtax's own test control plane, and to a stand-in for the object store |
 | The host on virtax, started from one settings file | [`src/start.ts`](src/start.ts), [`deploy/`](deploy) | Passes over virtax's own test control plane |
 | The suite above on a real server | [`src/qualify.ts`](src/qualify.ts), [`src/testing/server-bench.ts`](src/testing/server-bench.ts) | Passes over virtax's own test control plane, all cases on one server, and leaves nothing there |
-| How long things take on a server, how many fit, and whether a computer is alone | [`src/measure.ts`](src/measure.ts) | Runs to its end. Its figures mean something only on a real server |
+| How long things take on a server, how many fit, and whether a computer is alone, also from the server's own ports | [`src/measure.ts`](src/measure.ts), [`src/reach.ts`](src/reach.ts) | Runs to its end. Whether something is reached is tried with real sockets, once with and once without a wall. Its figures mean something only on a real server |
 | Using a computer from a terminal, with SPAWN's own signed requests | [`src/drive.ts`](src/drive.ts) | Passes over real TLS |
 | The signed API | [`src/server.ts`](src/server.ts) | Passes over real HTTP and TLS |
 | The gateway's side of the host: open, shut, agree again after a restart, pass leases on | [`src/gateway.ts`](src/gateway.ts) | Passes with [the gateway's](../computer-gateway/README.md) own book, over its socket |

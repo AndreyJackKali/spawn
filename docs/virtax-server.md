@@ -173,12 +173,15 @@ $M --rounds 1 --fill 14 | tee full.jsonl         # how many are awake at once, t
 | Look for | It means |
 | --- | --- |
 | `"from":"the other computer","to":"itself","usable":true`, before and after | The test of isolation works. Without it, the next line proves nothing |
-| `another computer`, `the internet`, `a cloud's metadata`: `"closed":true` | A computer is alone. **One `REACHED` stops everything** |
+| `another computer`, `the internet`, `a cloud's metadata`: `"closed":true` | A computer is alone, over TCP and UDP, IPv4 and IPv6. **One `REACHED` stops everything** |
+| `the server's own ports`: `"closed":true,"usable":true` | From a computer, nothing on this server answers: not SSH, virtax's 7400, the host's 8443 or anything else that listens. **Every line in `reached` stops everything** until it is closed. `"usable":false` means that the server couldn't reach its own listeners, so the test proves nothing |
 | `the gateway`: `"usable":true` | The one way out can be reached |
 | `template built` | Two copies of the template differ in everything that identifies a machine |
 | `"same_program":true` | A program went on after the sleep with its memory unchanged |
 | `all asleep`: as many as were awake | The pool has room for all of them to sleep. Fewer is the number that may be awake |
 | `"left":0` | It cleaned up |
+
+Run it on the server itself, since it reads there what listens. For these seconds it opens listeners of its own that only say hello, on a free port and on those of SSH, the web, virtax and the host where nobody has them, so that silence can't come from nobody being there. It tries them over every address of the server, over the computer's own way out, and over the gateway's address, where only port 80 may answer.
 
 The times and sizes replace this repository's guesses: `SCHEDULE` in `room-computer-scheduler.ts`, and the figures in [Limits and capacity](backroom-computers.md#limits-and-capacity). Keep the files as the evidence.
 
