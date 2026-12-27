@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { readSigningKeys, signRequest, type SignedHeaders } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 import { Commands } from "../src/commands.ts";
-import { COMPUTER_SCHEMA, makeOperation, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
+import { COMPUTER_SCHEMA, makeOperation, type ComputerLeases, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
 import { Files } from "../src/files.ts";
 import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, serveHost } from "../src/server.ts";
 import type { Target } from "../src/provider.ts";
@@ -38,7 +38,7 @@ async function open(t: TestContext) {
   const sign = (method: string, path: string, body = "", over: { signer?: typeof one.signer; server?: string; at?: number } = {}) =>
     signRequest({ server: over.server ?? "srv_one", method, path, body: Buffer.from(body) }, over.signer ?? one.signer, over.at ?? bench.ms) as Promise<SignedHeaders & Record<string, string>>;
   const call = async (method: string, path: string, value?: unknown) => { const body = value === undefined ? "" : JSON.stringify(value); return send(method, path, body, await sign(method, path, body)); };
-  return { bench, one, two, stranger, send, sign, call };
+  return { bench, port, one, two, stranger, send, sign, call };
 }
 const refused = (answer: Answer, status: number, code: string) => {
   assert.deepEqual([answer.status, answer.body.error?.code], [status, code]);
@@ -57,6 +57,24 @@ test("a signed request makes a computer, and its state can be read", async (t) =
   assert.equal(readReportPage((await call("GET", "/v1/computers")).body).computers.length, 1);
   assert.deepEqual(readReportPage((await call("GET", `/v1/computers?after=${id}`)).body).computers, []);
   assert.equal(readHealth((await call("GET", "/v1/health")).body).computers, 1);
+});
+
+test("a stranger's message isn't read, however large it says it is", async (t) => {
+  const { bench, port, sign } = await open(t), path = "/v1/leases", most = 16 * 1024 * 1024, part = Buffer.alloc(64 * 1024, "x");
+  const good = await sign("PUT", path, "x");
+  for (const [what, headers] of [["no signature", {}], ["another's signature", { ...good, "spawn-body": good["spawn-body"].replace(/^./, (letter) => (letter === "A" ? "B" : "A")) }]] as const) {
+    const answers = await Promise.all(Array.from({ length: 20 }, () => new Promise<{ status: number; sent: number }>((resolve) => {
+      let sent = 0, status = 0;
+      const out = httpRequest({ host: "127.0.0.1", port, method: "PUT", path, headers: { ...headers, "content-length": String(most) } }, (response) => { status = response.statusCode!; response.resume(); });
+      out.on("error", () => {}).on("close", () => resolve({ status, sent }));
+      const more = () => { while (!out.destroyed && sent < most) { sent += part.byteLength; if (!out.write(part)) return void out.once("drain", more); } };
+      more();
+    })));
+    assert.ok(answers.some(({ status }) => status === 401) && answers.every(({ status }) => status === 401 || status === 0), what);
+    // What the system's own buffers take in goes out. The rest never does.
+    assert.ok(answers.every(({ sent }) => sent < most / 2), `${what}: ${Math.max(...answers.map(({ sent }) => sent))} bytes went out`);
+  }
+  assert.equal(bench.host.journal.all("SELECT 1 FROM once").length, 0);
 });
 
 test("either of SPAWN's two keys is taken, and nobody else's", async (t) => {
@@ -97,6 +115,16 @@ test("what isn't in the agreed form is refused in plain words", async (t) => {
   refused(await call("GET", path), 404, "COMPUTER_COMMAND_UNKNOWN");
   const large = JSON.stringify({ a: "x".repeat(70_000) });
   refused(await send("PUT", path, large, await sign("PUT", path, large)), 400, "COMPUTER_REQUEST_INVALID");
+});
+
+test("the largest set of leases fits through the door, and nothing else that large does", async (t) => {
+  const { bench, call } = await open(t), given: ComputerLeases[] = [];
+  bench.host.lease = async (value) => { given.push(value); return { schema: COMPUTER_SCHEMA, answers: value.leases.map((one) => ({ computer_id: one.computer_id, state: "taken" })) }; };
+  const keys = Array.from({ length: 16 }, (_, at) => ({ name: `key-${at}`, site: "api.example", paths: ["/v1/"], header: "authorization", value: "\\".repeat(4096) }));
+  const value = { schema: COMPUTER_SCHEMA, issued_at: new Date(bench.ms).toISOString(), leases: Array.from({ length: 100 }, () => ({ computer_id: newId("cmp"), generation: 1, lease_generation: 1, expires_at: new Date(bench.ms + 240_000).toISOString(), keys })) };
+  const said = await call("PUT", "/v1/leases", value);
+  assert.deepEqual([said.status, given[0]!.leases.length, (said.body["answers"] as unknown[]).length], [200, 100, 100]);
+  refused(await call("PUT", `/v1/computers/${newId("cmp")}`, value), 400, "COMPUTER_REQUEST_INVALID");
 });
 
 test("signing keys are one or two, with names", async () => {

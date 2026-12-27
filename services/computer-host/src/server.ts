@@ -1,11 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readEnsure, readFileRemove, readFileWrite, workspacePath } from "./contract.ts";
+import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readEnsure, readFileRemove, readFileWrite, readLeases, workspacePath } from "./contract.ts";
 import type { RoomAgent } from "./agent.ts";
 import type { Files } from "./files.ts";
 import type { Commands } from "./commands.ts";
 import type { ComputerHost } from "./host.ts";
-import { verifyRequest, type SigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
+import { bodyDigest, verifyRequest, type SigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 
 export interface Call {
   /** What the pattern caught, still percent-encoded. */
@@ -16,6 +16,8 @@ export interface Call {
 export interface Route {
   method: "GET" | "PUT" | "POST" | "DELETE";
   path: RegExp;
+  /** For the few that need more than the usual size. */
+  most?: number;
   handle(call: Call): unknown | Promise<unknown>;
 }
 
@@ -53,6 +55,7 @@ export function computerRoutes(host: ComputerHost): Route[] {
         return host.page(after === null ? "" : computerId(after, "after"));
       },
     },
+    { method: "PUT", path: /^\/v1\/leases$/, most: COMPUTER_LIMITS.leasesBytes, handle: ({ query, body }) => (only(query), host.lease(readLeases(body))) },
     { method: "GET", path: /^\/v1\/health$/, handle: ({ query }) => (only(query), host.health()) },
   ];
 }
@@ -155,13 +158,15 @@ export function fileRoutes(files: Files): Route[] {
 export function serveHost(host: ComputerHost, options: { keys: SigningKeys; routes: Route[]; tls?: { key: string; cert: string } }): Server {
   const answer = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
-      const body = await readBody(request);
       const path = request.url ?? "/", method = request.method ?? "";
-      const { once, until_ms } = await verifyRequest(
-        { server: host.server, method, path, body },
+      // First who asks, and only then what: a stranger's message isn't read at all.
+      const { once, until_ms, body: digest } = await verifyRequest(
+        { server: host.server, method, path },
         { get: (name) => { const value = request.headers[name]; return typeof value === "string" ? value : null; } },
         options.keys, host.now(),
       );
+      const body = await readBody(request, options.routes.find((route) => route.method === method && route.path.test(path.split("?")[0]!))?.most);
+      if ((await bodyDigest(body)) !== digest) throw new ComputerRefusal("COMPUTER_REQUEST_UNSIGNED", "the signature is of another body");
       if (!host.journal.useOnce(once, until_ms, host.now())) throw new ComputerRefusal("COMPUTER_REQUEST_UNSIGNED", "seen before");
       const url = new URL(path, "http://host");
       // One spelling only: what was signed is what is looked up.
@@ -177,6 +182,8 @@ export function serveHost(host: ComputerHost, options: { keys: SigningKeys; rout
       const refusal = error instanceof ComputerRefusal ? error : null;
       if (!refusal) host.log("fault", { error: error instanceof Error ? error.name : "unknown" });
       const said = refusal ?? new ComputerRefusal("COMPUTER_UNREACHABLE");
+      // What wasn't read by now never is.
+      if (!request.complete) { response.setHeader("connection", "close"); response.once("finish", () => request.destroy()); }
       send(response, said.status, { schema: COMPUTER_SCHEMA, error: said.toProblem() });
     }
   };
@@ -188,12 +195,13 @@ export function serveHost(host: ComputerHost, options: { keys: SigningKeys; rout
   return server;
 }
 
-async function readBody(request: IncomingMessage): Promise<Uint8Array> {
-  const parts: Buffer[] = [];
+async function readBody(request: IncomingMessage, most = COMPUTER_LIMITS.requestBytes): Promise<Uint8Array> {
+  const parts: Buffer[] = [], tooLarge = () => new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the body is too large");
   let size = 0;
-  for await (const part of request as AsyncIterable<Buffer>) {
+  if (Number(request.headers["content-length"] ?? 0) > most) throw tooLarge();
+  for await (const part of request.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
     size += part.byteLength;
-    if (size > COMPUTER_LIMITS.requestBytes) { request.resume(); throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the body is too large"); }
+    if (size > most) throw tooLarge();
     parts.push(part);
   }
   return Buffer.concat(parts);

@@ -17,9 +17,9 @@
   "smoke_test": "smoke.sh",
   "restart": [],
   "files": {
-    "Dockerfile": "sha256:d4eeee88059b17a9ffe84d51cee0388f1dc7d0505b27c6cd3c3e421924862c6e",
+    "Dockerfile": "sha256:8e6143ddcd996f3b196f9849c5eee056ec91a115f5d77e4fa18b2d1c922dd18a",
     "packages.txt": "sha256:b6c42ede3dc7cb0ed9660db3b1049bb3cd213ed882198f974e7f3b846aadea5c",
-    "smoke.sh": "sha256:0dcbee8eb01b11e0e91aeff480986f575e5453c39be30a3ac5929d235eb3757c"
+    "smoke.sh": "sha256:54d4b23b72a78a5518bc05a322e60aec09143362ab29de7f848ab2aa288d4942"
   },
   "review": { "state": "proposed", "reviewed_by": null }
 }

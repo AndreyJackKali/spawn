@@ -190,11 +190,12 @@ HTTPS, JSON, one name per server.
 | `POST /v1/computers/{id}/artifacts` | Copy an artifact in, or a file out as one, through a one-use address |
 | `GET /v1/computers/{id}/artifacts/{op}` | How such a copy went, with size and SHA-256 |
 | `POST /v1/computers/{id}/saves` | Take a saved copy now |
+| `PUT /v1/leases` | What computers may use for the next minutes, up to 100 at once, with the values of their keys |
 | `POST /v1/publications` | Build a published computer from a recipe |
 | `GET /v1/computers/{id}/activity` | How full its memory and disks are, and which programs run. Good to show, and nothing is decided by it. Asking doesn't count as use |
 | `GET /v1/health` | Space, versions, and whether virtax answers |
 
-Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id, with Ed25519. The host holds only SPAWN's public keys, so a stolen server can't sign as SPAWN. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
+Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id, with Ed25519. The digest is also a header, so the host knows who asks before it reads a body, and a stranger's is never read. The host holds only SPAWN's public keys, so a stolen server can't sign as SPAWN. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
 
 ### Refusals
 
@@ -440,15 +441,19 @@ virtax's rules allow or deny by address, not by name, at most 32 for each connec
 
 So each machine is given **no way out at all**, and one exception that virtax makes itself: its rules don't block a host service **[V]**. The gateway is that host service. It runs once on every server and does two jobs.
 
-**It lets named sites through.** Programs find it through the usual proxy variables. It looks up the name itself, connects only if the name is on the room's list, and refuses private, internal and link-local addresses after the look-up and again when it connects. For HTTPS it also checks that the name inside the connection is the name that was asked for. The list is the tool set's sites plus those the owner added **[D2]**. Programs that can't use an HTTP proxy, such as a database client, don't get out in the first version.
+**It lets named sites through.** Programs find it through the usual proxy variables. It looks up the name itself, connects only if the name is on the room's list, and refuses private, internal and link-local addresses after the look-up and again when it connects. For HTTPS it also checks that the name inside the connection is the name that was asked for. The list is the tool set's sites plus those the owner added **[D2]**. Programs that can't use an HTTP proxy, such as a database client, don't get out in the first version. What gets out is HTTPS to port 443 and HTTP to port 80.
 
 **It adds keys.** virtax tells a host service which machine is calling from its address **[V]**. A program calls `http://gateway/keys/<name>/…`. The gateway checks that this machine and generation has a lease for that key, that the destination and path are the ones the owner allowed, and then sends the request on over HTTPS with the key added.
 
-- A key is never in the machine's variables, files or memory, so no snapshot or saved copy can hold it. If a site's answer repeats the key, the gateway cuts it out.
+- A key is never in the machine's variables, files or memory, so no snapshot or saved copy can hold it. If a site's answer repeats the key, plain, in hex, in Base64 or written out as in an address, JSON or a web page, the gateway puts stars in its place. A site that means to give it away still can, so a key belongs only to a site that is trusted with it.
 - virtax's own secret stores are not used for room keys, because they place the value inside the machine **[V]**.
 - Model calls go to SPAWN's own model gateway under the room's budget, never to a provider directly.
 - The gateway asks virtax who is calling for every connection and remembers no answers, because an address can be given to another machine later.
-- **Leases last 5 minutes and SPAWN renews them.** If a server is cut off from SPAWN, its computers lose keys and the internet within 5 minutes by themselves.
+- **Leases last 5 minutes and SPAWN renews them.** If a server is cut off from SPAWN, its computers lose keys and the internet within 5 minutes by themselves. The five minutes go by a clock on the server that nobody can set back.
+- **Two have to agree: the host, which opened this very machine, and SPAWN, whose lease holds.** Both name the generation and the room lease, and the host names virtax's own id of the machine too. An address that another machine has by now therefore opens nothing.
+- **What is under way ends with the permission.** A download or a tunnel doesn't outlive the lease, the room's power or a site that the owner took off the list. The same holds for a request with a key once the key is for another site or path.
+- The host passes leases on and never writes them down, because key values are in them. The gateway keeps everything in memory only. After either of them restarts, the gateway is shut until the host has looked around and SPAWN has renewed.
+- A site's redirect goes back to the program without the key. An answer that is packed can't be searched for the key, so with a key the gateway asks for a plain one and passes no other on.
 
 ### After a copy
 

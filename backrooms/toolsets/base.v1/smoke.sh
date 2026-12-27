@@ -11,6 +11,7 @@ say() { printf 'ok: %s\n' "$1"; }
 [ "$(id -un)" = room ]
 [ "$(id -u)" != 0 ]; say "it runs as room"
 [ "$(sudo -n id -un)" = root ]; say "room may use sudo"
+[ "$(https_proxy=http://10.0.0.1 sudo -n sh -c 'echo "$https_proxy"')" = http://10.0.0.1 ]; say "sudo keeps the way out"
 [ -w /workspace ]; say "/workspace can be written"
 [ ! -s /etc/machine-id ] || [ "${SPAWN_IN_MACHINE:-}" = 1 ]; say "the image has no machine id"
 if ls /etc/ssh/ssh_host_* >/dev/null 2>&1; then echo "the image has host keys" >&2; exit 1; fi; say "the image has no host keys"

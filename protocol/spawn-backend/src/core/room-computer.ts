@@ -189,6 +189,8 @@ export const COMPUTER_LIMITS = Object.freeze({
   requestAgeSeconds: 60,
   sweepAfterSeconds: 900,
   requestBytes: 64 * 1024,
+  /** The leases of 100 computers, each with 16 keys of the largest size, also when JSON doubles every letter. */
+  leasesBytes: 16 * 1024 * 1024,
 });
 
 /* -------------------------------------------------------------- reading -- */
@@ -634,6 +636,40 @@ export function readActivity(value: unknown): ComputerActivity {
   if (read.programs_running < read.programs.length) bad("activity: more programs shown than run");
   return read;
 }
+
+/** What a computer may use outside, for a few minutes. SPAWN sends it again and
+ * again while the room's lease holds, so a server that is cut off from SPAWN
+ * loses it by itself. The key's value goes to the gateway and nowhere else. */
+const keyPath: Reader<string> = (value, at) => {
+  const path = text(/^\/[A-Za-z0-9._~/-]{0,199}$/)(value, at);
+  return path.split("/").some((part, index, all) => part === "." || part === ".." || (part === "" && index > 0 && index < all.length - 1)) ? bad(`${at} is not a plain path`) : path;
+};
+const keyHeader: Reader<string> = (value, at) => {
+  const name = text(/^[a-z][a-z0-9-]{0,39}$/)(value, at);
+  return /^(?:host|connection|content-.*|transfer-encoding|te|trailer|upgrade|expect|range|accept-encoding|keep-alive|proxy-.*)$/.test(name) ? bad(`${at} can't carry a key`) : name;
+};
+const lease = objectOf({
+  computer_id: computerId, generation: whole(1, Number.MAX_SAFE_INTEGER), lease_generation: whole(1, Number.MAX_SAFE_INTEGER), expires_at: time,
+  keys: listOf(objectOf({
+    name: keyName, site: siteName,
+    /** `/v1/` allows what is under it, and `/v1` allows that too and itself. */
+    paths: listOf(keyPath, 8),
+    header: keyHeader, value: text(/^[\x20-\x7e]{8,4096}$/),
+  }), 16),
+});
+export type ComputerLease = ReturnType<typeof lease>;
+const leases = objectOf({ schema: exactly(COMPUTER_SCHEMA), /** An older message that comes later changes nothing. */ issued_at: time, leases: listOf(lease, 100) });
+export type ComputerLeases = ReturnType<typeof leases>;
+export function readLeases(value: unknown): ComputerLeases {
+  const read = leases(value, "leases");
+  if (new Set(read.leases.map((one) => one.computer_id)).size !== read.leases.length) bad("leases: one computer twice");
+  for (const one of read.leases) if (new Set(one.keys.map((key) => key.name)).size !== one.keys.length || one.keys.some((key) => key.paths.length === 0)) bad("lease.keys: a name twice, or no path");
+  return read;
+}
+/** `unknown`: no such computer here. `stale`: it has a newer machine or room lease, or the time is over. */
+const leaseAnswers = objectOf({ schema: exactly(COMPUTER_SCHEMA), answers: listOf(objectOf({ computer_id: computerId, state: oneOf(["taken", "unknown", "stale"]) }), 100) });
+export type LeaseAnswers = ReturnType<typeof leaseAnswers>;
+export const readLeaseAnswers = (value: unknown): LeaseAnswers => leaseAnswers(value, "answers");
 
 const health = objectOf({
   schema: exactly(COMPUTER_SCHEMA),

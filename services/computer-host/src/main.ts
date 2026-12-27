@@ -3,6 +3,7 @@ import { serverId } from "./contract.ts";
 import { RoomAgent } from "./agent.ts";
 import { Commands } from "./commands.ts";
 import { Files } from "./files.ts";
+import { GatewayClient, gatewayEnvironment } from "./gateway.ts";
 import { ComputerHost } from "./host.ts";
 import { Journal } from "./journal.ts";
 import type { HostPorts } from "./ports.ts";
@@ -22,6 +23,8 @@ export interface HostSettings {
   /** SPAWN's public signing keys by name, raw and base64url. One, or two while a key is changed. */
   signing_keys: Record<string, string>;
   tls: { key_file: string; cert_file: string };
+  /** The gateway's own socket on this server, and the address at which computers find it. */
+  gateway: { control: string; address: string };
 }
 export function readSettings(value: unknown): HostSettings {
   const wrong = (what: string): never => { throw new Error(`settings: ${what}`); };
@@ -32,23 +35,25 @@ export function readSettings(value: unknown): HostSettings {
   if (typeof given.journal !== "string") wrong("journal needs a path");
   if (given.signing_keys === null || typeof given.signing_keys !== "object") wrong("signing_keys is missing");
   if (typeof given.tls?.key_file !== "string" || typeof given.tls.cert_file !== "string") wrong("tls needs key_file and cert_file, because requests come over the internet");
+  if (typeof given.gateway?.control !== "string" || !/^http:\/\/[0-9a-f.:[\]]+$/i.test(given.gateway.address)) wrong("gateway needs control, a path, and address, such as http://10.64.0.1");
   return given as HostSettings;
 }
 
-/** The room agent is the one of this folder, unless a test brings another. */
-export type HostPortsGiven = Omit<HostPorts, "agent"> & Partial<Pick<HostPorts, "agent">>;
+/** The room agent and the gateway are the ones of this repository, unless a test brings others. */
+export type HostPortsGiven = Omit<HostPorts, "agent" | "gateway"> & Partial<Pick<HostPorts, "agent" | "gateway">>;
 
 /** Puts a host together and starts it. The provider and the parts beside it are
  * chosen by the caller, since there is no safe default for either. */
 export async function startHost(settings: HostSettings, provider: ComputerProvider, given: HostPortsGiven): Promise<{ host: ComputerHost; stop: () => Promise<void> }> {
-  const agent = new RoomAgent(provider), ports: HostPorts = { agent, ...given };
+  const environment = gatewayEnvironment(settings.gateway.address), agent = new RoomAgent(provider, { environment });
+  const ports: HostPorts = { agent, gateway: new GatewayClient(settings.gateway.control), ...given };
   const keys = await readSigningKeys(settings.signing_keys);
   const journal = new Journal(settings.journal);
   const host = new ComputerHost(journal, provider, ports, {
     server: settings.server,
     log: (event, about) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...about })}\n`),
   });
-  const commands = new Commands(host), files = new Files(host, new HttpsTransfer());
+  const commands = new Commands(host, { environment: () => environment }), files = new Files(host, new HttpsTransfer());
   await host.recover();
   const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...commandRoutes(commands), ...fileRoutes(files), ...activityRoutes(host, agent)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(settings.listen.port, settings.listen.address, resolve); });
