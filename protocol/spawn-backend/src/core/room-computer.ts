@@ -255,9 +255,9 @@ export const siteName: Reader<string> = (value, at) => {
 };
 export const keyName = text(/^[a-z][a-z0-9-]{0,39}$/);
 
-const toolsetPin = objectOf({ id: toolsetId, version: whole(1, 1_000_000), digest });
+export const toolsetPin = objectOf({ id: toolsetId, version: whole(1, 1_000_000), digest });
 export type ToolsetPin = ReturnType<typeof toolsetPin>;
-const savedCopyPin = objectOf({ id: savedCopyId, digest, taken_at: time });
+export const savedCopyPin = objectOf({ id: savedCopyId, digest, taken_at: time });
 export type SavedCopyPin = ReturnType<typeof savedCopyPin>;
 const publicationPin = objectOf({ id: publicationId, digest });
 export type PublicationPin = ReturnType<typeof publicationPin>;
@@ -277,11 +277,11 @@ const noDuplicates = (reader: Reader<string[]>): Reader<string[]> => (value, at)
   if (new Set(read).size !== read.length) bad(`${at} names something twice`);
   return read;
 };
-const rules = objectOf({
+export const computerRules = objectOf({
   sites: noDuplicates(listOf(siteName, COMPUTER_LIMITS.sitesPerRoom)),
   keys: noDuplicates(listOf(keyName, 16)),
 });
-export type ComputerRules = ReturnType<typeof rules>;
+export type ComputerRules = ReturnType<typeof computerRules>;
 
 /* ----------------------------------------------------------- the record -- */
 
@@ -336,7 +336,7 @@ const desired = objectOf({
   lease_generation: counter,
   toolset: toolsetPin,
   size: oneOf(["small", "large"]),
-  rules,
+  rules: computerRules,
   workspace: workspaceFrom,
   cloned_from: orNull(publicationPin),
 });

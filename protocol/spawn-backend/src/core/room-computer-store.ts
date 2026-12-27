@@ -1,7 +1,7 @@
 import type { SqlLike } from "../common";
 import {
-  COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, canonical, faultProblem, isRefusalCode, isSettled, makeOperation, operationIdFor, readComputerRecord,
-  readEnsure, readReport, readSave, seenCanBecome,
+  COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, canonical, computerRules, faultProblem, flag, isRefusalCode, isSettled, listOf, makeOperation, objectOf, oneOf, operationIdFor, readComputerRecord,
+  readEnsure, readReport, readSave, savedCopyPin, seenCanBecome, siteName, toolsetPin,
   type ComputerOperation, type ComputerProblem, type ComputerRecord, type ComputerRules, type ComputerSize, type DesiredComputer,
   type PublicationPin, type SaveInput, type SavedCopyPin, type SeenState, type ToolsetPin,
 } from "./room-computer.ts";
@@ -33,6 +33,21 @@ export type ComputerAct =
   | { act: "set_rules"; rules: ComputerRules }
   | { act: "remove"; without_saving: boolean };
 
+const restoring = objectOf({ act: oneOf(["restore"]), saved_copy: savedCopyPin, without_saving: flag });
+const siteList = listOf(siteName, COMPUTER_LIMITS.sitesPerRoom);
+/** An act as it has to be before it is written down. One that can't be sent later
+ * would stand in the way of all that comes after it. */
+function readAct(value: ComputerAct): ComputerAct {
+  switch (value.act) {
+    case "wake": case "sleep": case "restart": case "store": case "save": case "reset": return objectOf({ act: oneOf(["wake", "sleep", "restart", "store", "save", "reset"]) })(value, "act");
+    case "change_toolset": return objectOf({ act: oneOf(["change_toolset"]), toolset: toolsetPin, size: oneOf(["small", "large"]), sites: siteList })(value, "act");
+    case "restore": return restoring(value, "act");
+    case "set_rules": return objectOf({ act: oneOf(["set_rules"]), rules: computerRules })(value, "act");
+    case "remove": return objectOf({ act: oneOf(["remove"]), without_saving: flag })(value, "act");
+    default: throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "no such act");
+  }
+}
+
 type OpState = "queued" | "sent" | "done" | "refused" | "failed" | "dropped";
 const OPEN = "state IN ('queued','sent')";
 
@@ -58,6 +73,8 @@ interface ComputerRow {
   must_restart: boolean;
   /** When its server last answered about it. */
   heard_ms: number;
+  /** Since when the room is off. */
+  off_ms: number | null;
 }
 interface OpRow {
   seq: number;
@@ -151,7 +168,7 @@ export class RoomComputerStore {
           last_used_at: null, problem: null,
         },
         rules: { sites: given.sites, keys: [] }, powered: given.powered, workspace: { from: "empty", saved_copy: null },
-        opened_lease: null, revision: 0, failures: 0, changed_ms: null, filled: false, placed: false, must_restart: false, heard_ms: this.port.now(),
+        opened_lease: null, revision: 0, failures: 0, changed_ms: null, filled: false, placed: false, must_restart: false, heard_ms: this.port.now(), off_ms: given.powered ? null : this.port.now(),
       };
       row.record.computer_id = row.computer_id;
       this.port.sql.exec("INSERT INTO room_computers_v1(computer_id,room_id,seen,wanted,server,body) VALUES(?,?,?,?,?,?)",
@@ -163,13 +180,15 @@ export class RoomComputerStore {
   /** Called in the transaction that changes the room's power. Turning it off
    * retires the lease, so whatever was asked under it is dropped, also what was
    * sent and not answered, and the machine is stopped even if its files can't be
-   * saved first: its disk stays. Only a removal goes on. */
+   * saved first: its disk stays. A save under way gets as long as the leases
+   * last, since nothing gets out of the machine after that. Only a removal goes on. */
   setPower(roomId: string, on: boolean, leaseGeneration: number): ComputerRecord | null {
     return this.port.atomic(() => {
       const row = this.forRoom(roomId);
       if (!row || row.record.seen === "removed") return row?.record ?? null;
       if (leaseGeneration < row.record.lease_generation) throw new ComputerRefusal("COMPUTER_GENERATION_STALE", "an older room lease");
       if (row.powered === on && row.record.lease_generation === leaseGeneration) return row.record;
+      row.off_ms = on ? null : row.off_ms ?? this.port.now();
       row.powered = on;
       row.record.lease_generation = leaseGeneration;
       if (row.record.wanted === "removed") { this.save(row); return row.record; }
@@ -196,7 +215,8 @@ export class RoomComputerStore {
   /** Records what somebody asked for. The same key with the same act is the
    * same operation for ever; with another act it is refused. Who may ask is
    * decided before this is called. */
-  ask(roomId: string, key: string, act: ComputerAct, leaseGeneration: number): { op_id: string; record: ComputerRecord } {
+  ask(roomId: string, key: string, wish: ComputerAct, leaseGeneration: number): { op_id: string; record: ComputerRecord } {
+    const act = readAct(wish);
     if (!/^[\x21-\x7e]{1,160}$/.test(key)) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the request key");
     return this.port.atomic(() => {
       const row = this.forRoom(roomId);
@@ -356,7 +376,13 @@ export class RoomComputerStore {
             AND o.seq=(SELECT min(seq) FROM room_computer_operations_v1 p WHERE p.computer_id=o.computer_id AND p.${OPEN})
           ORDER BY o.due_ms,o.seq LIMIT 1`, now)[0];
         if (!next || taken.length >= most) return taken;
-        const due = this.send(next, now);
+        let due: DueOperation | null;
+        try { due = this.send(next, now); } catch (error) {
+          if (!(error instanceof ComputerRefusal)) throw error;
+          // It can never be sent. Everybody else's operations must not wait for it.
+          this.finish(next, "failed", error.toProblem());
+          continue;
+        }
         if (due) taken.push(due);
       }
     });
@@ -384,6 +410,10 @@ export class RoomComputerStore {
       }
     }
     if (op.kind === "save") {
+      if (row.off_ms !== null && now >= row.off_ms + COMPUTER_LIMITS.leaseSeconds * 1000 && !this.waitedForByRemoval(op)) {
+        this.finish(op, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
+        return null;
+      }
       this.port.sql.exec("UPDATE room_computer_operations_v1 SET attempts=attempts+1,due_ms=? WHERE op_id=?", now + retryAfter(op.attempts), op.op_id);
       return { kind: "save", server: row.record.server!, op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, operation: wire as ComputerOperation<SaveInput> | null };
     }

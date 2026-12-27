@@ -247,7 +247,7 @@ SPAWN doesn't use virtax's own wake-on-request hosts, because no computer is rea
 
 ### Stop and restart
 
-Turning a Backroom's power off retires its lease in the [published lifecycle](../protocol/docs/backrooms-seeding-and-lifecycle.md). Its computer therefore goes `off` and not `asleep`: programs that held the old lease must not come back to life. Files stay. Turning the power on boots the machine from its disk under the new lease.
+Turning a Backroom's power off retires its lease in the [published lifecycle](../protocol/docs/backrooms-seeding-and-lifecycle.md). Its computer therefore goes `off` and not `asleep`: programs that held the old lease must not come back to life. Files stay. Turning the power on boots the machine from its disk under the new lease. A save that is under way when the room is turned off gets 5 minutes, as long as the last gateway lease. After that nothing gets out of the machine, and it is stopped without waiting for the save. The files stay on its disk.
 
 ### Reset, change tools, restore
 

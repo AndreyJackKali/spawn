@@ -561,3 +561,47 @@ test("giving up a server with a removal under way ends in a removed computer", (
   const next = bench.room();
   assert.notEqual(next.computer_id, id); assert.equal(next.seen, "none");
 });
+
+test("turning a room off waits for a silent save no longer than the leases last", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); bench.ms += MINUTE; host.change(id);
+  for (const sent of [true, false]) {
+    if (sent) { bench.store.ask("room_1", "save", { act: "save" }, 1); const [save] = bench.store.take(); bench.store.pinSave(save.op_id, addresses(++bench.serial)); }
+    const lease = bench.store.get("room_1").lease_generation + 1, from = bench.ms;
+    bench.store.setPower("room_1", false, lease);
+    let off = null;
+    // No save is ever answered.
+    while (!off) {
+      bench.ms += 1000; assert.ok(bench.ms - from < 7 * MINUTE, "it still waits");
+      for (const due of bench.store.take()) { if (due.kind === "ensure") off = due; else if (!due.operation) bench.store.pinSave(due.op_id, addresses(++bench.serial)); }
+    }
+    assert.deepEqual([off.operation.input.wanted, off.operation.input.lease_generation, bench.ms - from >= 5 * MINUTE], ["off", lease, true]);
+    bench.store.observe(host.server, host.carryOut(off));
+    assert.deepEqual([bench.store.get("room_1").seen, bench.store.unsaved("room_1")], ["off", true], "its files stay, and count as unsaved");
+    bench.store.setPower("room_1", true, lease + 1); settle(bench, host);
+    assert.equal(bench.store.get("room_1").seen, "awake");
+  }
+});
+
+test("a removal still waits for its save when the room is turned off", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); bench.ms += MINUTE; host.change(id);
+  bench.store.ask("room_1", "remove", { act: "remove", without_saving: false }, 1);
+  const [save] = bench.store.take(); bench.store.pinSave(save.op_id, addresses(1));
+  bench.store.setPower("room_1", false, 2);
+  bench.ms += 6 * MINUTE;
+  assert.deepEqual(bench.store.take().map((due) => due.kind), ["save"]);
+});
+
+test("an act that could never be sent is refused when it is asked, and one that got in stops nobody else", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); bench.room("room_2"); awake(bench, host); awake(bench, host, "room_2");
+  const copy = { id: "sav_" + "7".repeat(20), digest: sha("7") };
+  for (const act of [
+    { act: "restore", saved_copy: copy, without_saving: true }, { act: "restore", saved_copy: { ...copy, taken_at: "today" }, without_saving: true }, { act: "remove" }, { act: "fly" }, { act: "wake", more: 1 },
+    { act: "set_rules", rules: { sites: ["localhost"], keys: [] } }, { act: "change_toolset", toolset: { id: "base", version: 1 }, size: "small", sites: [] }, { act: "change_toolset", toolset, size: "huge", sites: [] },
+  ]) assert.throws(() => bench.store.ask("room_1", "bad", act, 1), refusal("COMPUTER_REQUEST_INVALID"), JSON.stringify(act));
+  // As an older version of this could have written it.
+  bench.store.ask("room_1", "old", { act: "restore", saved_copy: { ...copy, taken_at: new Date(START).toISOString() }, without_saving: true }, 1);
+  bench.db.prepare("UPDATE room_computer_operations_v1 SET act=? WHERE state='queued'").run(JSON.stringify({ act: "restore", saved_copy: { ...copy, digest: "none" }, without_saving: true }));
+  const { op_id } = bench.store.ask("room_2", "sleep", { act: "sleep" }, 1);
+  assert.deepEqual(bench.store.take().map((due) => due.operation.op_id), [op_id]);
+  assert.equal(bench.store.get("room_1").generation, 1, "nothing of it stayed");
+});
