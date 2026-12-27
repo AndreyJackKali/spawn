@@ -11,7 +11,7 @@ import { Measures } from "../src/measures.ts";
 import { MemoryProvider } from "../src/providers/memory.ts";
 import { ProviderError } from "../src/provider.ts";
 
-const ROOM = "room-01", MINUTE = 60_000, HOUR = 60 * MINUTE, GIB = 1024 ** 3;
+const ROOM = "room-01", MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, GIB = 1024 ** 3;
 
 async function open(t: TestContext) {
   const b = await new DeskBench().open();
@@ -147,12 +147,68 @@ test("a computer that is in use is saved every hour, and one that can't be saved
   assert.ok(saves() - before >= 3 && saves() - before <= 7, `${saves() - before} tries in an hour`);
 });
 
-test("the last three copies stay, one for each of four weeks, and whatever is still named", () => {
-  const now = Date.parse("2027-03-01T00:00:00Z"), day = 86_400_000, copies = Array.from({ length: 60 }, (_, days) => ({ id: `sav_${days}`, taken_ms: now - days * day - 1000 }));
+test("an agent goes on with its work while the hourly copy is taken", async (t) => {
+  const o = await open(t), { copies } = o.b.bench.ports, { take } = copies, go = Promise.withResolvers<void>();
+  await awake(o);
+  let begun = false;
+  copies.take = async (...given) => { assert.equal(given[3].hold, false); const answer = await take(...given); begun = true; given[3].signal.addEventListener("abort", () => go.resolve()); await go.promise; return answer; };
+  for (let minute = 0; minute < 70 && !begun; minute++) { o.b.bench.ms += MINUTE; o.store.stayAwake(ROOM, 3600); await o.b.round(); await o.b.pass(1); }
+  assert.ok(begun); assert.equal(o.store.loads()[0]!.saving, true);
+  const from = o.b.bench.ms, answered = async (request: object) => { const answer = await o.b.ask(ROOM, request); assert.ok("data" in answer, JSON.stringify([request, answer])); return answer.data; };
+  await answered({ action: "write", request_key: "during", path: "b.txt", content: "written during the copy" });
+  await answered({ action: "file", path: "b.txt" }); await answered({ action: "folder" });
+  assert.equal((await answered({ action: "run", request_key: "run", words: ["true"] }) as { state: string }).state, "exited");
+  assert.ok(o.b.bench.ms - from < 5_000, "none of them waited");
+  go.resolve(); await o.b.until(() => o.store.get(ROOM)!.saved_copy !== null && !o.store.facts()[0]!.busy);
+  assert.equal(o.store.unsaved(ROOM), true, "what was written meanwhile may not be in it");
+  assert.equal(o.store.loads()[0]!.saving, false);
+  // The copy before a sleep isn't one of those that have to wait for their turn.
+  o.store.ask(ROOM, "sleep", { act: "sleep" }, 1);
+  assert.deepEqual([o.store.loads()[0]!.busy, o.store.loads()[0]!.saving], [true, false]);
+});
+
+test("copies that fail keep no other computer from being saved", async (t) => {
+  const o = await open(t), rooms = Array.from({ length: 7 }, (_, at) => `room-1${at}`), broken = new Set(rooms.slice(0, 5)); o.b.ownerOf = (room) => room;
+  for (const room of rooms) { o.b.create(room); assert.ok("data" in await o.b.ask(room, { action: "write", request_key: "first", path: "a.txt", content: "x" })); }
+  const { take } = o.b.bench.ports.copies, roomOf = new Map(rooms.map((room) => [o.store.get(room)!.computer_id, room])), tries = new Map<string, number>();
+  let under = 0, most = 0;
+  o.b.bench.ports.copies.take = async (target, ...rest) => {
+    const room = roomOf.get(target.computer_id)!; tries.set(room, (tries.get(room) ?? 0) + 1); most = Math.max(most, ++under);
+    try { await new Promise((resolve) => setImmediate(resolve)); if (broken.has(room)) throw new ProviderError("unreachable"); return await take(target, ...rest); } finally { under--; }
+  };
+  for (let minute = 0; minute < 180; minute++) { o.b.bench.ms += MINUTE; for (const room of rooms) o.store.stayAwake(room, 3600); await o.b.round(); await o.b.pass(1); await o.b.round(); }
+  assert.deepEqual(rooms.filter((room) => o.store.unsaved(room)), [...broken]);
+  assert.ok([...broken].every((room) => tries.get(room)! >= 5), JSON.stringify([...tries]));
+  assert.ok(most <= 2, `${most} at once`);
+});
+
+test("the last three copies stay, the first of each week for four weeks, and whatever is still named", () => {
+  // A Monday. The first of its week is that day's own.
+  const now = Date.parse("2027-03-01T12:00:00Z"), copies = Array.from({ length: 60 }, (_, days) => ({ id: `sav_${days}`, taken_ms: now - days * DAY - 1000 }));
   const kept = (named: string[] = []) => { const gone = new Set(copiesToDrop(copies, new Set(named), now)); return copies.filter((copy) => !gone.has(copy.id)).map((copy) => copy.id); };
   assert.deepEqual(kept(), ["sav_0", "sav_1", "sav_2", "sav_7", "sav_14", "sav_21"]);
   assert.ok(kept(["sav_55"]).includes("sav_55"));
   assert.deepEqual(copiesToDrop(Array.from({ length: 9 }, (_, count) => ({ id: `${count}`, taken_ms: now - count * HOUR })), new Set(), now), [], "of the last day, all");
+});
+
+test("copies get to be weeks old, however often the old ones are taken away", () => {
+  for (const [every, sweep] of [[HOUR, HOUR], [HOUR, DAY], [5 * HOUR, 7 * HOUR], [DAY, DAY], [DAY, HOUR], [HOUR, 7 * DAY]] as const) {
+    const start = Date.parse("2027-01-06T09:30:00Z");
+    let copies: { id: string; taken_ms: number }[] = [];
+    for (let now = start; now <= start + 60 * DAY; now += HOUR) {
+      if ((now - start) % every === 0) copies.push({ id: `sav_${now}`, taken_ms: now });
+      if ((now - start) % sweep !== 0) continue;
+      const newest = copies.slice(-3).map((copy) => copy.id), gone = new Set(copiesToDrop(copies, new Set(), now));
+      copies = copies.filter((copy) => !gone.has(copy.id));
+      assert.ok(newest.every((id) => copies.some((copy) => copy.id === id)));
+      const ages = copies.map((copy) => (now - copy.taken_ms) / DAY), days = (now - start) / DAY;
+      // For each of the last weeks there is one from within it, once there were that many weeks.
+      for (let week = 1; week <= 3; week++) if (days > week * 7 + 7) assert.ok(ages.some((age) => age >= week * 7 - 7 && age <= week * 7 + 7 && Math.floor(age) >= (week - 1) * 7), `${every} ${sweep} ${days}: ${ages.join(" ")}`);
+      if (days > 28) assert.ok(Math.max(...ages) > 20, `the oldest is ${Math.max(...ages)} days old`);
+      assert.ok(ages.every((age) => age <= 28), "nothing stays for longer than was said");
+      assert.ok(copies.length <= 24 + 3 + 5 + 1, `${copies.length} copies`);
+    }
+  }
 });
 
 test("the copies that the records point at are named, also those that a refused act would go back to", async (t) => {
@@ -292,10 +348,32 @@ test("awake time goes by when each state began, however seldom it is looked at",
   Object.assign(one, { seen: "removed", seen_ms: h.at.ms }); h.usage.note();
   assert.equal(h.db.prepare("SELECT * FROM room_computer_meters_v1").all().length, 0);
 });
-test("one copy is asked for at a time", () => {
-  const load: ComputerLoad = { computer_id: "cmp_1", owner: "o", size: "small", server: "srv_one", wanted: "awake", seen: "awake", powered: true, holds_memory: true, waits_ms: null, seen_ms: NOON, last_used_ms: NOON + 2 * HOUR, commands_running: 1, stay_awake_until_ms: null, unsaved: true, saved_ms: null, busy: false, giving_way: false };
+test("what was over before anybody could be told is still told, unless it didn't last", (t) => {
+  const h = byHand(t), one = h.fact(), look = (ms = 0) => { h.at.ms += ms; h.watch.look([seen()]); return h.watch.due(); }, kinds = ({ began, ended }: ReturnType<ComputerWatch["due"]>) => [began.map((each) => each.kind), ended.map((each) => each.kind)];
+  one.problem = "COMPUTER_LOST"; look();
+  // The message couldn't be sent. Meanwhile the computer goes on from its saved copy.
+  one.problem = null;
+  const due = look(MINUTE);
+  assert.deepEqual(kinds(due), [["FILES_LOST"], ["FILES_LOST"]]);
+  assert.deepEqual([kinds(look(DAY)), h.watch.open()], [[["FILES_LOST"], ["FILES_LOST"]], []]);
+  h.watch.told(due);
+  assert.deepEqual(kinds(look()), [[], []]);
+  one.shut = true; look(); one.shut = false;
+  assert.deepEqual(kinds(look(MINUTE)), [[], []], "a minute of it is nothing to look at");
+  one.shut = true; look(); look(ALERTS.STAYS_SHUT.after_seconds * 1000); one.shut = false;
+  assert.deepEqual(kinds(look(MINUTE)), [["STAYS_SHUT"], ["STAYS_SHUT"]]);
+});
+test("few copies are asked for at a time", () => {
+  const load: ComputerLoad = { computer_id: "cmp_1", owner: "o", size: "small", server: "srv_one", wanted: "awake", seen: "awake", powered: true, holds_memory: true, waits_ms: null, seen_ms: NOON, last_used_ms: NOON + 2 * HOUR, commands_running: 1, stay_awake_until_ms: null, unsaved: true, saved_ms: null, saving: false, tried_ms: null, busy: false, giving_way: false };
   const server = { server: "srv_one", answers: true, open: true, memory_bytes: 64 * GIB, memory_free_bytes: 60 * GIB, pool_bytes: 400 * GIB, pool_used_bytes: 0 }, saves = (over: Partial<ComputerLoad>) => plan(NOON + 2 * HOUR, [{ ...load, ...over }], [server]).save;
   assert.deepEqual([saves({}), saves({ busy: true }), saves({ unsaved: false }), saves({ saved_ms: NOON + 1.5 * HOUR }), saves({ seen_ms: NOON + 1.5 * HOUR, saved_ms: 5 })], [["cmp_1"], [], [], [], []]);
+  assert.deepEqual([saves({ tried_ms: NOON + 2 * HOUR - 9 * MINUTE }), saves({ tried_ms: NOON + 2 * HOUR - 10 * MINUTE })], [[], ["cmp_1"]], "it failed a moment ago");
+  // Few at a time on each server, those that wait the longest first, and those of other servers don't count.
+  const two = { ...server, server: "srv_two" }, many = (count: number, of: string, over: (at: number) => Partial<ComputerLoad> = () => ({})) => Array.from({ length: count }, (_, at) => ({ ...load, computer_id: `cmp_${of}_${at}`, server: of, seen_ms: NOON - at * MINUTE, ...over(at) }));
+  assert.deepEqual(plan(NOON + 2 * HOUR, many(4, "srv_one", (at) => ({ tried_ms: at >= 2 ? NOON + 1.5 * HOUR + at : null })), [server]).save, ["cmp_srv_one_1", "cmp_srv_one_0"], "those that failed come after those that weren't tried");
+  const all = [...many(40, "srv_one"), ...many(40, "srv_two", (at) => ({ saving: at === 3, busy: at === 3 }))];
+  assert.deepEqual(plan(NOON + 2 * HOUR, all, [server, two]).save, ["cmp_srv_one_39", "cmp_srv_one_38", "cmp_srv_two_39"]);
+  assert.deepEqual(plan(NOON + 2 * HOUR, many(9, "srv_one", (at) => ({ saving: at < 2, busy: at < 2 })), [server]).save, []);
 });
 
 test("the median and the slowest are those of what ended well, and only the newest thousand count", () => {

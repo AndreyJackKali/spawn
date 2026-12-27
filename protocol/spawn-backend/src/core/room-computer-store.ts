@@ -168,6 +168,7 @@ export class RoomComputerStore {
     // The saved copies that SPAWN gave a place for. A host's word about any other is not taken.
     port.sql.exec("CREATE TABLE IF NOT EXISTS room_computer_copies_v1(saved_copy_id TEXT PRIMARY KEY, computer_id TEXT NOT NULL, generation INTEGER NOT NULL)");
     port.sql.exec(`CREATE INDEX IF NOT EXISTS room_computer_operations_open_v1 ON room_computer_operations_v1(computer_id,seq) WHERE ${OPEN}`);
+    port.sql.exec("CREATE INDEX IF NOT EXISTS room_computer_operations_saves_v1 ON room_computer_operations_v1(ended_ms) WHERE kind='save'");
   }
 
   /* ---------------------------------------------------------- reading -- */
@@ -196,8 +197,10 @@ export class RoomComputerStore {
 
   /** What the scheduler has to know of every computer. Who owns a room is the caller's to add. */
   loads(): (Omit<ComputerLoad, "owner"> & { room_id: string })[] {
-    const open = new Map<string, { wakes: boolean; yields: boolean; stores: boolean }>();
-    for (const op of this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE ${OPEN}`)) {
+    const open = new Map<string, { wakes: boolean; yields: boolean; stores: boolean }>(), under = this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE ${OPEN}`);
+    const waitedFor = new Set(under.map((op) => op.after_op)), saving = new Set(under.filter((op) => op.kind === "save" && !waitedFor.has(op.op_id)).map((op) => op.computer_id));
+    const tried = new Map(this.all<{ computer_id: string; ms: number }>("SELECT computer_id, max(ended_ms) AS ms FROM room_computer_operations_v1 WHERE kind='save' AND ended_ms>? GROUP BY computer_id", this.port.now() - 86_400_000).map(({ computer_id, ms }) => [computer_id, ms]));
+    for (const op of under) {
       const before = open.get(op.computer_id);
       open.set(op.computer_id, { wakes: wakes(op) || (before?.wakes ?? false), yields: isForOthers(op) || (before?.yields ?? false), stores: isStore(op) || (before?.stores ?? false) });
     }
@@ -207,7 +210,7 @@ export class RoomComputerStore {
       const waits = !holds && record.seen !== "unknown" && (ops !== undefined || (record.server === null && record.seen !== "failed"));
       return {
         room_id: record.room_id, computer_id: row.computer_id, size: record.size, server: record.server, wanted: ops?.stores && record.wanted !== "awake" ? "stored" : ops?.yields && record.wanted === "awake" ? "asleep" : record.wanted, seen: record.seen, powered: row.powered, holds_memory: holds, waits_ms: waits ? row.waits_ms : null,
-        seen_ms: Date.parse(record.seen_at), last_used_ms: record.last_used_at === null ? null : Date.parse(record.last_used_at), commands_running: row.commands, stay_awake_until_ms: row.stay_until_ms, unsaved: isDirty(row), saved_ms: record.saved_copy === null ? null : Date.parse(record.saved_copy.taken_at), busy: ops !== undefined, giving_way: row.giving_way,
+        seen_ms: Date.parse(record.seen_at), last_used_ms: record.last_used_at === null ? null : Date.parse(record.last_used_at), commands_running: row.commands, stay_awake_until_ms: row.stay_until_ms, unsaved: isDirty(row), saved_ms: record.saved_copy === null ? null : Date.parse(record.saved_copy.taken_at), saving: saving.has(row.computer_id), tried_ms: tried.get(row.computer_id) ?? null, busy: ops !== undefined, giving_way: row.giving_way,
       };
     });
   }

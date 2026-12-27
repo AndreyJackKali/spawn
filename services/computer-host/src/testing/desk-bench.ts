@@ -113,9 +113,11 @@ export class DeskBench {
   create(room: string, powered = true): string {
     return this.store.create({ room_id: room, toolset: TOOLSET, size: "small", sites: ["github.com"], lease_generation: 1, powered, cloned_from: null }).computer_id;
   }
+  /** All rooms are of one person, unless a test says otherwise. */
+  ownerOf: (room: string) => string = () => "owner";
   /** One round of SPAWN's: who gets the memory, what is due, and what became of it. */
   async round(): Promise<void> {
-    const { due } = schedule(this.store, this.bench.ms, [this.load], { ownerOf: () => "owner" } as never);
+    const { due } = schedule(this.store, this.bench.ms, [this.load], { ownerOf: this.ownerOf } as never);
     for (const one of due) await carryOut(this.store, this.client, one, one.copy === null ? null : this.place(one.copy));
     for (const { computer_id, server } of this.store.list()) if (server !== null && this.onWay("GET", "/report") === true) try { this.store.observe(server, await this.client.report(server, computer_id)); } catch { /* it has none */ }
   }

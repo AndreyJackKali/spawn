@@ -422,8 +422,9 @@ A saved copy is a tar archive of `/workspace` without `.spawn/cache`, compressed
 - **It is checked.** The program that wrote the archive has to end well, and the archive has to have its end. Then the host reads the stored copy back and compares its size and digest before it reports it as taken. A copy counts from the moment that it began, so what changed after that is still unsaved.
 - **It passes through the server's own disk, encrypted**, because an object store wants to know the size first. The file has no name there, so a crash leaves nothing behind.
 - **At most 4.9 GiB**, which is all that a full 5 GiB workspace can hold, since one upload to S3-like storage takes 5 GiB at most. A larger workspace whose files don't pack that small can't be saved until copies are sent in several uploads. An owner who is given one has to be told so.
-- **Two at a time on each server, and 15 minutes for each.**
-- **Kept:** the last 3, plus one a week for 4 weeks.
+- **Two at a time on each server, and 15 minutes for each.** SPAWN asks for two hourly copies at once on a server, the oldest first. One that failed comes after those that weren't tried. A copy that a sleep, a stop or a restore waits for goes before the hourly ones.
+- **The hourly copy keeps nobody waiting.** It holds no programs, and agents run commands and use files while it is taken. What they change meanwhile counts as unsaved. Only a copy that something waits for, like a sleep, shuts the computer until that is done.
+- **Kept:** the last 3, everything of the last day, and the first of each calendar week for 4 weeks. It is the first of a week and not the newest, because the newest is always replaced by the next and none would ever get old.
 - **It is the way between servers, providers and virtax versions.** It holds files only, so none of them has to understand another's disk format.
 
 The archive comes from inside a machine that the room's agents control. It is therefore only ever unpacked inside a computer of the same room, never on the host. There it is unpacked before the machine has an identity of its own and while its network is shut. The host stops at more bytes than any workspace can hold, whatever the archive says.

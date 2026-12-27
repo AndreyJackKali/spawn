@@ -113,17 +113,17 @@ export class ComputerWatch {
         if (row.ended_ms !== null) continue;
         const aboutServer = ["SERVER_NOT_WORKING", "POOL_NEARLY_FULL", "WITHOUT_ROW", "WITHOUT_MACHINE", "RECORDS_BEHIND"].includes(row.kind);
         if (row.kind === "SERVER_SILENT" ? !answers.has(row.server!) : aboutServer ? answers.get(row.server!) !== true : one?.seen === "unknown") continue;
-        // Nobody was told that it began, so nobody has to hear that it is over.
-        if (row.told === 0) this.port.sql.exec("DELETE FROM room_computer_alerts_v1 WHERE alert_id=?", row.alert_id);
+        // It was over before it mattered. One that did matter is still told, also when that didn't work while it went on.
+        if (row.told === 0 && now - row.since_ms < ALERTS[row.kind].after_seconds * 1000) this.port.sql.exec("DELETE FROM room_computer_alerts_v1 WHERE alert_id=?", row.alert_id);
         else this.port.sql.exec("UPDATE room_computer_alerts_v1 SET ended_ms=? WHERE alert_id=?", now, row.alert_id);
       }
       for (const [id, { kind, server, one }] of troubles) this.port.sql.exec("INSERT INTO room_computer_alerts_v1(alert_id,kind,server,computer_id,room_id,since_ms,ended_ms,told) VALUES(?,?,?,?,?,?,NULL,0)", id, kind, server, one?.computer_id ?? null, one?.room_id ?? null, now);
     });
   }
 
-  /** What a person hasn't been told yet: that something began, or that it is over. */
+  /** What a person hasn't been told yet: that something began, or that it is over, or both at once. */
   due(): { began: Alert[]; ended: Alert[] } {
-    return { began: this.long().filter((row) => row.told === 0).map(toAlert), ended: this.rows().filter((row) => row.ended_ms !== null).map(toAlert) };
+    return { began: this.rows().filter((row) => row.told === 0 && (row.ended_ms !== null || this.matters(row))).map(toAlert), ended: this.rows().filter((row) => row.ended_ms !== null).map(toAlert) };
   }
   /** Everything that is wrong now, for long enough to matter. */
   open(): Alert[] { return this.long().map(toAlert); }
@@ -137,7 +137,8 @@ export class ComputerWatch {
     });
   }
 
-  private long(): AlertRow[] { const now = this.port.now(); return this.rows().filter((row) => row.ended_ms === null && now - row.since_ms >= ALERTS[row.kind].after_seconds * 1000); }
+  private matters(row: AlertRow): boolean { return this.port.now() - row.since_ms >= ALERTS[row.kind].after_seconds * 1000; }
+  private long(): AlertRow[] { return this.rows().filter((row) => row.ended_ms === null && this.matters(row)); }
   private rows(): AlertRow[] { return [...this.port.sql.exec<AlertRow>("SELECT * FROM room_computer_alerts_v1 ORDER BY since_ms, alert_id")]; }
 }
 const toAlert = ({ alert_id, kind, server, computer_id, room_id, since_ms }: AlertRow): Alert => ({ alert_id, kind, message: ALERTS[kind].message, server, computer_id, room_id, since: new Date(since_ms).toISOString() });

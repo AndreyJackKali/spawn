@@ -180,6 +180,17 @@ test("few copies at a time, and one that was stopped leaves its place to the nex
   await Promise.all(targets.map((target) => copies.take(target, newId("sav"), place(), options())));
 });
 
+test("what somebody waits for goes before copies that nothing waits for, in the order it was asked for", async (t) => {
+  const { store, copies, make } = await machine(t), targets = await Promise.all(Array.from({ length: 7 }, () => make(newId("cmp")))), order: string[] = [], gate = Promise.withResolvers<void>();
+  store.onPut = () => gate.promise;
+  const names = ["plain 1", "plain 2", "plain 3", "held 1", "plain 4", "held 2"], began = names.map((name, at) => copies.take(targets[at]!, newId("sav"), place(), options({ hold: name.startsWith("held"), begin: () => { order.push(name); } })));
+  while (store.puts < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  gate.resolve(); await Promise.all(began);
+  assert.deepEqual(order.slice(0, 2).sort(), ["plain 1", "plain 2"]);
+  assert.deepEqual(new Set(order.slice(2, 4)), new Set(["held 1", "held 2"]), order.join());
+  assert.equal(order.length, 6);
+});
+
 test("one that hangs ends as soon as it is stopped", async (t) => {
   const { provider, store, copies, make } = await machine(t), one = await make(newId("cmp")), stop = new AbortController();
   store.give = () => { stop.abort(); return Buffer.alloc(0); };

@@ -60,6 +60,8 @@ export class ComputerHost {
   private limits = new Map<string, AbortController>();
   /** Computers whose files are being copied just now, and since when. */
   private copying = new Map<string, number>();
+  /** Commands that wait for a computer's programs to go on. */
+  private untilLoose = new Map<string, (() => void)[]>();
   readonly handlers = new Map<string, (operation: OperationEntry, entry: ComputerEntry) => Promise<void>>();
   readonly beforeRest: ((target: Target) => Promise<void> | void)[] = [];
   readonly recovered: (() => void)[] = [];
@@ -177,11 +179,17 @@ export class ComputerHost {
       commands_running: this.commandsRunning(computer), filled: entry.filled_generation === entry.generation, operation: operation && { op_id: operation.op_id, state: operation.state, problem: operation.problem }, problem: entry.problem,
     });
   }
+  /** Whether something is under way that its agent has to wait for. A copy of a computer in use
+   * only reads its files, and can take many minutes. Its agent goes on meanwhile. */
+  private changesIt(computer: string): boolean {
+    const open = this.journal.openOperation(computer);
+    return open !== null && !(open.kind === "save" && !(open.input as SaveInput).hold && !(open.input as SaveInput).only_idle);
+  }
   /** For commands and files: the machine, if it is open and nothing about it is changing. */
   usable(computer: string, generation: number | null): Target {
     const entry = this.journal.computer(computer);
     if (!entry || (generation !== null && entry.generation !== generation)) throw new ComputerRefusal("COMPUTER_GENERATION_STALE");
-    if (entry.seen !== "awake" || entry.open_lease === 0 || this.journal.openOperation(computer)) throw new ComputerRefusal("COMPUTER_WAKING");
+    if (entry.seen !== "awake" || entry.open_lease === 0 || this.changesIt(computer)) throw new ComputerRefusal("COMPUTER_WAKING");
     return { computer_id: computer, generation: entry.generation };
   }
   /** Replaced by the part that runs commands. */
@@ -226,7 +234,7 @@ export class ComputerHost {
     const there = new Map((await this.provider.list()).map((view) => [view.computer_id, view]));
     for (const [computer, revision] of before) {
       const view = there.get(computer) ?? null, entry = this.journal.computer(computer)!;
-      if (entry.revision !== revision || this.working.has(computer) || this.journal.openOperation(computer)) continue;
+      if (entry.revision !== revision || this.working.has(computer) || this.changesIt(computer)) continue;
       // Held, so that an operation that comes in meanwhile waits for it.
       await this.hold(computer, async () => { await this.noticed(entry, view); await this.loosen(computer); await this.setUp(computer); });
     }
@@ -253,7 +261,8 @@ export class ComputerHost {
         const openings: Opening[] = [], leave: string[] = [];
         for (const entry of this.journal.computers()) {
           // Whoever works on it opens and shuts it. An older word from here could undo that.
-          if (this.working.has(entry.computer_id) || this.journal.openOperation(entry.computer_id)) leave.push(entry.computer_id);
+          // Whoever only copies its files does neither, and the gateway may have started anew since that began.
+          if (!this.copying.has(entry.computer_id) && (this.working.has(entry.computer_id) || this.changesIt(entry.computer_id))) leave.push(entry.computer_id);
           else if (entry.seen === "awake" && entry.open_lease > 0 && entry.machine !== null && entry.desired) openings.push({ machine: entry.machine, computer_id: entry.computer_id, generation: entry.generation, lease_generation: entry.open_lease, rules: entry.desired.rules });
         }
         return { openings, leave };
@@ -306,7 +315,7 @@ export class ComputerHost {
   private async setUp(computer: string): Promise<void> {
     const entry = this.journal.computer(computer)!;
     // A command can't begin while the programs are held, and this one is asked for from in here.
-    if (entry.seen !== "awake" || entry.held_ms !== null || entry.setup_machine === entry.identity_machine || this.journal.openOperation(computer)) return;
+    if (entry.seen !== "awake" || entry.held_ms !== null || entry.setup_machine === entry.identity_machine || this.changesIt(computer)) return;
     try {
       await this.firstOpened(entry);
       this.set(computer, { setup_machine: entry.identity_machine });
@@ -637,6 +646,8 @@ export class ComputerHost {
     let begun = 0;
     // On paper first, so that whoever comes after a crash lets them go on.
     if (hold) this.set(computer, { held_ms: this.now() });
+    // An earlier copy may have held them for something that didn't come. This one takes long, and nobody waits for it.
+    else await this.letGo(entry);
     try {
       const { digest } = await this.ports.copies.take({ computer_id: computer, generation: entry.generation }, id, place, {
         hold, signal: this.limits.get(operation.op_id)!.signal,
@@ -666,7 +677,10 @@ export class ComputerHost {
       if (this.journal.computer(computer)!.held_ms === null) return;
       const busy = this.working.get(computer);
       if (!busy) break;
-      await busy;
+      // It may let them go itself, long before it is over.
+      const loose = Promise.withResolvers<void>(), waiting = this.untilLoose.get(computer) ?? [];
+      this.untilLoose.set(computer, [...waiting, loose.resolve]);
+      await Promise.race([busy, loose.promise]);
     }
     let failed: { error: unknown } | null = null;
     await this.hold(computer, async () => { try { await this.letGo(target); } catch (error) { failed = { error }; } });
@@ -676,6 +690,8 @@ export class ComputerHost {
     if (this.journal.computer(target.computer_id)?.held_ms == null) return;
     await this.ports.copies.release(target);
     this.set(target.computer_id, { held_ms: null });
+    for (const go of this.untilLoose.get(target.computer_id) ?? []) go();
+    this.untilLoose.delete(target.computer_id);
   }
 
   /** Files are being changed for as long as `act` takes, so nothing counts as saved until it ended. */
