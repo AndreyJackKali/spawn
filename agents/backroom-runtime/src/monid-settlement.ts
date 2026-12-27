@@ -215,11 +215,12 @@ export class MonidSettlementDesk {
     const charged = reservation['state'] === 'settled';
     const held = BigInt(reservation['amount_minor'] as string);
     const actual = charged ? BigInt(reservation['actual_minor'] as string) : null;
+    const net = charged ? BigInt(this.ports.ledger.netCost(scope.reservationRef)) : null;
     return {
       originalId, runId, roomId: scope.roomId, stageId: scope.stageId, operationId: scope.operationId, attempt: scope.attempt, reservationRef: scope.reservationRef,
       state: charged ? 'charged' : 'held', unsettled: (row?.['unsettled'] as MonidUnsettled | null | undefined) ?? (charged ? null : 'not-read'),
-      heldMinor: charged ? '0' : held.toString(), chargedMinor: actual?.toString() ?? null, netMinor: charged ? this.ports.ledger.netCost(scope.reservationRef) : null,
-      overrunMinor: actual === null ? null : (actual > held ? actual - held : 0n).toString(),
+      heldMinor: charged ? '0' : held.toString(), chargedMinor: actual?.toString() ?? null, netMinor: net?.toString() ?? null,
+      overrunMinor: net === null ? null : (net > held ? net - held : 0n).toString(),
       adjustments: this.rows('SELECT * FROM monid_settlement_changes WHERE original_id = ? ORDER BY rowid', originalId).map((item) => ({
         adjustmentRef: item['adjustment_ref'] as string, kind: item['kind'] as 'correction' | 'refund', deltaMinor: item['delta_minor'] as string,
         evidenceDigest: item['evidence_digest'] as string, atMs: item['at_ms'] as number })),
