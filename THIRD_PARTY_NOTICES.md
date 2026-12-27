@@ -256,6 +256,47 @@ These are installed for tests and builds. They are not listed in the published `
 | `vitest@4.1.12` | MIT |
 | `why-is-node-running@2.3.0` | MIT |
 
+## Computer host
+
+Production packages of `services/computer-host/package-lock.json`, read from the lockfile on 2026-12-27. None is vendored or modified. `virtax` is the SDK only. virtax itself, which runs on a server, has a license of its own and is not part of this repository.
+
+| Package | License |
+| --- | --- |
+| `@grpc/grpc-js@1.14.7` | Apache-2.0 |
+| `@grpc/proto-loader@0.8.1` | Apache-2.0 |
+| `@js-sdsl/ordered-map@4.4.2` | MIT |
+| `@protobufjs/aspromise@1.1.2` | BSD-3-Clause |
+| `@protobufjs/base64@1.1.2` | BSD-3-Clause |
+| `@protobufjs/codegen@2.0.5` | BSD-3-Clause |
+| `@protobufjs/eventemitter@1.1.1` | BSD-3-Clause |
+| `@protobufjs/fetch@1.1.1` | BSD-3-Clause |
+| `@protobufjs/float@1.0.2` | BSD-3-Clause |
+| `@protobufjs/path@1.1.2` | BSD-3-Clause |
+| `@protobufjs/pool@1.1.0` | BSD-3-Clause |
+| `@protobufjs/utf8@1.1.2` | BSD-3-Clause |
+| `@types/node@26.1.2` | MIT |
+| `ansi-regex@5.0.1` | MIT |
+| `ansi-styles@4.3.0` | MIT |
+| `cliui@8.0.1` | ISC |
+| `color-convert@2.0.1` | MIT |
+| `color-name@1.1.4` | MIT |
+| `emoji-regex@8.0.0` | MIT |
+| `escalade@3.2.0` | MIT |
+| `get-caller-file@2.0.5` | ISC |
+| `is-fullwidth-code-point@3.0.0` | MIT |
+| `lodash.camelcase@4.3.0` | MIT |
+| `long@5.3.2` | Apache-2.0 |
+| `protobufjs@7.6.6` | BSD-3-Clause |
+| `require-directory@2.1.1` | MIT |
+| `string-width@4.2.3` | MIT |
+| `strip-ansi@6.0.1` | MIT |
+| `undici-types@8.3.0` | MIT |
+| `virtax@0.1.23` | Apache-2.0 |
+| `wrap-ansi@7.0.0` | MIT |
+| `y18n@5.0.8` | ISC |
+| `yargs@17.7.3` | MIT |
+| `yargs-parser@21.1.1` | ISC |
+
 ## How this was produced
 
 Names, versions, and license strings come from `spawn-token/package-lock.json` and each installed `package.json`. `text-encoding-utf-8` is labeled from its `LICENSE.md` because the manifest omits the field. Regenerate after a lockfile change and re-check anything that is not MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, Unlicense, CC0-1.0, Zlib, `(MIT OR Apache-2.0)`, or `(MIT AND Zlib)`.

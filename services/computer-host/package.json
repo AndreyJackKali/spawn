@@ -13,6 +13,9 @@
     "check:types": "tsc -p .",
     "check": "npm run check:types && npm test"
   },
+  "dependencies": {
+    "virtax": "0.1.23"
+  },
   "devDependencies": {
     "@types/node": "26.1.2",
     "typescript": "7.0.2"
