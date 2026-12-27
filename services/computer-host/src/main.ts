@@ -1,0 +1,63 @@
+import { readFileSync } from "node:fs";
+import { serverId } from "./contract.ts";
+import { ComputerHost } from "./host.ts";
+import { Journal } from "./journal.ts";
+import type { HostPorts } from "./ports.ts";
+import type { ComputerProvider } from "./provider.ts";
+import { computerRoutes, serveHost } from "./server.ts";
+import { readSigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
+
+/** The settings of a host. It is a file and not the environment, so that a
+ * program started by the host never inherits any of it. Keys and certificates
+ * are named by the file that holds them. */
+export interface HostSettings {
+  server: string;
+  listen: { address: string; port: number };
+  journal: string;
+  /** SPAWN's public signing keys by name, raw and base64url. One, or two while a key is changed. */
+  signing_keys: Record<string, string>;
+  tls: { key_file: string; cert_file: string };
+}
+export function readSettings(value: unknown): HostSettings {
+  const wrong = (what: string): never => { throw new Error(`settings: ${what}`); };
+  if (value === null || typeof value !== "object") return wrong("not an object");
+  const given = value as Partial<HostSettings>;
+  serverId(given.server, "server");
+  if (typeof given.listen?.address !== "string" || !Number.isInteger(given.listen.port)) wrong("listen needs an address and a port");
+  if (typeof given.journal !== "string") wrong("journal needs a path");
+  if (given.signing_keys === null || typeof given.signing_keys !== "object") wrong("signing_keys is missing");
+  if (typeof given.tls?.key_file !== "string" || typeof given.tls.cert_file !== "string") wrong("tls needs key_file and cert_file, because requests come over the internet");
+  return given as HostSettings;
+}
+
+/** Puts a host together and starts it. The provider and the parts beside it are
+ * chosen by the caller, since there is no safe default for either. */
+export async function startHost(settings: HostSettings, provider: ComputerProvider, ports: HostPorts): Promise<{ host: ComputerHost; stop: () => Promise<void> }> {
+  const keys = await readSigningKeys(settings.signing_keys);
+  const journal = new Journal(settings.journal);
+  const host = new ComputerHost(journal, provider, ports, {
+    server: settings.server,
+    log: (event, about) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...about })}\n`),
+  });
+  await host.recover();
+  const server = serveHost(host, { keys, routes: computerRoutes(host), tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(settings.listen.port, settings.listen.address, resolve); });
+
+  const every = (ms: number, act: () => Promise<unknown>) => {
+    let busy = false;
+    return setInterval(() => {
+      if (busy) return;
+      busy = true;
+      act().catch((error: unknown) => host.log("fault", { error: error instanceof Error ? error.name : "unknown" })).finally(() => { busy = false; });
+    }, ms);
+  };
+  const timers = [every(30_000, () => host.look()), every(300_000, () => host.sweep()), every(3_600_000, async () => journal.forgetOperations(host.now() - 7 * 86_400_000))];
+  return {
+    host,
+    async stop() {
+      timers.forEach(clearInterval);
+      await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeIdleConnections(); });
+      await host.close(); await provider.close(); journal.close();
+    },
+  };
+}

@@ -7,8 +7,18 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | Part | File | State |
 | --- | --- | --- |
 | What every provider must do | [`src/provider.ts`](src/provider.ts) | Written |
-| The suite that a provider has to pass | [`src/conformance.ts`](src/conformance.ts) | 17 cases. It fails on each of 12 deliberately broken providers |
+| The suite that a provider has to pass | [`src/conformance.ts`](src/conformance.ts) | 18 cases. It fails on each of 12 deliberately broken providers |
 | A provider for tests, kept in memory | [`src/providers/memory.ts`](src/providers/memory.ts) | Passes. It isolates nothing and runs no real program |
+| The host: takes operations, carries them out, picks them up after a crash | [`src/host.ts`](src/host.ts), [`src/journal.ts`](src/journal.ts) | Passes with the in-memory provider |
+| The signed API | [`src/server.ts`](src/server.ts) | Passes over real HTTP and TLS |
+| What the host needs beside it: gateway, room agent, restore, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces. Stand-ins in the tests |
+
+## How the host keeps its word
+
+- **An operation is written down before anything is done.** After a crash the host looks at what is there and goes on to what is wanted.
+- **A computer is shut first and opened last.** Between the two it gets its own identity, and its network, disks and tool set are read back and compared with what was asked. Any difference keeps it shut.
+- **Lost answers are looked up.** After eight tries the host gives the operation back to SPAWN.
+- **Nothing opens by itself.** After a power cut or a lost journal, machines are taken in shut, and SPAWN's next operation opens them.
 
 The contract with SPAWN is not copied here: [`src/contract.ts`](src/contract.ts) loads [`room-computer.ts`](../../protocol/spawn-backend/src/core/room-computer.ts), so there is one.
 

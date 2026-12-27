@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import type { webcrypto } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
+import test, { type TestContext } from "node:test";
+import { readSigningKeys, signRequest, type SignedHeaders } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
+import { readHealth, readReport, readReportPage } from "../src/contract.ts";
+import { computerRoutes, serveHost } from "../src/server.ts";
+import { HostBench, newId } from "../src/testing/host-bench.ts";
+
+async function pair(id: string) {
+  const keys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as webcrypto.CryptoKeyPair;
+  const raw = Buffer.from(await crypto.subtle.exportKey("raw", keys.publicKey)).toString("base64url");
+  return { signer: { key_id: id, private_key: keys.privateKey }, raw };
+}
+type Answer = { status: number; body: { error?: { code: string; message: string } } & Record<string, unknown>; text: string };
+
+async function open(t: TestContext) {
+  const bench = new HostBench(), one = await pair("spawn-1"), two = await pair("spawn-2"), stranger = await pair("spawn-1");
+  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: computerRoutes(bench.host) });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await bench.close(); });
+  const { port } = server.address() as AddressInfo;
+  const send = (method: string, path: string, body: string, headers: Record<string, string>) => new Promise<Answer>((resolve, reject) => {
+    const out = httpRequest({ host: "127.0.0.1", port, method, path, headers: { ...headers, "content-length": String(Buffer.byteLength(body)) } }, (response) => {
+      const parts: Buffer[] = [];
+      response.on("data", (part: Buffer) => parts.push(part)).on("end", () => { const text = Buffer.concat(parts).toString(); resolve({ status: response.statusCode!, body: JSON.parse(text), text }); });
+    });
+    out.on("error", reject); out.end(body);
+  });
+  const sign = (method: string, path: string, body = "", over: { signer?: typeof one.signer; server?: string; at?: number } = {}) =>
+    signRequest({ server: over.server ?? "srv_one", method, path, body: Buffer.from(body) }, over.signer ?? one.signer, over.at ?? bench.ms) as Promise<SignedHeaders & Record<string, string>>;
+  const call = async (method: string, path: string, value?: unknown) => { const body = value === undefined ? "" : JSON.stringify(value); return send(method, path, body, await sign(method, path, body)); };
+  return { bench, one, two, stranger, send, sign, call };
+}
+const refused = (answer: Answer, status: number, code: string) => {
+  assert.deepEqual([answer.status, answer.body.error?.code], [status, code]);
+  assert.doesNotMatch(answer.text, /node:|\.ts|at Object/, "an answer told of the inside");
+};
+
+test("a signed request makes a computer, and its state can be read", async (t) => {
+  const { bench, call } = await open(t), id = newId("cmp"), operation = bench.ensure(id, 1);
+  const taken = await call("PUT", `/v1/computers/${id}`, operation);
+  assert.equal(taken.status, 200);
+  assert.equal(readReport(taken.body).operation?.state, "accepted");
+  await bench.settle();
+  const seen = readReport((await call("GET", `/v1/computers/${id}`)).body);
+  assert.deepEqual([seen.seen, seen.operation?.op_id, seen.operation?.state], ["awake", operation.op_id, "done"]);
+  assert.equal(readReport((await call("GET", `/v1/computers/${id}?operation=${operation.op_id}`)).body).seen, "awake");
+  assert.equal(readReportPage((await call("GET", "/v1/computers")).body).computers.length, 1);
+  assert.deepEqual(readReportPage((await call("GET", `/v1/computers?after=${id}`)).body).computers, []);
+  assert.equal(readHealth((await call("GET", "/v1/health")).body).computers, 1);
+});
+
+test("either of SPAWN's two keys is taken, and nobody else's", async (t) => {
+  const { two, stranger, send, sign } = await open(t), path = "/v1/health";
+  assert.equal((await send("GET", path, "", await sign("GET", path, "", { signer: two.signer }))).status, 200);
+  refused(await send("GET", path, "", await sign("GET", path, "", { signer: stranger.signer })), 401, "COMPUTER_REQUEST_UNSIGNED");
+  refused(await send("GET", path, "", await sign("GET", path, "", { signer: { ...two.signer, key_id: "spawn-3" } })), 401, "COMPUTER_REQUEST_UNSIGNED");
+  refused(await send("GET", path, "", await sign("GET", path, "", { signer: { ...two.signer, key_id: "spawn-1" } })), 401, "COMPUTER_REQUEST_UNSIGNED");
+  refused(await send("GET", path, "", {}), 401, "COMPUTER_REQUEST_UNSIGNED");
+});
+
+test("a request that was changed, repeated, delayed or meant for another server is refused, and does nothing", async (t) => {
+  const { bench, send, sign } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}`, body = JSON.stringify(bench.ensure(id, 1));
+  const good = await sign("PUT", path, body);
+  const wrong: [string, string, string, string, Record<string, string>][] = [
+    ["another method", "POST", path, body, good],
+    ["another path", "PUT", `/v1/computers/${newId("cmp")}`, body, good],
+    ["a query", "PUT", `${path}?x=1`, body, good],
+    ["another body", "PUT", path, JSON.stringify(bench.ensure(id, 2)), good],
+    ["another time", "PUT", path, body, { ...good, "spawn-time": String(Number(good["spawn-time"]) + 1) }],
+    ["another number", "PUT", path, body, { ...good, "spawn-once": "A".repeat(24) }],
+    ["another server", "PUT", path, body, await sign("PUT", path, body, { server: "srv_two" })],
+    ["a minute late", "PUT", path, body, await sign("PUT", path, body, { at: bench.ms - 61_000 })],
+    ["from the future", "PUT", path, body, await sign("PUT", path, body, { at: bench.ms + 65_000 })],
+  ];
+  for (const [what, method, where, sent, headers] of wrong) await t.test(what, async () => refused(await send(method, where, sent, headers), 401, "COMPUTER_REQUEST_UNSIGNED"));
+  assert.equal(bench.host.report(id), null);
+  assert.equal((await send("PUT", path, body, good)).status, 200, "none of these used its number up");
+  refused(await send("PUT", path, body, good), 401, "COMPUTER_REQUEST_UNSIGNED");
+  await bench.settle(); await bench.restart();
+  assert.equal(bench.host.journal.useOnce(good["spawn-once"], bench.ms + 60_000, bench.ms), false, "a restart forgot the number");
+});
+
+test("what isn't in the agreed form is refused in plain words", async (t) => {
+  const { bench, send, sign, call } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}`;
+  for (const body of ["", "{", "[]", "null", "\xff", JSON.stringify({ ...bench.ensure(id, 1), extra: 1 }), JSON.stringify(bench.ensure(newId("cmp"), 1))]) refused(await send("PUT", path, body, await sign("PUT", path, body)), 400, "COMPUTER_REQUEST_INVALID");
+  for (const [method, where] of [["GET", "/"], ["DELETE", path], ["GET", "/v1/computers/mch_x"], ["GET", "/v1/computers?limit=5"], ["GET", "/v1/computers?after=x"], ["GET", "/v1/health?a=1"], ["GET", `/v1/computers/${id}/../${id}`]] as const) refused(await call(method, where), 400, "COMPUTER_REQUEST_INVALID");
+  refused(await call("GET", path), 404, "COMPUTER_COMMAND_UNKNOWN");
+  const large = JSON.stringify({ a: "x".repeat(70_000) });
+  refused(await send("PUT", path, large, await sign("PUT", path, large)), 400, "COMPUTER_REQUEST_INVALID");
+});
+
+test("signing keys are one or two, with names", async () => {
+  const { raw } = await pair("a");
+  await assert.rejects(readSigningKeys({}));
+  await assert.rejects(readSigningKeys({ a: raw, b: raw, c: raw }));
+  await assert.rejects(readSigningKeys({ "Not a name": raw }));
+  await assert.rejects(readSigningKeys({ a: "short" }));
+});
