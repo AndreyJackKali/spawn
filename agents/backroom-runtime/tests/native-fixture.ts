@@ -204,7 +204,11 @@ export class SyntheticNativeAuthority implements NativeAuthority {
     const providerId = `provider_${key.slice(7)}`;
     const response = await this.transport({ request, scenario: work.scenario, priorRoot, providerId });
     if (work.scenario === 'unknown') return unknown;
-    if (work.scenario === 'delay') await new Promise(resolve => setTimeout(resolve, 1500));
+    if (work.scenario === 'delay') {
+      // Late means after the run's own deadline, however long the run took to get here.
+      const untilDeadline = work.binding.deadline_ms - Date.now();
+      await new Promise(resolve => setTimeout(resolve, untilDeadline < 20_000 ? Math.max(0, untilDeadline) + 750 : 1500));
+    }
     const result: NativeModelResult = { ...base, state: 'recorded', provenance: 'synthetic',
       ...response, provider_request_id: providerId,
       receipt_ref: `receipt_${key.slice(7)}`, cost_micro_usd: '1', accounting: 'settled' };

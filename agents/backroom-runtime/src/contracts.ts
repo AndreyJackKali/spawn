@@ -57,6 +57,12 @@ export const externalToolsSchema = v.strictObject({
 });
 export type NativeExternalTools = v.InferOutput<typeof externalToolsSchema>;
 
+/** Version of the optional requests to the room's own computer. */
+export const NATIVE_COMPUTER_TOOLS_VERSION = 'spawn.native-computer-tools.v1' as const;
+/** Present only when the host offers the room's computer for this command, and says whether the agent may use it or only look. */
+export const computerToolsSchema = v.strictObject({ version: v.literal(NATIVE_COMPUTER_TOOLS_VERSION), access: v.picklist(['read', 'use']) });
+export type NativeComputerTools = v.InferOutput<typeof computerToolsSchema>;
+
 export const bindingSchema = v.strictObject({
   version: v.literal('spawn.native-runtime-binding.v1'),
   binding_ref: identifier,
@@ -91,6 +97,7 @@ export const bindingSchema = v.strictObject({
       value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Co}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Noncharacter_Code_Point}\uFFFC]/gu, '').length > 0)),
   work_preference: v.optional(workPreferenceSchema),
   external_tools: v.optional(externalToolsSchema),
+  computer_tools: v.optional(computerToolsSchema),
 });
 export type NativeWorkBinding = v.InferOutput<typeof bindingSchema>;
 // Retained (already-admitted) bindings were accepted under the previous
@@ -168,6 +175,16 @@ export interface NativeExternalToolRequest {
   request: unknown;
 }
 
+/** One call to the room's computer. The host derives room and actor from the binding. */
+export interface NativeComputerToolRequest {
+  binding_ref: string;
+  binding_hash: string;
+  /** Names this call only. What makes two acts the same is the request's own key. */
+  call_id: string;
+  computer_tools: NativeComputerTools;
+  request: unknown;
+}
+
 export interface NativeToolRequest {
   binding_ref: string;
   binding_hash: string;
@@ -208,6 +225,8 @@ export interface NativeAuthority {
   executeTool(request: NativeToolRequest): Promise<unknown>;
   /** Optional. Required only for a binding with `external_tools`. The host keeps the original. */
   executeExternalTool?(request: NativeExternalToolRequest): Promise<unknown>;
+  /** Optional. Required only for a binding with `computer_tools`. */
+  executeComputerTool?(request: NativeComputerToolRequest): Promise<unknown>;
   /** Each preference method must preserve its ordinary operation's grants and original identity.
    * Prepare atomically pins this exact binding/pin per work command, checks current recipient acceptance,
    * disclosure destination, retrieval purpose, epoch, correction and expiry before releasing the UTF-8 text.

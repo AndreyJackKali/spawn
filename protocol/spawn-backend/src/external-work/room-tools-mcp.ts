@@ -106,12 +106,12 @@ const ADVICE: Record<string, string> = {
   MONID_STOP_DENIED: "This agent may not stop that run.",
 };
 
-function eligible(env: RoomToolsEnvironment, principal: ExternalPrincipal) {
+/** Whether an installation may have any optional tool that works in a Backroom. Each of them has a switch of its own besides. */
+export function mayWorkInRooms(env: Omit<RoomToolsEnvironment, "EXTERNAL_ROOM_TOOLS_ENABLED">, principal: ExternalPrincipal) {
   const pilot = engineeringPilot(env);
   return env.EXTERNAL_WORK_ENABLED === "true" &&
     env.EXTERNAL_CONNECTIONS_ENABLED === "true" &&
     env.EXTERNAL_OAUTH_ENABLED === "true" &&
-    env.EXTERNAL_ROOM_TOOLS_ENABLED === "true" &&
     env.delegationOverride === null &&
     !principal.engineering_assignment_only &&
     !matchesPilotSeat(pilot?.coordinator, principal) &&
@@ -122,6 +122,7 @@ function eligible(env: RoomToolsEnvironment, principal: ExternalPrincipal) {
     principal.scopes.includes("rooms:read_selected") &&
     (principal.room_access === "all_owned" || principal.room_ids.length > 0);
 }
+const eligible = (env: RoomToolsEnvironment, principal: ExternalPrincipal) => env.EXTERNAL_ROOM_TOOLS_ENABLED === "true" && mayWorkInRooms(env, principal);
 
 function failure(reason: string, message: string, more: Record<string, unknown> = {}): CallToolResult {
   return { isError: true, content: [{ type: "text", text: message }], structuredContent: { error: { code: reason, ...more } } };

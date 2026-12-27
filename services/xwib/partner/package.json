@@ -1,0 +1,49 @@
+{
+  "name": "@xwib/partner",
+  "description": "Server-side guest portal for a project visiting SPAWN and returning home",
+  "private": true,
+  "version": "0.2.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    },
+    "./links": {
+      "types": "./links.d.ts",
+      "default": "./links.mjs"
+    },
+    "./browser": {
+      "types": "./browser.d.ts",
+      "default": "./browser.mjs"
+    },
+    "./spatial": {
+      "types": "./spatial.d.ts",
+      "default": "./spatial.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "links.d.ts",
+    "browser.d.ts",
+    "links.mjs",
+    "browser.mjs",
+    "views.mjs",
+    "stores.mjs",
+    "example.mjs",
+    "partner.test.mjs",
+    "spatial.mjs",
+    "spatial.d.ts",
+    "spatial.test.mjs",
+    "PROTOCOL.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "start": "node example.mjs"
+  }
+}

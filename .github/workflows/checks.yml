@@ -30,6 +30,35 @@ jobs:
       - run: node --test backrooms/stage-capabilities.test.mjs
       - run: node backrooms/tool-profiles.mjs
       - run: node --test backrooms/tool-profiles.test.mjs
+      - run: node backrooms/toolsets/check.mjs
+      - run: node --test backrooms/toolsets/check.test.mjs
+      - run: node backrooms/abilities/check.mjs
+      - run: node --test backrooms/abilities/check.test.mjs
+
+  toolset-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Builds each image twice, compares them and runs the smoke test. Nothing is published.
+      # It takes minutes and depends on Debian's archive, so only the tool sets that changed are built,
+      # or all of them when the way to build changed. Each is built even if another failed.
+      - run: |
+          failed=0
+          for folder in backrooms/toolsets/*.v*/; do
+            name=$(basename "$folder")
+            if git diff --quiet HEAD^1 HEAD -- "$folder" backrooms/toolsets/build.sh .github/workflows/checks.yml; then echo "$name is as it was."; continue; fi
+            echo "== $name"
+            backrooms/toolsets/build.sh "$name" "$RUNNER_TEMP/$name" || { echo "::error::$name failed"; failed=1; }
+            rm -rf "${RUNNER_TEMP:?}/$name"
+          done
+          exit "$failed"
 
   workbench-export:
     runs-on: ubuntu-latest
@@ -73,7 +102,29 @@ jobs:
           node-version: 24
       - run: node lattice/check.mjs
       - run: node lattice/builds.mjs check
-      - run: node --test lattice/check.test.mjs lattice/prepare.test.mjs lattice/builds.test.mjs
+      - run: node --test lattice/check.test.mjs lattice/prepare.test.mjs lattice/builds.test.mjs lattice/screen/screen.test.mjs
+
+  room-screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # The screen in the runner's own Chrome, with a stand-in computer. The pictures are for reviewers.
+      - run: npm install --prefix "$RUNNER_TEMP/three" --ignore-scripts --no-audit --no-fund three@0.180.0
+      - run: node lattice/screen/demo/look.ts "$RUNNER_TEMP/three/node_modules/three/build" "$RUNNER_TEMP/screen"
+        env:
+          CHROME: google-chrome
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: room-screen
+          path: ${{ runner.temp }}/screen
+          retention-days: 7
 
   lattice-sync-worker:
     runs-on: ubuntu-latest
@@ -91,6 +142,53 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check:types
       - run: npm test
+
+  computer-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/computer-host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev
+      - run: npm run check
+      # The check above tells the first 150 of these stories. Rare faults need more.
+      - name: 450 more random orders
+        run: |
+          pids=""
+          for from in 151 301 451; do SEED=$from SEEDS=150 node --test tests/random.test.ts & pids="$pids $!"; done
+          for pid in $pids; do wait "$pid"; done
+
+  computer-gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/computer-gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev
+      - run: npm run check
+      # virtax unpacks the image on a server and starts the program from there, without a root of its own. So does this.
+      - name: The image holds all that the gateway needs
+        working-directory: .
+        run: |
+          docker buildx build -f services/computer-gateway/Dockerfile --output "type=local,dest=$RUNNER_TEMP/gateway" .
+          cd "$RUNNER_TEMP/gateway"
+          ./usr/local/bin/node --input-type=module -e 'const { startGateway } = await import(process.cwd() + "/app/services/computer-gateway/src/main.ts"); if (typeof startGateway !== "function") throw new Error("it has no start")'
 
   backroom-runtime:
     runs-on: ubuntu-latest

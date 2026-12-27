@@ -1,0 +1,14 @@
+{
+  "name": "spawn-xwib-staging",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "VISITS", "class_name": "GuestVisit" }]
+  },
+  "migrations": [{ "tag": "v1-guest-visits", "new_sqlite_classes": ["GuestVisit"] }],
+  // Staging template only. Supply XWIB_SECRETS via a Worker secret.
+  "vars": { "XWIB_ORIGIN": "https://spawn.example", "XWIB_ROUTES": "[]" }
+}

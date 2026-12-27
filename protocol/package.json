@@ -10,9 +10,10 @@
   "scripts": {
     "test": "vitest run",
     "check:types": "tsc --noEmit -p .",
-    "check": "npm run check:types && npm test && npm run test:bull-ops && npm run test:bull-runtime-rpc && npm run test:openvm-guards && npm run test:markets-boundary && npm run test:stage-evidence-guards && npm run test:backrooms-catalogue",
+    "check": "npm run check:types && npm test && npm run test:bull-ops && npm run test:bull-runtime-rpc && npm run test:openvm-guards && npm run test:markets-boundary && npm run test:stage-evidence-guards && npm run test:backrooms-catalogue && npm run test:computers",
     "test:markets-boundary": "node --test spawn-backend/tests/paper-input-boundary.test.mjs spawn-backend/tests/historical-clock.test.mjs spawn-backend/tests/markets-causal-oracle.test.mjs spawn-backend/tests/markets-source-inventory.test.mjs",
     "test:bull-ops": "node --experimental-strip-types --test spawn-backend/tests/bull-observation-queue.node.test.mjs spawn-backend/tests/bull-provider-rate.node.test.mjs spawn-backend/tests/bull-provider-rate-corrupt.node.test.mjs spawn-backend/tests/bull-original-recovery.node.test.mjs",
+    "test:computers": "node --test \"spawn-backend/tests/room-computer*.node.test.mjs\"",
     "test:bull-runtime-rpc": "node --test verification/bull-base-runtime-rpc.node.test.mjs",
     "test:openvm-guards": "node --test verification/execution/openvm/verify-receipt-guards.test.mjs",
     "test:stage-evidence-guards": "node --test verification/execution/stage-evidence-guards.test.mjs",

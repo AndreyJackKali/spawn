@@ -1,0 +1,46 @@
+# One server as a whole virtax installation. Fill in ADDRESS, CARD, SSH_USER and POOL.
+# docs/virtax-server.md says how. The filled-in file stays off Git.
+[release]
+url = "https://storage.googleapis.com/virtax-releases"
+version = "0.1.23"                       # the version that the host was tested with
+
+[cluster]
+ssh = "SSH_USER@ADDRESS"
+at = "ADDRESS"                           # what `ip -4 addr` shows on the card
+name_servers = ["1.1.1.1", "8.8.8.8"]
+
+# virtax wants both of these. SPAWN gives no computer a public port or a name.
+[[cluster.ranges]]
+name = "ports"
+use = "ports"
+blocks = ["ADDRESS/32"]
+only = [{ from = 30000, to = 32767 }]
+
+[[cluster.ranges]]
+name = "hosts"
+use = "hosts"
+blocks = ["ADDRESS/32"]
+
+# Step 5 of the guide takes the # off, when the gateway's image is there.
+# `refuse` names public networks that no computer may reach: SPAWN's own servers, this one too.
+# [[cluster.host_services]]
+# name = "gateway"
+# at = "10.64.0.10"
+# image = "REGISTRY/spawn-gateway@DIGEST"
+# config = { control = "/run/spawn-gateway/control.sock", refuse = ["ADDRESS/32"] }
+
+[cluster.worker]
+outside = "CARD"                         # the card in `ip route get 1.1.1.1`
+
+[[control]]
+name = "ctl-0"
+
+[[worker]]
+name = "worker-0"
+[worker.storage.pools.local]
+file = "/var/lib/virtax/pool.img"        # better on a disk of its own
+size = "POOL"                            # what `df` shows free there, less 30 GiB, such as "400GiB"
+
+[[ingress]]
+name = "ingress-0"
+addresses = ["ADDRESS"]

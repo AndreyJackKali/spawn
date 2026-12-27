@@ -304,7 +304,7 @@ export class MonidRoomTools {
     if (owed.length === 0) return this.done(originalId);
     // Waiting for a date the billing rule names is not a failed try.
     const settlesAtMs = this.ports.settlement.settlesAtMs(originalId);
-    if (owed.length === 1 && owed[0] === 'bill' && settlesAtMs !== null) {
+    if (owed.length === 1 && owed[0] === 'bill' && settlesAtMs !== null && settlesAtMs > nowMs) {
       this.sql.exec('UPDATE monid_collections SET tries = tries - 1, next_ms = ? WHERE original_id = ?', Math.max(settlesAtMs, nowMs + FIRST_COLLECT_WAIT_MS), originalId);
     }
     return true;
