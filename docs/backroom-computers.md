@@ -160,6 +160,9 @@ Every operation carries `op_id`, `computer_id`, `generation`, a digest of its in
 - **Same `op_id`, other input:** `COMPUTER_OPERATION_REUSED`.
 - **A lower generation than the host has seen:** `COMPUTER_GENERATION_STALE`. An old message can't touch a new machine.
 - **One change at a time** for each computer. A second one waits or is refused, never interleaved.
+- **A newer room lease goes first.** What is asked under it takes the place of what is still under way under an older one, at its next step. So turning a room off never waits for a wake.
+- **An older room lease than the newest one named is refused**, whatever its generation.
+- **A host is believed only about itself.** SPAWN takes a report only from the server it asked, and a saved copy only if it gave out that copy's place for that very machine.
 
 virtax's API takes no idempotency key, and an answer can be `OutcomeUnknown`, which means the change may or may not have been made **[V]**. Machine names don't have to be unique either **[V]**. So the adapter puts the `op_id` on every machine, disk, network and point as a label, and after an unclear answer it lists by that label before it asks again.
 
