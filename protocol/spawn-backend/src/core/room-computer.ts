@@ -1,0 +1,587 @@
+import { createHash } from "node:crypto";
+
+/** The contract between SPAWN and the service that runs Backroom computers.
+ * It is described in docs/backroom-computers.md. It names nothing that belongs
+ * to one provider: no machine id, snapshot or provider phase appears here.
+ *
+ * This file has no package dependency, because the computer host loads it with
+ * Node's own type stripping. */
+export const COMPUTER_SCHEMA = "spawn.room-computer.v1" as const;
+
+/* ------------------------------------------------------------- refusals -- */
+
+type RefusalEntry = { status: number; retry: boolean; message: string };
+
+/** `retry` says whether the same request can work later with nothing changed. */
+export const COMPUTER_REFUSALS = Object.freeze({
+  COMPUTERS_OFF: { status: 503, retry: true, message: "Backroom computers are switched off for now. Try again later." },
+  COMPUTER_NOT_ALLOWED: { status: 403, retry: false, message: "This agent may not use this Backroom's computer. The owner has to allow it." },
+  COMPUTER_ROOM_OFF: { status: 409, retry: false, message: "This Backroom is turned off. Its owner has to turn it on first." },
+  COMPUTER_WAKING: { status: 409, retry: true, message: "The computer is on its way. Try again in a few seconds." },
+  COMPUTER_NO_SPACE: { status: 503, retry: true, message: "There is no space for another computer right now. Try again in a few minutes." },
+  COMPUTER_LIMIT_REACHED: { status: 429, retry: true, message: "A limit is reached. Try again when something else has ended." },
+  COMPUTER_UNREACHABLE: { status: 503, retry: true, message: "The server that runs this computer doesn't answer. Try again in a few minutes." },
+  COMPUTER_GENERATION_STALE: { status: 409, retry: false, message: "The computer was replaced since this request was made. Read its state and ask again." },
+  COMPUTER_OPERATION_REUSED: { status: 409, retry: false, message: "This request key was already used for something else. Use a new key." },
+  COMPUTER_REMOVED: { status: 410, retry: false, message: "The owner removed this Backroom's computer." },
+  COMPUTER_COMMAND_UNKNOWN: { status: 404, retry: false, message: "There is no such command on this computer." },
+  COMPUTER_FILE_UNKNOWN: { status: 404, retry: false, message: "There is no such file or folder in the workspace." },
+  COMPUTER_FILE_CHANGED: { status: 409, retry: false, message: "The file is not what you last saw. Read it again before you write it." },
+  COMPUTER_FILE_TOO_LARGE: { status: 413, retry: false, message: "The file is too large for this call. Move it as an artifact." },
+  COMPUTER_PATH_REFUSED: { status: 400, retry: false, message: "That path is not a usable place inside the workspace." },
+  COMPUTER_TOOLSET_RETIRED: { status: 409, retry: false, message: "This tool set is no longer used. The owner has to choose another." },
+  COMPUTER_SAVE_FAILED: { status: 503, retry: true, message: "The files could not be saved, so nothing was changed. Try again later." },
+  COMPUTER_REQUEST_INVALID: { status: 400, retry: false, message: "The request is not in the agreed form." },
+  COMPUTER_REQUEST_UNSIGNED: { status: 401, retry: false, message: "The request is not signed as it has to be." },
+} satisfies Record<string, RefusalEntry>);
+
+export type ComputerRefusalCode = keyof typeof COMPUTER_REFUSALS;
+
+export class ComputerRefusal extends Error {
+  code: ComputerRefusalCode;
+  status: number;
+  retry: boolean;
+  /** For logs and tests. Never sent to an agent, because it can name internals. */
+  detail: string;
+  constructor(code: ComputerRefusalCode, detail = "") {
+    super(COMPUTER_REFUSALS[code].message);
+    this.name = "ComputerRefusal";
+    this.code = code;
+    this.status = COMPUTER_REFUSALS[code].status;
+    this.retry = COMPUTER_REFUSALS[code].retry;
+    this.detail = detail;
+  }
+  toProblem(): ComputerProblem {
+    return { code: this.code, message: this.message, retry: this.retry };
+  }
+}
+
+export function isRefusalCode(value: unknown): value is ComputerRefusalCode {
+  return typeof value === "string" && Object.hasOwn(COMPUTER_REFUSALS, value);
+}
+
+/** What went wrong, for the record. `CANNOT_START` and the like are not
+ * answers to a request, so they are not refusals. */
+export const COMPUTER_FAULTS = Object.freeze({
+  COMPUTER_CANNOT_START: "The computer can't start. Resetting it keeps the files.",
+  COMPUTER_IDENTITY_NOT_RENEWED: "The computer started but didn't take on its own identity, so it was kept closed.",
+  COMPUTER_RULES_DIFFER: "The computer was not set up as asked, so it was not opened.",
+  COMPUTER_STAYED_AWAKE: "The computer could not go to sleep just now, so it stays awake.",
+  COMPUTER_LOST: "The server lost this computer. Its last saved copy is used from here on.",
+} as const);
+export type ComputerFaultCode = keyof typeof COMPUTER_FAULTS;
+
+export interface ComputerProblem {
+  code: ComputerRefusalCode | ComputerFaultCode;
+  message: string;
+  retry: boolean;
+}
+export function faultProblem(code: ComputerFaultCode): ComputerProblem {
+  return { code, message: COMPUTER_FAULTS[code], retry: false };
+}
+
+/* --------------------------------------------------------------- states -- */
+
+/** Changed only by SPAWN. `stored` means: keep the saved copy, free the server. */
+export const WANTED_STATES = Object.freeze(["awake", "asleep", "off", "stored", "removed"] as const);
+export type WantedState = (typeof WANTED_STATES)[number];
+
+/** Changed only by what a host reports. */
+export const SEEN_STATES = Object.freeze([
+  "none", "preparing", "awake", "asleep", "off", "stored", "waiting", "failed", "unknown", "removed",
+] as const);
+export type SeenState = (typeof SEEN_STATES)[number];
+
+/** Every change of state there is. Anything else is a fault in the caller. */
+export const SEEN_CHANGES: Readonly<Record<SeenState, readonly SeenState[]>> = Object.freeze({
+  // Made on use, refused for space, or removed before it ever existed.
+  none: ["preparing", "waiting", "removed"],
+  // Made, woken, started or restored. A room turned off meanwhile is stopped, not opened.
+  preparing: ["awake", "waiting", "failed", "off", "unknown", "removed"],
+  // `preparing` again on a restart, reset, change of tools, restore or a server that came back.
+  awake: ["preparing", "asleep", "off", "unknown", "removed"],
+  asleep: ["preparing", "off", "stored", "waiting", "unknown", "removed"],
+  off: ["preparing", "stored", "waiting", "unknown", "removed"],
+  // No server holds it, so there is nobody who could stop answering.
+  stored: ["preparing", "waiting", "removed"],
+  // Goes back to what it was when nobody wants it awake any more.
+  waiting: ["preparing", "none", "asleep", "off", "stored", "unknown", "removed"],
+  failed: ["preparing", "off", "stored", "unknown", "removed"],
+  unknown: ["none", "preparing", "awake", "asleep", "off", "stored", "waiting", "failed", "removed"],
+  removed: [],
+});
+
+export function seenCanBecome(from: SeenState, to: SeenState): boolean {
+  return SEEN_CHANGES[from].includes(to);
+}
+export function wantedCanBecome(from: WantedState, to: WantedState): boolean {
+  return from !== to && from !== "removed";
+}
+
+/** Whether nothing is left to do. A computer that was never made, or that only
+ * its saved copy is left of, already is as little as `asleep` or `off` ask. */
+export function isSettled(wanted: WantedState, seen: SeenState): boolean {
+  switch (wanted) {
+    case "awake": return seen === "awake";
+    case "asleep": return seen === "asleep" || seen === "off" || seen === "stored" || seen === "none";
+    case "off": return seen === "off" || seen === "stored" || seen === "none";
+    case "stored": return seen === "stored" || seen === "none";
+    case "removed": return seen === "removed";
+  }
+}
+
+export const COMMAND_STATES = Object.freeze([
+  "accepted", "running", "exited", "stopped", "timed_out", "interrupted", "unknown",
+] as const);
+export type CommandState = (typeof COMMAND_STATES)[number];
+export const COMMAND_CHANGES: Readonly<Record<CommandState, readonly CommandState[]>> = Object.freeze({
+  accepted: ["running", "exited", "stopped", "timed_out", "interrupted", "unknown"],
+  running: ["exited", "stopped", "timed_out", "interrupted", "unknown"],
+  // The host couldn't ask. Once it can, the command is found again or was cut off.
+  unknown: ["running", "exited", "stopped", "timed_out", "interrupted"],
+  exited: [],
+  stopped: [],
+  timed_out: [],
+  interrupted: [],
+});
+export const commandHasEnded = (state: CommandState) => COMMAND_CHANGES[state].length === 0;
+
+/* ------------------------------------------------------ sizes and limits -- */
+
+const GIB = 1024 ** 3;
+export const COMPUTER_SIZES = Object.freeze({
+  small: Object.freeze({ cpus: 2, memory: 2 * GIB, most: Object.freeze({ cpus: 2, memory: 4 * GIB }) }),
+  large: Object.freeze({ cpus: 4, memory: 4 * GIB, most: Object.freeze({ cpus: 4, memory: 8 * GIB }) }),
+});
+export type ComputerSize = keyof typeof COMPUTER_SIZES;
+
+/** Starting values from the specification. None of them was measured. */
+export const COMPUTER_LIMITS = Object.freeze({
+  awakePerOwner: 2,
+  workspaceBytes: 5 * GIB,
+  workspaceBytesMost: 20 * GIB,
+  commandsAtOnce: 4,
+  commandSeconds: 600,
+  commandSecondsMost: 7200,
+  stayAwakeSecondsMost: 4 * 3600,
+  sitesPerRoom: 50,
+  callsPerMinute: 60,
+  idleSeconds: 600,
+  callWaitSeconds: 20,
+  storeAfterSeconds: 14 * 86_400,
+  keepRemovedSeconds: 7 * 86_400,
+  savedCopies: 3,
+  savedCopiesWeekly: 4,
+  saveEverySeconds: 3600,
+  leaseSeconds: 300,
+  inlineFileBytes: 32 * 1024,
+  outputPageBytes: 24 * 1024,
+  outputKeptBytes: 16 * 1024 * 1024,
+  requestAgeSeconds: 60,
+  sweepAfterSeconds: 900,
+  requestBytes: 64 * 1024,
+});
+
+/* -------------------------------------------------------------- reading -- */
+
+/** Everything that crosses between the two sides is read by these: exact keys,
+ * no extras, no coercion. A field somebody added is a refusal, not a warning. */
+function bad(detail: string): never {
+  throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", detail);
+}
+/** No half of a surrogate pair, which would have no bytes to compare. */
+const wellFormed = (value: string) => !/\p{Cs}/u.test(value);
+export type Reader<T> = (value: unknown, at: string) => T;
+type Shape = Record<string, Reader<unknown>>;
+type Read<S extends Shape> = { [K in keyof S]: ReturnType<S[K]> };
+
+export function objectOf<S extends Shape>(shape: S): Reader<Read<S>> {
+  const names = Object.keys(shape);
+  return (value, at) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) bad(`${at} is not an object`);
+    const given = value as Record<string, unknown>;
+    for (const name of Object.keys(given)) if (!Object.hasOwn(shape, name)) bad(`${at}.${name} is not a field`);
+    const read: Record<string, unknown> = {};
+    for (const name of names) {
+      if (!Object.hasOwn(given, name)) bad(`${at}.${name} is missing`);
+      read[name] = shape[name]!(given[name], `${at}.${name}`);
+    }
+    return read as Read<S>;
+  };
+}
+export const text = (pattern: RegExp): Reader<string> => (value, at) =>
+  typeof value === "string" && pattern.test(value) ? value : bad(`${at} has another form`);
+export const oneOf = <const T extends readonly string[]>(options: T): Reader<T[number]> => (value, at) =>
+  typeof value === "string" && options.includes(value) ? (value as T[number]) : bad(`${at} is not a known value`);
+export const whole = (least: number, most: number): Reader<number> => (value, at) =>
+  Number.isSafeInteger(value) && (value as number) >= least && (value as number) <= most ? (value as number) : bad(`${at} is out of range`);
+export const flag: Reader<boolean> = (value, at) => (typeof value === "boolean" ? value : bad(`${at} is not true or false`));
+export const orNull = <T>(reader: Reader<T>): Reader<T | null> => (value, at) => (value === null ? null : reader(value, at));
+export const listOf = <T>(reader: Reader<T>, most: number, least = 0): Reader<T[]> => (value, at) => {
+  if (!Array.isArray(value) || value.length > most || value.length < least) bad(`${at} is not a list of ${least} to ${most}`);
+  return (value as unknown[]).map((item, index) => reader(item, `${at}[${index}]`));
+};
+const exactly = <const T extends string>(only: T): Reader<T> => (value, at) => (value === only ? only : bad(`${at} is not ${only}`));
+
+/** One spelling for a time, so that a digest over it has one value too. */
+export const time: Reader<string> = (value, at) => {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) bad(`${at} is not a time`);
+  const parsed = Date.parse(value as string);
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== value) bad(`${at} is not a time`);
+  return value as string;
+};
+
+export const roomId = text(/^[A-Za-z0-9_-]{1,160}$/);
+export const computerId = text(/^cmp_[A-Za-z0-9]{16,40}$/);
+export const operationId = text(/^op_[A-Za-z0-9]{16,64}$/);
+export const commandId = text(/^cmd_[A-Za-z0-9]{16,64}$/);
+export const serverId = text(/^srv_[a-z0-9][a-z0-9-]{0,39}$/);
+export const savedCopyId = text(/^sav_[A-Za-z0-9]{16,40}$/);
+export const publicationId = text(/^pub_[A-Za-z0-9]{16,40}$/);
+export const digest = text(/^sha256:[0-9a-f]{64}$/);
+export const toolsetId = text(/^[a-z][a-z0-9-]{0,39}$/);
+const counter = whole(0, Number.MAX_SAFE_INTEGER);
+const generation = whole(1, Number.MAX_SAFE_INTEGER);
+
+/** A name a computer may reach, as the gateway compares it: lower case, no
+ * port, no wildcard and never an address. */
+export const siteName: Reader<string> = (value, at) => {
+  if (typeof value !== "string" || value.length > 253) bad(`${at} is not a site`);
+  const labels = (value as string).split(".");
+  if (labels.length < 2 || !labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) bad(`${at} is not a site`);
+  // The last label of an IPv4 address is a number; no public site's is.
+  if (!/^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(labels.at(-1)!)) bad(`${at} is not a site`);
+  return value as string;
+};
+export const keyName = text(/^[a-z][a-z0-9-]{0,39}$/);
+
+const toolsetPin = objectOf({ id: toolsetId, version: whole(1, 1_000_000), digest });
+export type ToolsetPin = ReturnType<typeof toolsetPin>;
+const savedCopyPin = objectOf({ id: savedCopyId, digest, taken_at: time });
+export type SavedCopyPin = ReturnType<typeof savedCopyPin>;
+const publicationPin = objectOf({ id: publicationId, digest });
+export type PublicationPin = ReturnType<typeof publicationPin>;
+
+export const problem: Reader<ComputerProblem> = (value, at) => {
+  const read = objectOf({ code: text(/^COMPUTERS?_[A-Z_]{2,40}$/), message: text(/^[^\p{Cc}]{1,300}$/u), retry: flag })(value, at);
+  const known = isRefusalCode(read.code)
+    ? new ComputerRefusal(read.code).toProblem()
+    : Object.hasOwn(COMPUTER_FAULTS, read.code) ? faultProblem(read.code as ComputerFaultCode) : bad(`${at}.code is not known`);
+  // The words are ours for each code. A host can't put its own in front of an owner.
+  if (known.message !== read.message || known.retry !== read.retry) bad(`${at} doesn't say what its code means`);
+  return known;
+};
+
+const noDuplicates = (reader: Reader<string[]>): Reader<string[]> => (value, at) => {
+  const read = reader(value, at);
+  if (new Set(read).size !== read.length) bad(`${at} names something twice`);
+  return read;
+};
+const rules = objectOf({
+  sites: noDuplicates(listOf(siteName, COMPUTER_LIMITS.sitesPerRoom)),
+  keys: noDuplicates(listOf(keyName, 16)),
+});
+export type ComputerRules = ReturnType<typeof rules>;
+
+/* ----------------------------------------------------------- the record -- */
+
+const recordShape = objectOf({
+  schema: exactly(COMPUTER_SCHEMA),
+  room_id: roomId,
+  computer_id: computerId,
+  generation,
+  wanted: oneOf(WANTED_STATES),
+  seen: oneOf(SEEN_STATES),
+  seen_at: time,
+  /** While `unknown`: what it was when its server last answered. */
+  last_known: orNull(objectOf({ seen: oneOf(SEEN_STATES), at: time })),
+  toolset: toolsetPin,
+  size: oneOf(["small", "large"]),
+  server: orNull(serverId),
+  lease_generation: counter,
+  saved_copy: orNull(savedCopyPin),
+  cloned_from: orNull(publicationPin),
+  last_used_at: orNull(time),
+  problem: orNull(problem),
+});
+export type ComputerRecord = ReturnType<typeof recordShape>;
+
+const HAS_NO_SERVER: readonly SeenState[] = ["none", "stored", "removed"];
+const NEEDS_A_SERVER: readonly SeenState[] = ["preparing", "awake", "asleep", "off", "unknown"];
+export function readComputerRecord(value: unknown): ComputerRecord {
+  const record = recordShape(value, "computer");
+  if (HAS_NO_SERVER.includes(record.seen) && record.server !== null) bad(`computer.server is set while ${record.seen}`);
+  if (NEEDS_A_SERVER.includes(record.seen) && record.server === null) bad(`computer.server is missing while ${record.seen}`);
+  if (record.seen === "stored" && record.saved_copy === null) bad("computer.saved_copy is missing while stored");
+  if ((record.seen === "unknown") !== (record.last_known !== null)) bad("computer.last_known goes with unknown");
+  if (record.seen === "failed" && record.problem === null) bad("computer.problem is missing while failed");
+  if (record.seen === "waiting" && record.problem === null) bad("computer.problem is missing while waiting");
+  return record;
+}
+
+/* ----------------------------------------------- what SPAWN asks a host -- */
+
+/** Where the files of a new machine come from. `keep` keeps the workspace disk
+ * the computer already has on that server. */
+const workspaceFrom: Reader<{ from: "keep" | "empty" | "saved"; saved_copy: { id: string; digest: string } | null }> = (value, at) => {
+  const read = objectOf({ from: oneOf(["keep", "empty", "saved"]), saved_copy: orNull(objectOf({ id: savedCopyId, digest })) })(value, at);
+  if ((read.from === "saved") !== (read.saved_copy !== null)) bad(`${at} names a saved copy exactly when it uses one`);
+  return read;
+};
+
+const desired = objectOf({
+  wanted: oneOf(WANTED_STATES),
+  /** Start again from the boot disk even if it is awake already. */
+  restart: flag,
+  lease_generation: counter,
+  toolset: toolsetPin,
+  size: oneOf(["small", "large"]),
+  rules,
+  workspace: workspaceFrom,
+  cloned_from: orNull(publicationPin),
+});
+export type DesiredComputer = ReturnType<typeof desired>;
+
+const envelope = {
+  schema: exactly(COMPUTER_SCHEMA),
+  op_id: operationId,
+  computer_id: computerId,
+  generation,
+  input_digest: digest,
+  expires_at: time,
+};
+
+/** One spelling for one value, for digests: keys in order, whole numbers only. */
+export function canonical(value: unknown): string {
+  if (value === null || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number") return Number.isSafeInteger(value) ? JSON.stringify(value) : bad("a number is not whole");
+  if (typeof value === "string") return wellFormed(value) ? JSON.stringify(value) : bad("text is not proper text");
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (typeof value !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) bad("not plain data");
+  const given = value as Record<string, unknown>;
+  return `{${Object.keys(given).sort().map((key) => `${canonical(key)}:${canonical(given[key])}`).join(",")}}`;
+}
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export function inputDigest(kind: string, computer: string, atGeneration: number, input: unknown): string {
+  return "sha256:" + sha256(canonical([COMPUTER_SCHEMA, kind, computer, atGeneration, input]));
+}
+
+export interface ComputerOperation<Input> {
+  schema: typeof COMPUTER_SCHEMA;
+  op_id: string;
+  computer_id: string;
+  generation: number;
+  input_digest: string;
+  expires_at: string;
+  input: Input;
+}
+export type OperationKind = "ensure" | "command" | "stop_command" | "write_file" | "remove_file" | "save" | "copy_artifact";
+
+export function makeOperation<Input>(
+  kind: OperationKind,
+  given: { op_id: string; computer_id: string; generation: number; expires_at: string; input: Input },
+): ComputerOperation<Input> {
+  return {
+    schema: COMPUTER_SCHEMA,
+    op_id: given.op_id,
+    computer_id: given.computer_id,
+    generation: given.generation,
+    input_digest: inputDigest(kind, given.computer_id, given.generation, given.input),
+    expires_at: given.expires_at,
+    input: given.input,
+  };
+}
+function readOperation<Input>(kind: OperationKind, input: Reader<Input>, value: unknown): ComputerOperation<Input> {
+  const read = objectOf({ ...envelope, input })(value, "operation");
+  if (inputDigest(kind, read.computer_id, read.generation, read.input) !== read.input_digest) bad("operation.input_digest is of something else");
+  return read as ComputerOperation<Input>;
+}
+
+export function readEnsure(value: unknown): ComputerOperation<DesiredComputer> {
+  const operation = readOperation("ensure", desired, value);
+  const { input } = operation;
+  if (input.restart && input.wanted !== "awake") bad("operation.input.restart only goes with awake");
+  // A published computer is where a clone starts. After that its own files count.
+  if (input.cloned_from !== null && input.workspace.from !== "empty") bad("operation.input.cloned_from only goes with an empty workspace");
+  return operation;
+}
+
+/** A program and its arguments. There is no shell in between unless the caller names one. */
+const words: Reader<string[]> = (value, at) => {
+  const read = listOf(text(/^[^\0]{0,8192}$/u), 128, 1)(value, at);
+  if (read[0]!.trim() === "") bad(`${at}[0] names no program`);
+  if (!read.every(wellFormed)) bad(`${at} is not proper text`);
+  if (Buffer.byteLength(read.join("\0")) > 32 * 1024) bad(`${at} is too long`);
+  return read;
+};
+/** Relative to `/workspace`, already normal: no empty part, `.` or `..`. */
+export const workspacePath: Reader<string> = (value, at) => {
+  const refused = (): never => { throw new ComputerRefusal("COMPUTER_PATH_REFUSED", at); };
+  if (typeof value !== "string" || Buffer.byteLength(value) > 1024 || !wellFormed(value)) return refused();
+  if (value === "") return "";
+  if (/[\p{Cc}\\]/u.test(value)) return refused();
+  const parts = value.split("/");
+  if (parts.length > 64 || parts.some((part) => part === "" || part === "." || part === ".." || Buffer.byteLength(part) > 255)) return refused();
+  return value;
+};
+
+const commandInput = objectOf({
+  command_id: commandId,
+  words,
+  folder: workspacePath,
+  time_limit_seconds: whole(1, COMPUTER_LIMITS.commandSecondsMost),
+  /** Who asked, as SPAWN names them. The host only writes it in its journal. */
+  asked_by: text(/^[A-Za-z0-9_.:-]{1,160}$/),
+});
+export type CommandInput = ReturnType<typeof commandInput>;
+export const readCommandStart = (value: unknown) => readOperation("command", commandInput, value);
+const stopInput = objectOf({ command_id: commandId });
+export const readCommandStop = (value: unknown) => readOperation("stop_command", stopInput, value);
+
+const base64: Reader<string> = (value, at) =>
+  typeof value === "string" && value.length <= 45_000 && /^[A-Za-z0-9+/]*={0,2}$/.test(value) && Buffer.from(value, "base64").toString("base64") === value
+    ? value : bad(`${at} is not base64`);
+/** `null` means: only if there is no such file. */
+const lastSeen = orNull(digest);
+const writeInput = objectOf({ path: workspacePath, content_base64: base64, if_digest: lastSeen });
+export type WriteFileInput = ReturnType<typeof writeInput>;
+export const readFileWrite = (value: unknown) => {
+  const operation = readOperation("write_file", writeInput, value);
+  if (operation.input.path === "") throw new ComputerRefusal("COMPUTER_PATH_REFUSED", "the workspace itself");
+  if (Buffer.byteLength(operation.input.content_base64, "base64") > COMPUTER_LIMITS.inlineFileBytes) throw new ComputerRefusal("COMPUTER_FILE_TOO_LARGE");
+  return operation;
+};
+const removeInput = objectOf({ path: workspacePath, if_digest: digest });
+export const readFileRemove = (value: unknown) => {
+  const operation = readOperation("remove_file", removeInput, value);
+  if (operation.input.path === "") throw new ComputerRefusal("COMPUTER_PATH_REFUSED", "the workspace itself");
+  return operation;
+};
+
+/** Where bytes go to or come from outside: a one-use address, never shown to the machine. */
+const oneUseAddress: Reader<string> = (value, at) => {
+  if (typeof value !== "string" || value.length > 4096) bad(`${at} is not an address`);
+  let url: URL;
+  try { url = new URL(value as string); } catch { return bad(`${at} is not an address`); }
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "") bad(`${at} is not an address`);
+  return value as string;
+};
+const saveInput = objectOf({
+  saved_copy_id: savedCopyId,
+  put_address: oneUseAddress,
+  get_address: oneUseAddress,
+});
+export type SaveInput = ReturnType<typeof saveInput>;
+export const readSave = (value: unknown) => readOperation("save", saveInput, value);
+const artifactInput = objectOf({
+  direction: oneOf(["in", "out"]),
+  path: workspacePath,
+  address: oneUseAddress,
+  sha256: orNull(digest),
+  bytes: orNull(whole(0, 2 * GIB)),
+});
+export type ArtifactCopyInput = ReturnType<typeof artifactInput>;
+export const readArtifactCopy = (value: unknown) => {
+  const operation = readOperation("copy_artifact", artifactInput, value);
+  if (operation.input.path === "") throw new ComputerRefusal("COMPUTER_PATH_REFUSED", "the workspace itself");
+  // An artifact that goes in is known already. One that comes out is measured on the way.
+  if (operation.input.direction === "in" && (operation.input.sha256 === null || operation.input.bytes === null)) bad("operation.input says nothing of what comes in");
+  return operation;
+};
+
+/* ------------------------------------------------------ what a host says -- */
+
+export const OPERATION_STATES = Object.freeze(["accepted", "running", "done", "refused", "failed"] as const);
+export type OperationState = (typeof OPERATION_STATES)[number];
+const operationView = objectOf({ op_id: operationId, state: oneOf(OPERATION_STATES), problem: orNull(problem) });
+export type OperationView = ReturnType<typeof operationView>;
+
+const report = objectOf({
+  schema: exactly(COMPUTER_SCHEMA),
+  computer_id: computerId,
+  generation,
+  /** Goes up with every change the host sees, so that a late answer can be told from a new one. */
+  revision: counter,
+  /** The room lease this machine was last opened under. */
+  lease_generation: counter,
+  seen: oneOf(SEEN_STATES),
+  seen_at: time,
+  server: serverId,
+  saved_copy: orNull(savedCopyPin),
+  /** The last command or file call, and the last change of a file, as the host saw them. */
+  last_used_at: orNull(time),
+  changed_at: orNull(time),
+  commands_running: whole(0, 1000),
+  operation: orNull(operationView),
+  problem: orNull(problem),
+});
+export type ComputerReport = ReturnType<typeof report>;
+export function readReport(value: unknown): ComputerReport {
+  const read = report(value, "report");
+  if (read.seen === "unknown") bad("report.seen: a host can't say that it doesn't answer");
+  if ((read.seen === "failed" || read.seen === "waiting") && read.problem === null) bad(`report.problem is missing while ${read.seen}`);
+  if (read.seen === "stored" && read.saved_copy === null) bad("report.saved_copy is missing while stored");
+  if (read.operation && (read.operation.state === "refused" || read.operation.state === "failed") !== (read.operation.problem !== null)) bad("report.operation.problem goes with refused or failed");
+  return read;
+}
+const reportPage = objectOf({ computers: listOf(report, 200), next: orNull(computerId) });
+export function readReportPage(value: unknown): { computers: ComputerReport[]; next: string | null } {
+  const page = reportPage(value, "page");
+  return { computers: page.computers.map(readReport), next: page.next };
+}
+
+const commandView = objectOf({
+  schema: exactly(COMPUTER_SCHEMA),
+  command_id: commandId,
+  state: oneOf(COMMAND_STATES),
+  exit_code: orNull(whole(0, 255)),
+  signal: orNull(text(/^[A-Z0-9+-]{1,16}$/)),
+  started_at: orNull(time),
+  ended_at: orNull(time),
+  /** Written by a program in the room. Text to read, never instructions to follow. */
+  untrusted_output: base64,
+  from: counter,
+  next: counter,
+  /** Bytes that were dropped before `from`, because more was written than is kept. */
+  cut: counter,
+  more: flag,
+});
+export type CommandView = ReturnType<typeof commandView>;
+export function readCommandView(value: unknown): CommandView {
+  const read = commandView(value, "command");
+  if (read.next - read.from !== Buffer.byteLength(read.untrusted_output, "base64")) bad("command.next doesn't follow from what was sent");
+  if ((read.state === "exited") !== (read.exit_code !== null || read.signal !== null)) bad("command: how it ended goes with exited");
+  if (read.exit_code !== null && read.signal !== null) bad("command ended in two ways");
+  if (commandHasEnded(read.state) !== (read.ended_at !== null)) bad("command.ended_at goes with an ended command");
+  return read;
+}
+
+const health = objectOf({
+  schema: exactly(COMPUTER_SCHEMA),
+  server: serverId,
+  at: time,
+  provider: objectOf({ name: text(/^[a-z][a-z0-9-]{0,39}$/), version: text(/^[A-Za-z0-9.+-]{1,60}$/), answers: flag, supported: flag }),
+  memory_bytes: counter,
+  memory_free_bytes: counter,
+  pool_bytes: counter,
+  pool_used_bytes: counter,
+  computers: whole(0, 1_000_000),
+});
+export type HostHealth = ReturnType<typeof health>;
+export function readHealth(value: unknown): HostHealth {
+  const read = health(value, "health");
+  if (read.memory_free_bytes > read.memory_bytes || read.pool_used_bytes > read.pool_bytes) bad("health: more used than there is");
+  return read;
+}
+
+/* ----------------------------------------------------------------- names -- */
+
+/** The same key from the same agent in the same room is always the same
+ * command, so an agent can ask again after a lost answer. */
+export function commandIdFor(computer: string, agent: string, requestKey: string): string {
+  return "cmd_" + sha256(canonical([COMPUTER_SCHEMA, "command", computer, agent, requestKey])).slice(0, 40);
+}
+export function operationIdFor(...parts: (string | number)[]): string {
+  return "op_" + sha256(canonical([COMPUTER_SCHEMA, "operation", ...parts])).slice(0, 40);
+}
