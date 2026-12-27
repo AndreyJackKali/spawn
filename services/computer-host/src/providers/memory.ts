@@ -313,6 +313,11 @@ export class MemoryProvider implements ComputerProvider {
   async removeTemplate(toolset: ToolsetPin, _op: string): Promise<void> {
     await this.change("template.remove", () => this.server.templates.delete(toolset.digest));
   }
+  async tidyTemplates(keep: readonly ToolsetPin[]): Promise<number> {
+    const old = [...this.server.templates.keys()].filter((digest) => !keep.some((toolset) => toolset.digest === digest));
+    for (const digest of old) await this.change("template.remove", () => this.server.templates.delete(digest));
+    return old.length;
+  }
 
   async list(): Promise<MachineView[]> {
     return [...this.server.machines.values()].map((machine) => this.view(machine));

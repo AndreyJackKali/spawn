@@ -41,6 +41,13 @@ export class Templates {
     return (this.busy ??= this.all().finally(() => { this.busy = null; }));
   }
   private async all(): Promise<void> {
+    await this.missing();
+    try {
+      const removed = await this.provider.tidyTemplates(this.sets().map(pinOf));
+      if (removed > 0) this.log("templates_removed", { templates: removed });
+    } catch (error) { this.log("templates_not_tidied", { error: error instanceof Error ? error.name : "unknown" }); }
+  }
+  private async missing(): Promise<void> {
     for (const set of this.sets()) {
       const pin = pinOf(set), before = this.failed.get(pin.digest);
       if (before && before.due_ms > this.now()) continue;
@@ -113,9 +120,11 @@ const ok = (end: CommandEnd) => "code" in end && end.code === 0;
 
 const MACHINE_ID = "/etc/machine-id";
 export const TIDY = "rm -rf /tmp/* /var/tmp/* /var/log/* /home/room/.cache /home/room/.bash_history /root/.cache /root/.bash_history; rm -f /etc/ssh/ssh_host_*; sync";
-/** The name of each program that runs, apart from the kernel's own and this one's. */
-export const PROGRAMS = 'for one in /proc/[0-9]*; do [ "${one#/proc/}" = "$$" ] && continue; [ -n "$(tr -d "\\0" < "$one/cmdline" 2>/dev/null)" ] && cat "$one/comm"; done; true';
-/** virtax's init, the command that keeps the machine up, the room agent, and the two that read this. */
-export const EXPECTED: ReadonlySet<string> = new Set(["init", "virtax-init", "sleep", "spawn-agent", "sh", "tr", "cat"]);
+/** The name of each program that runs, apart from the kernel's own, this one's, and
+ * the command that keeps the machine up. The list is made before anything else is
+ * started for it, so what reads it isn't in it. */
+export const PROGRAMS = 'for one in /proc/[0-9]*; do [ "${one#/proc/}" = "$$" ] && continue; line=$(tr "\\0" " " < "$one/cmdline" 2>/dev/null); case "$line" in ""|"sleep infinity ") continue;; esac; cat "$one/comm" 2>/dev/null; done; true';
+/** virtax's init and the room agent. */
+export const EXPECTED: ReadonlySet<string> = new Set(["init", "virtax-init", "spawn-agent"]);
 /** A digest and a name for everything that identifies a machine. */
 export const IDENTITY = `sha256sum ${MACHINE_ID} /etc/ssh/ssh_host_*_key /var/lib/spawn/identity 2>/dev/null | sed "s/  / /"; true`;

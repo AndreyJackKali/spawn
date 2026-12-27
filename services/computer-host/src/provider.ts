@@ -52,6 +52,10 @@ export interface ComputerProvider {
   buildTemplate(spec: TemplateSpec, op: string, trial: TemplateTrial): Promise<TemplateView>;
   template(toolset: ToolsetPin): Promise<TemplateView | null>;
   removeTemplate(toolset: ToolsetPin, op: string): Promise<void>;
+  /** Removes the templates of every other tool set, and those that another version
+   * of the provider made once this one has its own. Says how many. Computers that
+   * were made from one keep what they have. */
+  tidyTemplates(keep: readonly ToolsetPin[]): Promise<number>;
 
   /** The machine of every computer that has one, for checking against the journal. */
   list(): Promise<MachineView[]>;

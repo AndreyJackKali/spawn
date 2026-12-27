@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -21,7 +21,7 @@ class Scripted extends MemoryProvider {
   ran: string[] = [];
   smoke: CommandEnd | "hangs" = { code: 0 };
   tools: Record<string, number> = {};
-  programs = ["init", "sleep", "spawn-agent"];
+  programs = ["init", "spawn-agent"];
   identity = (copy: Target): string[] => [`${copy.computer_id} /etc/machine-id`];
   override async startCommand(target: Target, command: CommandSpec): Promise<CommandStream> {
     const [first] = command.words, script = command.words[2];
@@ -69,6 +69,7 @@ for (const [what, code, change] of [
   ["a copy has no machine id at all", "SAME_IDENTITY", (b) => { b.provider.identity = () => []; }],
   ["a copy doesn't get its own identity", "SAME_IDENTITY", (b) => { b.renews(false); }],
   ["a program is left running that could hold one", "PROGRAM_LEFT", (b) => { b.provider.programs.push("gpg-agent"); }],
+  ["one is left running under a plain name", "PROGRAM_LEFT", (b) => { b.provider.programs.push("sh"); }],
 ] as [string, string, (b: ReturnType<typeof bench>) => void][]) test(`nothing is kept when ${what}`, async () => {
   const b = bench();
   change(b);
@@ -131,6 +132,15 @@ test("another version of the provider gets a new template", async () => {
   assert.equal(b.logged.length, 2);
 });
 
+test("the template of a set that isn't used any more goes", async () => {
+  const sets = [set(), set({ id: "media", image: `ghcr.io/spawn-backrooms/toolset-media@${digest("b")}` })], b = bench(sets);
+  await b.templates.look();
+  const [, media] = sets.splice(1, 1, set({ id: "media", version: 2, image: `ghcr.io/spawn-backrooms/toolset-media@${digest("c")}` }));
+  await b.templates.look();
+  assert.deepEqual([await b.ready(sets[0]), await b.ready(sets[1]), media, b.server.templates.size], [true, true, undefined, 2]);
+  assert.ok(b.logged.some((line) => line.startsWith("templates_removed")));
+});
+
 test("two looks at once build one template", async () => {
   const b = bench();
   await Promise.all([b.templates.look(), b.templates.look()]);
@@ -156,6 +166,16 @@ test("the sets of this repository load", () => { assert.deepEqual(new FileToolse
 test("the scripts that look into a copy work in a real shell", { skip: process.platform !== "linux" }, () => {
   const programs = execFileSync("sh", ["-c", PROGRAMS], { encoding: "utf8" }).split("\n");
   assert.ok(programs.some((name) => name.startsWith("node") || name === "MainThread"), programs.join());
+  // What reads the list is gone when it is there. Others on this computer may come and go meanwhile, but not every time.
+  const listed = () => execFileSync("sh", ["-c", PROGRAMS.replace('cat "$one/comm" 2>/dev/null', 'echo "$one"')], { encoding: "utf8" }).split("\n").filter(Boolean);
+  assert.ok(Array.from({ length: 10 }, listed).some((all) => all.length > 0 && all.every((one) => existsSync(one))), "it lists what reads it");
+  const dir = mkdtempSync(join(tmpdir(), "programs-")), named = (name: string) => { copyFileSync(realpathSync("/bin/sh"), join(dir, name)); return join(dir, name); };
+  writeFileSync(join(dir, "infinity"), "read -r line\n");
+  const rests = spawn(named("that-rests"), ["infinity"], { argv0: "sleep", cwd: dir }), left = spawn(named("that-is-left"), ["infinity"], { cwd: dir });
+  try {
+    const names = execFileSync("sh", ["-c", PROGRAMS], { encoding: "utf8" }).split("\n");
+    assert.deepEqual([names.includes("that-rests"), names.includes("that-is-left")], [false, true]);
+  } finally { rests.kill(); left.kill(); rmSync(dir, { recursive: true, force: true }); }
   assert.match(execFileSync("sh", ["-c", IDENTITY], { encoding: "utf8" }), /^(?:[0-9a-f]{64} \/\S+\n)*$/);
   execFileSync("sh", ["-n", "-c", TIDY]);
 });

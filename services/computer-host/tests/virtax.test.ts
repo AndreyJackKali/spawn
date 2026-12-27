@@ -95,10 +95,15 @@ test("templates: a large computer grows out of a small one, and another version 
   server.build = "0.1.24";
   assert.equal(await provider.template(spec.toolset), null);
   assert.deepEqual(await provider.version(), { version: "0.1.24", supported: false });
+  assert.equal(await provider.tidyTemplates([spec.toolset]), 0, "the old one stays until there is a new one");
   await provider.buildTemplate(template, "op_t2", { ...TRIAL, prepare: check });
   assert.equal(checked, 2);
   const other = machineSpec({ size: "large" });
   assert.equal((await provider.ensure(other, "op_2")).state, "running");
+  assert.deepEqual([server.points.size, await provider.tidyTemplates([spec.toolset]), server.points.size], [2, 1, 1]);
+  assert.ok(await provider.template(spec.toolset));
+  assert.deepEqual([await provider.tidyTemplates([]), server.points.size], [1, 0]);
+  await provider.buildTemplate(template, "op_t3", { ...TRIAL, prepare: check });
   await provider.removeTemplate(spec.toolset, "op_r");
   assert.equal(server.points.size, 0);
 });

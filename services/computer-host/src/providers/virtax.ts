@@ -403,6 +403,14 @@ export class VirtaxProvider implements ComputerProvider {
     }));
     return this.toPhase(machine, "running");
   }
+  async tidyTemplates(keep: readonly ToolsetPin[]): Promise<number> {
+    const current = new Map<string, string>();
+    for (const toolset of keep) { const point = await this.point(toolset); current.set(toolset.digest, point ? point.id : ""); }
+    // One of an earlier version stays until there is another, in case virtax goes back to that version.
+    const old = (await say(this.client.point.list({ labels: { [L.part]: "point" } }))).filter((point) => { const now = current.get(labelOf(point, L.toolset)); return now === undefined || (now !== "" && now !== point.id); });
+    for (const point of old) await gone(this.client.point.remove(point.id));
+    return old.length;
+  }
   async removeTemplate(toolset: ToolsetPin, _op: string): Promise<void> {
     for (const point of [...await this.points(toolset, "point"), ...await this.points(toolset, "candidate")]) await gone(this.client.point.remove(point.id));
   }
