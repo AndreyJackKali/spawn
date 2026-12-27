@@ -119,15 +119,24 @@ export const cutLine = (line: string): string => {
   return letters.length > SCREEN_LIMITS.columns ? letters.slice(0, SCREEN_LIMITS.columns - 1).join("") + "…" : line;
 };
 
-/** What a screen says as a command: its words, or that there may be a key in
- * them, or that they are too long to look through. `more` says that there were others. */
-export function commandLine(words: readonly string[], more = false): string {
-  const raw = words.join(" ").split(/[\r\n]/), shown = shownWords(words) + (more ? " …" : "");
+/** Looks through the words of a command for keys: `long` when a line of them is too long for that. */
+export function searchWords(words: string): "clean" | "found" | "long" {
+  const lines = words.split(/[\r\n]/);
   // A letter that shows nothing may stand in the middle of a key, or at its end.
-  const looked = withoutKeys([...raw, ...raw.map((line) => line.replace(HIDDEN, "")), ...raw.map((line) => line.replace(HIDDEN, " "))]);
-  if (looked.hidden) return HIDDEN_LINE;
-  return looked.lines.includes(LONG_LINE) ? LONG_LINE : cutLine(shown);
+  const hiding = HIDES.test(words.replace(/[\r\n]/g, "")) ? [...lines.map((line) => line.replace(HIDDEN, "")), ...lines.map((line) => line.replace(HIDDEN, " "))] : [];
+  const looked = withoutKeys([...lines, ...hiding]);
+  return looked.hidden ? "found" : looked.lines.includes(LONG_LINE) ? "long" : "clean";
 }
+/** What a screen says as a command: its words, or that there may be a key in
+ * them, or that they are too long to look through. `more` says that there were others.
+ * Only the beginning is shown, so only that and what a key in it could reach into
+ * is looked through: an agent may start many commands with very many words. */
+export function commandLine(words: readonly string[], more = false): string {
+  const found = searchWords(words.join(" ").slice(0, SCREEN_LIMITS.columns + WORDS_AFTER));
+  return found === "found" ? HIDDEN_LINE : found === "long" ? LONG_LINE : cutLine(shownWords(words) + (more ? " …" : ""));
+}
+/** Longer than any key that the patterns know, and than a line that is looked through. */
+const WORDS_AFTER = 8 * 1024;
 const HIDDEN = new RegExp(HIDES.source, "gu");
 
 /* -------------------------------------------------------------- a frame -- */

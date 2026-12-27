@@ -8,10 +8,10 @@ import { HostBench, newId } from "../src/testing/host-bench.ts";
 import { HIDDEN_LINE, LONG_LINE, SCREEN_LIMITS } from "../../../protocol/spawn-backend/src/core/room-computer-screen.ts";
 
 type Bench = HostBench & { commands: ShownCommands; screen: Screen };
-function open(t: TestContext, make?: ConstructorParameters<typeof HostBench>[0]): Bench {
+function open(t: TestContext, make?: ConstructorParameters<typeof HostBench>[0], Shown = ShownCommands): Bench {
   const bench = new HostBench(make, (host, self) => {
     const mine = self as Bench;
-    mine.commands = new ShownCommands(host, { gatherMs: 1, againMs: [1, 5], restMs: 200 });
+    mine.commands = new Shown(host, { gatherMs: 1, againMs: [1, 5], restMs: 200 });
     mine.screen = new Screen(host, mine.commands, { filesMs: 0, againMs: 2 });
   }) as Bench;
   t.after(() => bench.close());
@@ -116,6 +116,22 @@ test("only the end of much output is shown, and never half a line of it", async 
   const cut = await until(async () => { const now = (await b.screen.look(id)).commands[0]; return now?.untrusted_words === "cat cut" && now.ended_at ? now : null; });
   assert.deepEqual(cut.untrusted_lines.at(-1), "end");
   assert.ok(!JSON.stringify(cut).includes(key.slice(-8)));
+});
+
+test("the words of a command and the same output are worked through once, however often somebody looks", async (t) => {
+  let lines = 0, reads = 0;
+  class Counted extends ShownCommands { protected override line(words: readonly string[]) { lines++; return super.line(words); } }
+  const b = open(t, undefined, Counted), id = await awake(b), all = b.host.journal.all.bind(b.host.journal);
+  b.host.journal.all = ((sql: string, ...given: never[]) => { if (/SELECT at,bytes FROM command_output/.test(sql)) reads++; return all(sql, ...given); }) as typeof b.host.journal.all;
+  const operation = makeOperation("command", { op_id: newId("op"), computer_id: id, generation: 1, expires_at: new Date(b.ms + 60_000).toISOString(), input: { command_id: `cmd_${randomBytes(12).toString("hex")}`, words: ["echo", ...Array(3).fill("a.".repeat(4000))], folder: "", time_limit_seconds: 600, asked_by: "agent-1" } });
+  await b.commands.start(operation);
+  await until(async () => (await b.screen.look(id)).commands[0]?.ended_at);
+  const shown = (await b.screen.look(id)).commands[0]!.untrusted_words;
+  // An agent may ask for the same command again and again.
+  for (let ask = 0; ask < 20; ask++) await b.commands.start(operation);
+  const before = reads;
+  for (let look = 0; look < 20; look++) assert.equal((await b.screen.look(id)).commands[0]!.untrusted_words, shown);
+  assert.deepEqual([lines, reads - before], [1, 0]);
 });
 
 test("output that is made to be slow is worked through once, and holds the host up only for a moment", async (t) => {
