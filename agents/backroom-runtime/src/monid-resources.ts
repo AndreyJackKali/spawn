@@ -285,10 +285,13 @@ export class MonidResourceDesk implements MonidResourcePort {
     const found = this.ofOriginal(originalId);
     if (found === undefined || found.role === 'use') return;
     const { resource, role } = found;
-    if (role === 'provision') resource.state = 'not-created';
-    else {
+    if (role === 'provision') {
+      if (resource.state !== 'provisioning') return;
+      resource.state = 'not-created';
+    } else {
+      if (resource.pending?.originalId !== originalId) return;
       if (role === 'renew' && resource.renewal !== null) resource.renewal.left += 1;
-      resource.pending = resource.pending!.earlier;
+      resource.pending = resource.pending.earlier;
       if (role === 'release') resource.state = resource.pending?.role === 'release' ? 'release-unconfirmed' : 'active';
     }
     this.save(resource);
