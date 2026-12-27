@@ -875,6 +875,17 @@ test("a row that was written before these fields were there can be used", (t) =>
 
 const load = (bench, room = "room_1") => bench.store.loads().find((one) => one.room_id === room);
 
+test("one that is to be stored counts as going from the moment it was asked, unless somebody wants it back", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  bench.room(); awake(bench, host);
+  bench.store.ask("room_1", "z", { act: "sleep" }, 1); settle(bench, host);
+  assert.equal(load(bench).wanted, "asleep");
+  bench.store.ask("room_1", "s", { act: "store" }, 1);
+  assert.equal(load(bench).wanted, "stored");
+  bench.store.ask("room_1", "w2", { act: "wake" }, 1);
+  assert.equal(load(bench).wanted, "awake");
+});
+
 test("a computer that would need memory waits until it is let in, and everything else goes on", (t) => {
   const bench = new Bench(t), host = new Host(bench), shut = () => false;
   const { computer_id: id } = bench.room();
