@@ -129,6 +129,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev
       - run: npm run check
+      # The check above tells the first 150 of these stories. Rare faults need more.
+      - name: 450 more random orders
+        run: |
+          pids=""
+          for from in 151 301 451; do SEED=$from SEEDS=150 node --test tests/random.test.ts & pids="$pids $!"; done
+          for pid in $pids; do wait "$pid"; done
 
   computer-gateway:
     runs-on: ubuntu-latest

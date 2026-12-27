@@ -2,7 +2,8 @@ import test from "node:test";
 import { World, story } from "../src/testing/world.ts";
 import { CommandWorld } from "../src/testing/world-commands.ts";
 
-/** With `SEED=17` it tells one story again, and with `SEEDS=5000` it tries that many, from `SEED` on. */
+/** With `SEED=17` it tells one story again, and with `SEEDS=5000` it tries that many, from `SEED` on.
+ * Its programs run in real time, so now and then a story that hangs on that comes out in another way. */
 const first = Number(process.env["SEED"] ?? 1), many = Number(process.env["SEEDS"] ?? (process.env["SEED"] ? 1 : 150));
 const seeds = Array.from({ length: many }, (_, index) => first + index);
 
