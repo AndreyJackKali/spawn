@@ -30,7 +30,7 @@
   "restart": [],
   "files": {
     "Dockerfile": "sha256:5c879fdd2eda450d8a78a88e581900e49361e0f3b4e8fe488d7bda5417c135c8",
-    "packages.txt": "sha256:b6c42ede3dc7cb0ed9660db3b1049bb3cd213ed882198f974e7f3b846aadea5c",
+    "packages.txt": "sha256:fd7a42b1f35d48cbdd7d3350e07280e9f694431ac2fe80e2edd45d5155448807",
     "smoke.sh": "sha256:c5bcf3cc598b3ae9d0909f89dc093ba8058ec12bf577221970c4b4cdb0b9f82c"
   },
   "review": { "state": "proposed", "reviewed_by": null }

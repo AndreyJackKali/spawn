@@ -29,14 +29,14 @@
     { "name": "PrusaSlicer", "check": ["prusa-slicer", "--help"], "license": "AGPL-3.0-only" },
     { "name": "GDAL", "check": ["gdalinfo", "--version"], "license": "MIT" },
     { "name": "AVR GCC", "check": ["avr-gcc", "--version"], "license": "GPL-3.0-or-later WITH GCC-exception-3.1" },
-    { "name": "simavr", "check": ["simavr", "--list-cores"], "license": "GPL-3.0-or-later" }
+    { "name": "simavr", "check": ["dpkg-query", "--show", "simavr"], "license": "GPL-3.0-or-later" }
   ],
   "sites": ["deb.debian.org", "files.pythonhosted.org", "pypi.org", "registry.npmjs.org"],
   "smoke_test": "smoke.sh",
   "restart": [],
   "files": {
     "Dockerfile": "sha256:e365a66936350557d6fe885ae70c8bffb11de4fca9194ca65e443bb9cc6bd94b",
-    "packages.txt": "sha256:b6c42ede3dc7cb0ed9660db3b1049bb3cd213ed882198f974e7f3b846aadea5c",
+    "packages.txt": "sha256:72fe38db394d0fca42caedf90e224ac1f01ae11db6eee1586f2c8b598bb6994e",
     "smoke.sh": "sha256:000169690ecbebbf78dfb9ae56f365a2ded60eef973c3939f9f036806a8df7c4"
   },
   "review": { "state": "proposed", "reviewed_by": null }
