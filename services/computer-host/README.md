@@ -7,8 +7,10 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | Part | File | State |
 | --- | --- | --- |
 | What every provider must do | [`src/provider.ts`](src/provider.ts) | Written |
-| The suite that a provider has to pass | [`src/conformance.ts`](src/conformance.ts) | 18 cases. It fails on each of 12 deliberately broken providers |
+| The suite that a provider has to pass | [`src/conformance.ts`](src/conformance.ts) | It also fails on each of a set of deliberately broken providers |
+| What a clean-up may take, the same for every provider | [`src/sweep.ts`](src/sweep.ts) | Part of the suite |
 | A provider for tests, kept in memory | [`src/providers/memory.ts`](src/providers/memory.ts) | Passes. It isolates nothing and runs no real program |
+| The provider for virtax | [`src/providers/virtax.ts`](src/providers/virtax.ts) | Passes on a small fake of ours and on virtax's own test control plane, over gRPC. Never run on a real server |
 | The host: takes operations, carries them out, picks them up after a crash | [`src/host.ts`](src/host.ts), [`src/journal.ts`](src/journal.ts) | Passes with the in-memory provider |
 | The signed API | [`src/server.ts`](src/server.ts) | Passes over real HTTP and TLS |
 | What the host needs beside it: gateway, room agent, restore, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces. Stand-ins in the tests |
@@ -24,6 +26,15 @@ The service that will run beside virtax and give every Backroom a computer. [The
 
 The contract with SPAWN is not copied here: [`src/contract.ts`](src/contract.ts) loads [`room-computer.ts`](../../protocol/spawn-backend/src/core/room-computer.ts), so there is one.
 
+## virtax
+
+- **It is found again by label.** Every machine, disk, network and point carries the computer, its generation, the operation and the time it was made. A change whose answer was lost is looked up, never repeated blindly.
+- **Nothing may get out.** A machine's network is always given outright as closed, because virtax allows whatever isn't said.
+- **A template starts small** and grows after it starts, because a machine made from a point has the point's size. A point from another virtax version isn't used.
+- **It refuses a version it wasn't tested with.** The one it was tested with is 0.1.23, with virtax's [SDK](https://www.npmjs.com/package/virtax).
+
+What virtax's test control plane can't show, and a real server has to: that labels show at once after a lost answer, that a disk is let go in time, how long anything takes, and that a machine really is alone.
+
 ## Add a provider
 
 Implement `ComputerProvider`, write a `Bench` for it (see [`src/testing/memory-bench.ts`](src/testing/memory-bench.ts)), and run every case of `CONFORMANCE` on it. A provider that passes only on a stand-in for its server has shown its logic, and nothing about isolation or speed.
@@ -37,4 +48,4 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-`npm test` alone needs no install.
+`npm test` alone needs no install. It then skips the tests on virtax's own SDK and says so.
