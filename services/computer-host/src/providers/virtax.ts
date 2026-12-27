@@ -63,6 +63,10 @@ const RESTS = ["sleep", "infinity"];
  * together but hands them over apart, so only one stream can be read on from
  * an exact byte. */
 const PLAIN = ["sh", "-c", 'exec "$@" </dev/null 2>&1', "sh"];
+/** The same, for one start of the machine alone. The machine itself compares, so
+ * nothing can come between the look and the run. */
+export const ONLY_IN = ["sh", "-c", 'read -r at </proc/sys/kernel/random/boot_id; [ "$at" = "$0" ] || exit 125; exec "$@" </dev/null 2>&1'];
+const NOT_RUN = 125;
 
 export async function connectVirtax(options: { endpoint: string; api_key: string } & VirtaxOptions): Promise<VirtaxProvider> {
   const { connect } = await import("virtax");
@@ -462,10 +466,19 @@ export class VirtaxProvider implements ComputerProvider {
   /* ---------------------------------------------------------- commands -- */
 
   async startCommand(target: Target, command: CommandSpec): Promise<CommandStream> {
-    const machine = await this.running(target);
-    return streamOf(await say(this.client.machine.spawn(machine.id, [...PLAIN, ...command.words], {
+    const machine = await this.running(target), [of, mark] = command.boot?.split(":") ?? [];
+    if (command.boot !== undefined && of !== machine.id) throw new ProviderError("stale", "another machine");
+    const stream = streamOf(await say(this.client.machine.spawn(machine.id, [...(mark === undefined ? PLAIN : [...ONLY_IN, mark]), ...command.words], {
       cwd: command.cwd, user: command.user, ...(command.env ? { env: command.env } : {}), as: command.command_id, keep: true,
     })));
+    if (command.boot === undefined) return stream;
+    // A command can end with that number too. Only in another start of the machine does it mean that nothing was run.
+    const ended = stream.ended.then(async (end) => {
+      if ("code" in end && end.code === NOT_RUN && await this.boot(machine) !== command.boot) throw new ProviderError("stale", "the machine started again");
+      return end;
+    });
+    ended.catch(() => {});
+    return { ...stream, ended };
   }
   async joinCommand(target: Target, commandId: string, had: number): Promise<CommandStream> {
     const machine = await this.running(target);

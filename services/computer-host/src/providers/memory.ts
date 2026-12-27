@@ -22,6 +22,8 @@ export class MemoryServer {
   now: () => number;
   /** Called for each change, by name. It can throw before or after the change is made. */
   between: (call: string, when: "before" | "after") => void = () => {};
+  /** Told whenever a program really starts. */
+  ran: (commandId: string) => void = () => {};
   private serial = 0;
   constructor(options: { memoryBytes?: number; poolBytes?: number; now?: () => number } = {}) {
     this.memoryBytes = options.memoryBytes ?? 64 * 1024 ** 3;
@@ -223,9 +225,11 @@ export class MemoryProvider implements ComputerProvider {
   async startCommand(target: Target, command: CommandSpec): Promise<CommandStream> {
     const machine = this.running(target);
     const program = await this.change("command.start", () => {
+      if (command.boot !== undefined && this.view(machine).boot !== command.boot) throw new ProviderError("stale", "the machine started again");
       if (machine.programs.has(command.command_id)) throw new ProviderError("taken");
       const started = runTinyShell(command.words, { cwd: command.cwd, user: command.user, env: command.env ?? {}, files: this.disk(machine), memory: machine.memory, now: this.server.now });
       machine.programs.set(command.command_id, started);
+      this.server.ran(command.command_id);
       return started;
     });
     return this.stream(program, 0);
@@ -241,7 +245,9 @@ export class MemoryProvider implements ComputerProvider {
 
   /** What a program sees: the workspace disk over the boot disk. */
   protected disk(machine: MemoryMachine): TinyFiles {
-    return mounted(this.server.disks.get(machine.boot_disk)!.files, this.server.disks.get(machine.workspace!)!.files);
+    const boot = this.server.disks.get(machine.boot_disk), workspace = this.server.disks.get(machine.workspace ?? "");
+    if (!boot || !workspace) throw new ProviderError("unreachable", "a disk of it is gone");
+    return mounted(boot.files, workspace.files);
   }
   readonly files: ProviderFiles = {
     stat: async (target, path) => entryAt(this.disk(this.running(target)), path),

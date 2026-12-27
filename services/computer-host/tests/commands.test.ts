@@ -221,6 +221,100 @@ test("a command that the provider forgot is interrupted and not run again", asyn
   assert.equal(count(b), "ran\n");
 });
 
+/* What the second review found. */
+const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type Start = MemoryProvider["startCommand"];
+/** A provider whose first start answers as a test says. */
+const starting = (first: (start: () => ReturnType<Start>, provider: MemoryProvider) => ReturnType<Start>) => (server: MemoryServer) => {
+  const provider = new MemoryProvider(server), start = provider.startCommand.bind(provider);
+  let starts = 0;
+  provider.startCommand = (...given) => (starts++ === 0 ? first(() => start(...given), provider) : start(...given));
+  return provider;
+};
+const programs = (b: Bench) => [...b.server.machines.values()].flatMap((machine) => [...machine.programs.values()]);
+
+test("it is started again only when it is certain that it doesn't run and never ran", async (t) => {
+  // The first start runs it and its answer is lost. Then the machine starts again, and says for a while neither that nor anything.
+  for (const silent of [0, 1, 4]) {
+    let quiet = 0;
+    const b = open(t, starting(async (start, provider) => {
+      await (await start()).leave(); await nap(10);
+      for (const machine of b.server.machines.values()) machine.boot();
+      quiet = silent;
+      const observe = provider.observe.bind(provider);
+      provider.observe = async (computer) => { const view = await observe(computer); return view && quiet-- > 0 ? { ...view, boot: null } : view; };
+      throw new ProviderError("unclear");
+    })), id = await awake(b), operation = command(b, id, ["sh", "-c", "echo ran >> count"]);
+    await b.commands.start(operation);
+    assert.deepEqual([(await finished(b, id, operation.input.command_id)).state, count(b)], ["interrupted", "ran\n"], `silent ${silent}`);
+  }
+});
+
+test("a machine that starts again between the look and the start runs nothing", async (t) => {
+  const b = open(t, starting(async (start) => { for (const machine of b.server.machines.values()) machine.boot(); return start(); })), id = await awake(b), operation = command(b, id, ["sh", "-c", "echo ran >> count"]);
+  await b.commands.start(operation);
+  assert.deepEqual([(await finished(b, id, operation.input.command_id)).state, count(b)], ["interrupted", ""]);
+});
+
+test("one whose start was unclear is still followed after a sleep", async (t) => {
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => { go = resolve; });
+  const b = open(t, starting(async (start) => { await (await start()).leave(); await gate; throw new ProviderError("unclear"); })), id = await awake(b);
+  const operation = command(b, id, ["sh", "-c", "echo start; sleep 0.1; echo finish"]);
+  await b.commands.start(operation); await nap(10);
+  b.host.accept("ensure", b.ensure(id, 1, { wanted: "asleep" })); await b.settle();
+  go(); await nap(100);
+  assert.equal(b.commands.read(id, operation.input.command_id).ended_at, null, "it may go on, so nothing says that it ended");
+  await awake(b, id);
+  const view = await finished(b, id, operation.input.command_id);
+  assert.deepEqual([view.state, text(view)], ["exited", "start\nfinish\n"]);
+});
+
+test("it is asked to end until it does", async (t) => {
+  for (const [how, limit] of [["limit", 1], ["stop", 600]] as const) {
+    let asked = 0;
+    const b = open(t, starting(async (start) => {
+      const stream = await start(), { stop } = stream;
+      // The first word fails, the second arrives and does nothing, the third works.
+      return { ...stream, stop: async () => { asked++; if (asked === 1) throw new ProviderError("unreachable"); if (asked > 2) await stop(); } };
+    }), { stopAgainMs: 5 }), id = await awake(b), operation = command(b, id, ["sleep", "600"], { time_limit_seconds: limit });
+    await b.commands.start(operation); await nap(10);
+    if (how === "stop") b.commands.stop(id, operation.input.command_id);
+    const view = await finished(b, id, operation.input.command_id);
+    assert.deepEqual([view.state, asked], [how === "stop" ? "stopped" : "timed_out", 3]);
+  }
+});
+
+test("an error nobody thought of never leaves a command alone", async (t) => {
+  // Of the journal, once at each write of the command's life.
+  for (let failing = 1; failing <= 6; failing++) {
+    const b = open(t), id = await awake(b), { journal } = b.host, run = journal.run.bind(journal), operation = command(b, id, ["sh", "-c", "echo start; sleep 0.02; echo finish"]);
+    await b.commands.start(operation);
+    let writes = 0;
+    journal.run = (query, ...given) => { if (++writes === failing) throw new Error("the disk is full"); return run(query, ...given); };
+    const view = await finished(b, id, operation.input.command_id);
+    assert.deepEqual([view.state, text(view)], ["exited", "start\nfinish\n"], `write ${failing}`);
+    assert.equal(b.host.commandsRunning(id), 0);
+  }
+  // Of the provider. Nobody knows whether that one runs, so it isn't started again.
+  for (const ran of [false, true]) {
+    const b = open(t, starting(async (start) => { if (ran) await (await start()).leave(); throw new TypeError("a mistake"); })), id = await awake(b), operation = command(b, id, ["sh", "-c", "echo ran >> count"]);
+    await b.commands.start(operation);
+    assert.deepEqual([(await finished(b, id, operation.input.command_id)).state, count(b)], ran ? ["exited", "ran\n"] : ["interrupted", ""]);
+  }
+});
+
+test("it is said to have ended when its machine has, and not before", async (t) => {
+  const b = open(t, starting(async (start) => ({ ...await start(), stop: async () => {} })), { restMs: 5 }), id = await awake(b), operation = command(b, id, ["sleep", "600"]);
+  await b.commands.start(operation); await nap(5);
+  let ended: string | null = "nobody looked";
+  b.server.between = (call, when) => { if (call === "machine.stop" && when === "before") ended = b.commands.read(id, operation.input.command_id).ended_at; };
+  b.host.accept("ensure", b.ensure(id, 1, { wanted: "off" })); await b.settle();
+  assert.equal(ended, null);
+  assert.equal(b.commands.read(id, operation.input.command_id).state, "interrupted", "and then at once");
+  assert.equal(programs(b).filter((program) => !program.end).length, 0);
+});
+
 test("only an open computer takes commands, and only so many", async (t) => {
   const b = open(t), id = await awake(b);
   const running = [1, 2, 3, 4].map(() => command(b, id, ["sleep", "600"]));

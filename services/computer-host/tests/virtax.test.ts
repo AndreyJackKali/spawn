@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import type { Device } from "virtax";
 import { CONFORMANCE, machineSpec, runCommand, type Bench, type Case } from "../src/conformance.ts";
 import { isFault, type ComputerProvider, type ProviderFault } from "../src/provider.ts";
-import { VirtaxProvider, translated, type VirtaxClient } from "../src/providers/virtax.ts";
+import { ONLY_IN, VirtaxProvider, translated, type VirtaxClient } from "../src/providers/virtax.ts";
 import { virtaxBench } from "../src/testing/virtax-bench.ts";
 import { FakeError, outcomeUnknown, type FakeVirtax } from "../src/testing/virtax-fake.ts";
 
@@ -158,6 +160,13 @@ test("a disk that virtax lost writes of is never gone on with", async () => {
   await provider.discard(spec, "op_3");
   await provider.ensure({ ...spec, generation: 2 }, "op_4");
   assert.equal(await provider.hasWorkspace(spec.computer_id), true);
+});
+
+test("a real shell runs a command only in the start of the machine that it is for", { skip: process.platform !== "linux" }, () => {
+  const mark = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  const run = (at: string) => { const { status, stdout } = spawnSync(ONLY_IN[0]!, [...ONLY_IN.slice(1), at, "sh", "-c", 'echo "$1"; echo err >&2; exit 3', "sh", "two  words"], { encoding: "utf8" }); return [status, stdout]; };
+  assert.deepEqual(run(mark), [3, "two  words\nerr\n"]);
+  assert.deepEqual(run("00000000-0000-4000-8000-000000000000"), [125, ""]);
 });
 
 test("a full disk is told apart from a full server", async () => {

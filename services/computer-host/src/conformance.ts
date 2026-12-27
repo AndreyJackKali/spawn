@@ -382,6 +382,21 @@ export const CONFORMANCE: Case[] = [
     },
   },
   {
+    name: "a command meant for one start of the machine runs in no other",
+    async run(open) {
+      const { provider } = await open(), spec = machineSpec();
+      const { boot } = await provider.ensure(spec, newOp());
+      const one = (mark: string) => ({ command_id: `cmd_${randomBytes(12).toString("hex")}`, words: ["sh", "-c", "echo ran >> count"], cwd: "/workspace", user: "room" as const, boot: mark });
+      const run = async (mark: string) => readAll(await provider.startCommand(spec, one(mark)));
+      assert.deepEqual(await run(boot!), { text: "", end: { code: 0 } });
+      await provider.stop(spec, newOp());
+      const next = await provider.start(spec, newOp());
+      await assert.rejects(run(boot!), faulty("stale"));
+      assert.equal(await says(provider, spec, ["cat", "/workspace/count"]), "ran");
+      assert.deepEqual(await run(next.boot!), { text: "", end: { code: 0 } });
+    },
+  },
+  {
     name: "a command can be ended, and doesn't outlive a restart",
     async run(open) {
       const { provider } = await open(), spec = machineSpec();

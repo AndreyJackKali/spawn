@@ -10,7 +10,8 @@ import { ProviderError, isFault, type CommandEnd, type CommandStream, type Targe
  * A command is written down before it starts, and its id goes to the provider
  * as the name of a kept command. The provider refuses a second one with a name
  * in use, so a lost answer is settled by asking again, and never by running it
- * twice. What this can't find again after a restart is `interrupted`. */
+ * twice. That holds while the machine's memory does, so each start says for which
+ * start of the machine it is meant. What can't be found again is `interrupted`. */
 interface Row {
   command_id: string;
   computer_id: string;
@@ -46,23 +47,36 @@ export interface CommandsOptions {
   againMs?: readonly number[];
   /** How long a command gets to end by itself before its machine is stopped. */
   restMs?: number;
+  /** How long after a command was asked to end it is asked again. */
+  stopAgainMs?: number;
   /** Variables that every command gets. */
   environment?: (target: Target) => Record<string, string>;
 }
+
+interface Follower {
+  stream: CommandStream | null;
+  done: Promise<void>;
+  /** Asks the command to end, again and again until it did. */
+  end: () => void;
+  /** Looks for it now, and not after the pause. */
+  wake: () => void;
+}
+const over = {} as ReturnType<typeof setTimeout>;
 
 export class Commands {
   private host: ComputerHost;
   private gatherMs: number;
   private againMs: readonly number[];
   private restMs: number;
+  private stopAgainMs: number;
   private environment: (target: Target) => Record<string, string>;
-  private following = new Map<string, { stream: CommandStream | null; done: Promise<void> }>();
+  private following = new Map<string, Follower>();
   private waiting = new Map<string, Set<() => void>>();
   private closing = false;
 
   constructor(host: ComputerHost, options: CommandsOptions = {}) {
     this.host = host;
-    this.gatherMs = options.gatherMs ?? 50; this.againMs = options.againMs ?? AGAIN_MS; this.restMs = options.restMs ?? 5_000;
+    this.gatherMs = options.gatherMs ?? 50; this.againMs = options.againMs ?? AGAIN_MS; this.restMs = options.restMs ?? 5_000; this.stopAgainMs = options.stopAgainMs ?? 10_000;
     this.environment = options.environment ?? (() => ({}));
     host.journal.define(`CREATE TABLE IF NOT EXISTS commands(command_id TEXT PRIMARY KEY, computer_id TEXT NOT NULL, generation INTEGER NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL, boot TEXT, ending TEXT, exit_code INTEGER, signal TEXT,
         made_ms INTEGER NOT NULL, started_ms INTEGER, ended_ms INTEGER, deadline_ms INTEGER NOT NULL, wrote INTEGER NOT NULL, first_word TEXT NOT NULL, asked_by TEXT NOT NULL) STRICT;
@@ -71,6 +85,7 @@ export class Commands {
       CREATE TABLE IF NOT EXISTS command_output(command_id TEXT NOT NULL, at INTEGER NOT NULL, size INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(command_id, at)) STRICT, WITHOUT ROWID;`);
     host.commandsRunning = (computer) => this.open(computer).length;
     host.beforeRest.push((target) => this.rest(target));
+    host.programsGone = (computer, boot) => this.gone(computer, boot);
     host.recovered.push(() => this.resume());
     host.beforeClose.push(() => this.close());
   }
@@ -160,7 +175,7 @@ export class Commands {
     const row = this.of(computer, id);
     if (row.ended_ms !== null) return this.view(row);
     const next = row.ending === null ? this.change(id, { ending: "stopped" }) : row;
-    void this.following.get(id)?.stream?.stop().catch(() => {});
+    this.hurry(id);
     return this.view(next);
   }
 
@@ -209,85 +224,127 @@ export class Commands {
 
   private follow(id: string, begin: () => Promise<CommandStream | null>): void {
     if (this.following.has(id) || this.closing) return;
-    const mine: { stream: CommandStream | null; done: Promise<void> } = { stream: null, done: Promise.resolve() };
+    const mine: Follower = { stream: null, done: Promise.resolve(), end: () => {}, wake: () => {} };
     this.following.set(id, mine);
-    mine.done = this.live(id, mine, begin)
-      .catch((error: unknown) => { this.host.log("fault", { command: id, error: error instanceof Error ? error.name : "unknown" }); })
-      .finally(() => { this.following.delete(id); });
+    mine.done = this.live(id, mine, begin).finally(() => { this.following.delete(id); });
   }
 
-  private async live(id: string, mine: { stream: CommandStream | null }, begin: () => Promise<CommandStream | null>): Promise<void> {
-    mine.stream = await begin();
+  /** Stays with a command until it ended. Whatever goes wrong here, it is looked for
+   * again: a command that nobody follows would have no limit and no end. */
+  private async live(id: string, mine: Follower, begin: () => Promise<CommandStream | null>): Promise<void> {
+    let find = begin;
     for (let tries = 0; !this.closing; tries++) {
-      if (mine.stream) {
-        const before = this.row(id)!.wrote;
-        const end = await this.listen(id, mine.stream);
-        mine.stream = null;
-        if (end && "taken" in end) return;
-        if (end) return this.ended(id, end);
-        if (this.row(id)!.wrote > before) tries = 0;
+      try {
+        mine.stream = await find();
+        if (mine.stream) {
+          const before = this.row(id)!.wrote, end = await this.listen(id, mine, mine.stream);
+          if (end && "taken" in end) return;
+          if (end) return this.ended(id, end);
+          if (this.row(id)!.wrote > before) tries = 0;
+        }
+        const row = this.row(id);
+        if (this.closing || !row || row.ended_ms !== null) return;
+        this.change(id, { state: "unknown" });
+      } catch (error) {
+        this.host.log("fault", { command: id, error: error instanceof Error ? error.name : "unknown" });
+        mine.stream?.leave().catch(() => {});
       }
-      if (this.closing || this.row(id)!.ended_ms !== null) return;
-      this.change(id, { state: "unknown" });
-      await new Promise((resolve) => setTimeout(resolve, this.againMs[Math.min(tries, this.againMs.length - 1)]!));
-      if (this.closing) return;
-      mine.stream = await this.rejoin(id);
+      mine.stream = null;
+      find = () => this.rejoin(id);
+      await this.pause(mine, tries);
     }
+  }
+  private pause(mine: Follower | undefined, tries: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, this.againMs[Math.min(tries, this.againMs.length - 1)]!);
+      if (mine) mine.wake = () => { clearTimeout(timer); resolve(); };
+    });
   }
 
   /** Asks the provider to start it, as often as it takes to know that it did. */
   private async begin(row: Row, target: Target, words: string[], cwd: string): Promise<CommandStream | null> {
-    const { provider } = this.host;
+    const { provider } = this.host, id = row.command_id;
     const env = { HOME: "/home/room", USER: "room", LOGNAME: "room", LANG: "C.UTF-8", ...this.environment(target) };
-    for (let tried = 0; tried < START_TRIES && !this.closing; tried++) {
-      if (tried > 0) {
-        await new Promise((resolve) => setTimeout(resolve, this.againMs[Math.min(tried - 1, this.againMs.length - 1)]!));
-        // The name of an earlier try is only kept while the machine's memory is.
-        const stream = await this.rejoin(row.command_id, true);
-        if (stream || this.row(row.command_id)!.ended_ms !== null) return stream;
+    for (let starts = 0, tries = 0; !this.closing;) {
+      if (starts > 0) {
+        await this.pause(this.following.get(id), tries++);
+        const found = await this.find(id);
+        // Only a certain no lets it be started once more. As long as nobody can say, it may be running.
+        if (found !== "absent") { if (found || this.hasEnded(id)) return found; continue; }
       }
-      if (this.row(row.command_id)!.ending !== null) { this.ended(row.command_id, null); return null; }
+      if (starts++ >= START_TRIES || this.row(id)!.ending !== null) { this.ended(id, null); return null; }
       try {
-        const stream = await provider.startCommand(target, { command_id: row.command_id, words, cwd, user: "room", env });
-        this.change(row.command_id, { state: "running", started_ms: this.host.now() });
+        const stream = await provider.startCommand(target, { command_id: id, words, cwd, user: "room", env, boot: row.boot! });
+        this.change(id, { state: "running", started_ms: this.host.now() });
         return stream;
       } catch (error) {
-        if (isFault(error, "taken")) return this.rejoin(row.command_id);
+        if (isFault(error, "taken")) return this.rejoin(id);
         if (isFault(error, "unclear", "unreachable", "lost")) continue;
         if (!(error instanceof ProviderError)) throw error;
-        this.host.log("command_not_started", { command: row.command_id, fault: error.fault });
-        this.ended(row.command_id, null);
+        this.host.log("command_not_started", { command: id, fault: error.fault });
+        this.ended(id, null);
         return null;
       }
     }
     return null;
   }
 
-  /** Finds a command again. Null with the command still open means: nobody could say, ask later. */
-  private async rejoin(id: string, starting = false): Promise<CommandStream | null> {
-    const row = this.row(id)!, { provider } = this.host, target: Target = row;
+  private hasEnded(id: string): boolean { const row = this.row(id); return !row || row.ended_ms !== null; }
+
+  /** Whether the machine still runs since the command began. Null when nobody can say, which is so while it sleeps. */
+  private async where(row: Row): Promise<"same" | "gone" | null> {
+    const view = await this.host.provider.observe(row.computer_id);
+    // One list that misses it proves nothing. The host looks closer, and says so when it is gone.
+    if (!view || view.generation < row.generation) return null;
+    if (view.generation > row.generation || view.state === "stopped" || (view.boot !== null && view.boot !== row.boot)) return "gone";
+    return view.state === "running" && view.boot !== null ? "same" : null;
+  }
+  /** Finds a command again. `absent` means that it doesn't run and the provider knows nothing of it, for certain. */
+  private async find(id: string): Promise<CommandStream | "absent" | null> {
+    const row = this.row(id)!, { provider } = this.host;
+    if (row.ended_ms !== null) return null;
     try {
-      const view = await provider.observe(row.computer_id);
-      if (!view || view.generation !== row.generation || view.state === "stopped" || (view.boot !== null && view.boot !== row.boot)) { this.ended(id, null); return null; }
-      // Asleep, its programs stand still and go on later.
-      if (view.state !== "running" || view.boot === null) return null;
-      const stream = await provider.joinCommand(target, id, row.wrote);
-      this.change(id, { state: "running", ...(row.started_ms === null ? { started_ms: this.host.now() } : {}) });
-      return stream;
+      const where = await this.where(row);
+      if (where === "gone") this.ended(id, null);
+      if (where !== "same") return null;
+      try {
+        const stream = await provider.joinCommand(row, id, row.wrote);
+        this.change(id, { state: "running", ...(row.started_ms === null ? { started_ms: this.host.now() } : {}) });
+        return stream;
+      } catch (error) {
+        if (!isFault(error, "missing", "stale")) throw error;
+        // The machine may have started again between the two questions, and then the answer says nothing.
+        const now = await this.where(row);
+        if (now === "gone") this.ended(id, null);
+        return now === "same" ? "absent" : null;
+      }
     } catch (error) {
       if (!(error instanceof ProviderError)) throw error;
-      // It isn't there: it never started, or it ended so long ago that the provider forgot it. It isn't run again.
-      if (isFault(error, "missing", "stale") && !starting) this.ended(id, null);
       return null;
     }
   }
+  private async rejoin(id: string): Promise<CommandStream | null> {
+    const found = await this.find(id);
+    if (found !== "absent") return found;
+    // It never started, or it ended so long ago that the provider forgot it. It isn't run again.
+    this.ended(id, null);
+    return null;
+  }
 
-  private async listen(id: string, stream: CommandStream): Promise<CommandEnd | null> {
+  private async listen(id: string, mine: Follower, stream: CommandStream): Promise<CommandEnd | null> {
     const row = this.row(id)!;
-    if (row.ending !== null) stream.stop().catch(() => {});
+    // It is asked to end until it did. One lost word must not leave it running.
+    let asking: ReturnType<typeof setTimeout> | null = null, asked = 0;
+    const end = () => {
+      if (asking) clearTimeout(asking);
+      const again = (ms: number) => { if (asking !== over) asking = setTimeout(end, ms); };
+      stream.stop().then(() => again(this.stopAgainMs), () => again(this.againMs[Math.min(asked++, this.againMs.length - 1)]!));
+    };
+    mine.end = end;
+    if (row.ending !== null) end();
     const limit = setTimeout(() => {
-      if (this.row(id)!.ending === null) this.change(id, { ending: "timed_out" });
-      stream.stop().catch(() => {});
+      try { if (this.row(id)!.ending === null) this.change(id, { ending: "timed_out" }); } catch { /* It has to end all the same. */ }
+      end();
     }, Math.min(Math.max(0, row.deadline_ms - this.host.now()), 2 ** 31 - 1));
     let held: Uint8Array[] = [], size = 0, at = row.wrote, first = true, timer: ReturnType<typeof setTimeout> | null = null, broken: unknown = null;
     const flush = () => {
@@ -314,7 +371,7 @@ export class Commands {
       if (error !== broken) flush();
       if (error instanceof ProviderError) return null;
       throw error;
-    } finally { clearTimeout(limit); }
+    } finally { clearTimeout(limit); if (asking) clearTimeout(asking); asking = over; mine.end = () => {}; }
   }
 
   /** Writes output down, and drops the oldest when it is too much. */
@@ -361,13 +418,24 @@ export class Commands {
     const rows = this.open(target.computer_id);
     for (const row of rows) {
       if (row.ending === null) this.change(row.command_id, { ending: "interrupted" });
-      this.following.get(row.command_id)?.stream?.stop().catch(() => {});
+      this.hurry(row.command_id);
     }
     const all = Promise.all(rows.map((row) => this.following.get(row.command_id)?.done));
     let timer: ReturnType<typeof setTimeout>;
     await Promise.race([all, new Promise((resolve) => { timer = setTimeout(resolve, this.restMs); })]).finally(() => clearTimeout(timer));
-    for (const row of rows) this.ended(row.command_id, null);
+    // One that still runs is said to have ended when its machine has. That may yet come to nothing.
   }
+  /** The machine was stopped, went, or started anew. Whatever ran in it doesn't any more. */
+  private gone(computer: string, boot: string | null): void {
+    for (const { command_id, boot: ran } of this.open(computer)) {
+      if (ran === boot) continue;
+      // Whoever follows it finds the same out, so a failure here never stops what the host is doing.
+      try { this.ended(command_id, null); } catch (error) { this.host.log("fault", { command: command_id, error: error instanceof Error ? error.name : "unknown" }); }
+      this.hurry(command_id);
+    }
+  }
+  /** Tells whoever follows it that something is wanted of it. */
+  private hurry(id: string): void { const follower = this.following.get(id); follower?.end(); follower?.wake(); }
 
   /** Goes on with what a host before this one was reading. */
   resume(): void {
