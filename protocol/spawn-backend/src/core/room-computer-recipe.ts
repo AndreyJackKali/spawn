@@ -1,8 +1,8 @@
-import { SECRET_PATTERNS, hasCredentialUserinfo, labelledKey } from "../secret-patterns.mjs";
 import {
   COMPUTER_LIMITS, COMPUTER_SIZES, ComputerRefusal, canonical, commandWords, digest, exactly, inputDigest, keyName, listOf, noDuplicates, objectOf, oneOf, orNull, packedFile, publicationId, siteName, text, toolsetPin, whole, workspacePath,
   type ComputerSize, type PublicationPin, type ToolsetPin,
 } from "./room-computer.ts";
+import { looksLikeKey } from "./room-computer-secrets.ts";
 
 /** What a published computer is made of. It is all there is: a clone gets the
  * reviewed tool set, these files, and what their setup does on the clone's own
@@ -41,8 +41,8 @@ export function readRecipe(value: unknown): ComputerRecipe {
 }
 /** The words of a recipe are shown to everybody, so they are searched as its files were. */
 export function noKeysIn(needs: RecipeNeeds): void {
-  const all = [...needs.check.words, ...needs.keys.map((key) => key.why)].join("\n");
-  if (SECRET_PATTERNS.some((pattern) => pattern.test(all)) || labelledKey(all) !== null || hasCredentialUserinfo(all)) throw new ComputerRefusal("COMPUTER_SECRET_FOUND", "the recipe's own words");
+  // Each alone, and the command as somebody types it: a phrase can be one word of it, or twelve.
+  if ([...needs.check.words, ...needs.keys.map((key) => key.why), needs.check.words.join(" ")].some(looksLikeKey)) throw new ComputerRefusal("COMPUTER_SECRET_FOUND", "the recipe's own words");
 }
 /** One version of a recipe never changes, and this says which one it is. */
 export const recipeDigest = (one: ComputerRecipe): string => inputDigest("recipe", one.publication_id, one.version, JSON.parse(canonical(one)));

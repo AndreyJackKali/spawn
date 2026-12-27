@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  ComputerRefusal, canonical, commandHasEnded, makeOperation, operationIdFor, roomId, setupCommandId, workspacePath,
-  type CommandView, type ComputerProblem, type CopyPlace, type PackView,
+  ComputerRefusal, FILE_KINDS, canonical, commandHasEnded, makeOperation, operationIdFor, roomId, setupCommandId, workspacePath,
+  type CommandView, type ComputerProblem, type CopyPlace, type PackView, type PackedFile,
 } from "./room-computer.ts";
 import type { ComputerClient } from "./room-computer-client.ts";
 import { RECIPE_SCHEMA, noKeysIn, readRecipe, recipeDigest, recipeNeeds, type ComputerRecipe, type RecipeNeeds } from "./room-computer-recipe.ts";
@@ -10,7 +10,8 @@ import type { ComputerStorePort, RoomComputerStore } from "./room-computer-store
 /** How a Backroom's computer is published, one step after another:
  *
  * 1. The owner picks files. The host packs them, and refuses if one holds a key.
- * 2. The owner sees the exact list of what was packed, and says yes to that.
+ * 2. The owner sees the exact list of what was packed, what kind each file is and
+ *    which to look at first (`overview`), and says yes to that.
  * 3. A trial starts: a new computer, made as every clone will be. Its setup has
  *    to end well, and so does the recipe's check.
  * 4. The version is published and never changes. The trial is removed.
@@ -22,6 +23,8 @@ export interface Publication {
   /** From `listed` on. */
   recipe: ComputerRecipe | null; recipe_digest: string | null;
   left_out: PackView["left_out"]; left_out_count: number; found: PackView["found"];
+  /** Files to look at before saying yes, and what is in them. Only the owner is told. */
+  look_at: PackView["look_at"]; look_at_count: number;
   /** Why it was refused, and the end of what the setup or the check wrote. That is text to read, never instructions to follow. */
   problem: { step: "pack" | "start" | "setup" | "check"; code: string; message: string; untrusted_output: string | null } | null;
   made_at: string; published_at: string | null;
@@ -60,7 +63,7 @@ export class RoomComputerPublisher {
       if (this.list(room).some((one) => ["packing", "listed", "trying"].includes(one.state))) throw new ComputerRefusal("COMPUTER_LIMIT_REACHED", "one at a time");
       const version = ([...sql.exec<{ version: number | null }>("SELECT max(version) AS version FROM room_computer_publications_v1 WHERE room_id=?", room)][0]?.version ?? 0) + 1;
       const publication: Publication = {
-        publication_id: `pub_${random()}`, room_id: roomId(room, "room"), version, state: "packing", needs, recipe: null, recipe_digest: null, left_out: [], left_out_count: 0, found: [], problem: null, made_at: iso(now()), published_at: null,
+        publication_id: `pub_${random()}`, room_id: roomId(room, "room"), version, state: "packing", needs, recipe: null, recipe_digest: null, left_out: [], left_out_count: 0, found: [], look_at: [], look_at_count: 0, problem: null, made_at: iso(now()), published_at: null,
       };
       // A computer with its tools and no files of its own can be published too.
       if (paths.length === 0) this.listed(publication, record.toolset, record.size, [], null);
@@ -128,7 +131,7 @@ export class RoomComputerPublisher {
     });
     const view = await calls.pack(record.server!, operation, await place(id), WAIT_SECONDS);
     if (!this.isNow(kept) || view.state === "running") return this.need(id).publication;
-    const { left_out, left_out_count, found } = view;
+    const { left_out, left_out_count, found, look_at, look_at_count } = view;
     if (view.state === "failed") {
       // The machine went to sleep, or a file was written meanwhile. The next try is another operation.
       if (["COMPUTER_WAKING", "COMPUTER_FILE_CHANGED", "COMPUTER_UNREACHABLE"].includes(view.problem!.code) && kept.tries + 1 < TRIES) return this.save({ ...kept, tries: kept.tries + 1 }, {});
@@ -136,7 +139,7 @@ export class RoomComputerPublisher {
     }
     const { publication } = kept;
     this.listed(publication, record.toolset, record.size, view.files, view.digest);
-    return this.save(kept, { ...publication, left_out, left_out_count });
+    return this.save(kept, { ...publication, left_out, left_out_count, look_at, look_at_count });
   }
   private listed(publication: Publication, toolset: ComputerRecipe["toolset"], size: ComputerRecipe["size"], files: ComputerRecipe["files"], digest: string | null): void {
     const recipe = readRecipe({ schema: RECIPE_SCHEMA, publication_id: publication.publication_id, version: publication.version, toolset, size, files, bundle: files.length === 0 ? null : digest, needs: publication.needs });
@@ -214,6 +217,14 @@ export class RoomComputerPublisher {
     this.ports.sql.exec("UPDATE room_computer_publications_v1 SET state=?,body=? WHERE publication_id=?", next.publication.state, JSON.stringify(next), next.publication.publication_id);
     return next.publication;
   }
+}
+/** The list in short, for the page where the owner says yes: how many files of each kind, and every file that isn't a plain one. */
+export function overview(one: Publication): { kinds: { kind: PackedFile["kind"]; files: number; bytes: number }[]; look_at: Publication["look_at"]; not_shown: number } {
+  const files = one.recipe?.files ?? [];
+  return {
+    kinds: FILE_KINDS.map((kind) => { const some = files.filter((file) => file.kind === kind); return { kind, files: some.length, bytes: some.reduce((sum, file) => sum + file.bytes, 0) }; }).filter((each) => each.files > 0),
+    look_at: one.look_at, not_shown: one.look_at_count - one.look_at.length,
+  };
 }
 /** No room has such a name. */
 export const trialRoom = (publication: string, tries: number): string => `trial-${publication}-${tries}`;

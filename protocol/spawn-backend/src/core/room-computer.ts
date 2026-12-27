@@ -540,15 +540,21 @@ export function readPlacedPack(value: unknown): { operation: ComputerOperation<P
   if (place === null || place.put_address === null) return bad("request.place doesn't say where the files go");
   return { operation: readOperation("pack_files", packInput, operation), place };
 }
+/** What a file is, in a word that its owner knows. `other` is no text, and nobody looked into it. */
+export const FILE_KINDS = ["code", "words", "settings", "data", "log", "media", "other"] as const;
+/** What its owner should look at before it is for everybody. None of it is surely a key. */
+export const LOOK_AT = ["unread", "random", "words_in_a_row", "email", "home_folder"] as const;
 /** A file as it was packed. `searched` is false for one that isn't text, in which a key can't be found. */
-export const packedFile = objectOf({ path: workspacePath, bytes: whole(0, COMPUTER_LIMITS.pickedBytes), sha256: digest, program: flag, searched: flag });
+export const packedFile = objectOf({ path: workspacePath, bytes: whole(0, COMPUTER_LIMITS.pickedBytes), sha256: digest, program: flag, searched: flag, kind: oneOf(FILE_KINDS) });
 export type PackedFile = ReturnType<typeof packedFile>;
 const packView = objectOf({
   schema: exactly(COMPUTER_SCHEMA), op_id: operationId, state: oneOf(["running", "done", "failed"]),
   /** Exactly what is in it, in the order of their names. */
   files: listOf(packedFile, COMPUTER_LIMITS.pickedFiles),
   /** Things in picked folders that are never packed, the first hundred by name. */
-  left_out: listOf(objectOf({ path: workspacePath, why: oneOf(["link", "history", "spawn", "no_file"]) }), 100), left_out_count: whole(0, Number.MAX_SAFE_INTEGER),
+  left_out: listOf(objectOf({ path: workspacePath, why: oneOf(["link", "history", "spawn", "no_file", "hidden"]) }), 100), left_out_count: whole(0, Number.MAX_SAFE_INTEGER),
+  /** Packed files that hold something to look at first, the first hundred by name. For the owner alone. */
+  look_at: listOf(objectOf({ path: workspacePath, holds: noDuplicates(listOf(oneOf(LOOK_AT), LOOK_AT.length)) }), 100), look_at_count: whole(0, COMPUTER_LIMITS.pickedFiles),
   /** Files with what looks like a key. What it is isn't said, since that would pass it on. */
   found: listOf(objectOf({ path: workspacePath, what: oneOf(["key", "file_for_keys"]) }), 100),
   /** The digest of the packed and encrypted files, as they are kept. */
@@ -560,6 +566,8 @@ export function readPackView(value: unknown): PackView {
   if ((read.state === "done") !== (read.digest !== null)) bad("pack: its digest goes with done");
   if ((read.state === "failed") !== (read.problem !== null)) bad("pack.problem goes with failed");
   if (read.found.length > 0 && read.state === "done") bad("pack: something was found in it");
+  const packed = new Set(read.files.map((file) => file.path));
+  if (read.look_at.length > read.look_at_count || read.look_at.some((one) => !packed.has(one.path))) bad("pack.look_at: only files that were packed");
   return read;
 }
 

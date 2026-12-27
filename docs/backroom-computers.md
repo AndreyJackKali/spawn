@@ -441,11 +441,12 @@ A recipe (`spawn.computer-recipe.v1`) holds the tool set and version, the size, 
 
 **Publishing:**
 
-1. The owner picks files and folders, up to 2,000 files and 64 MiB. Links, `.git` and SPAWN's own folder apart from `setup.sh` are left out, and the owner sees which.
+1. The owner picks files and folders, up to 2,000 files and 64 MiB. Links, `.git` and SPAWN's own folder apart from `setup.sh` are left out. So is every hidden file or folder inside a picked folder, because nobody who picks a folder sees those. One that is wanted is picked by its own name. The owner sees what was left out.
 2. The host reads each file, writes the archive itself and lists what it packed. Nothing in the machine has a say in that list.
-3. It searches every file and name for keys, with the shared [secret patterns](../protocol/spawn-backend/src/secret-patterns.mjs) and some more, and refuses files that are there to hold them, like `.env`. If it finds one, nothing leaves the host. **This finds keys that are written as keys usually are.** One that was packed or taken apart isn't found, so each file that isn't text is marked in the list.
+3. It searches every file and name for keys, with [one search](../protocol/spawn-backend/src/core/room-computer-secrets.ts) that knows the shared [secret patterns](../protocol/spawn-backend/src/secret-patterns.mjs), wallet keys, seed phrases, passwords and logins, and refuses files that are there to hold them, like `.env`, `wallet.json` or a shell's history. For wallets it is the search that also stands before what a computer shows. The recipe's own words go through it too. If it finds one, nothing leaves the host. In doubt it refuses: a hash without a word that says so can look like a key.
+   **This is a net and no promise.** It finds keys that are written as keys usually are, and not one that was packed or taken apart.
 4. The archive is encrypted and kept like a saved copy, under a key of its own.
-5. The owner sees the recipe and says yes to its digest. A changed recipe needs a new yes.
+5. The owner sees every file with its size and kind (code, words, settings, data, log, media, other), and which ones to look at before saying yes: those that nobody could look into, and those with a long random text, many plain words in a row, an email address or somebody's home folder. These marks are for the owner alone and are not in the recipe. The yes is to the recipe's digest, and a changed recipe needs a new one.
 6. A trial computer is made as every clone will be, with the recipe's sites and no keys. Its setup and its check have to end well. Then it is removed, and the version is published.
 
 A version can't change. An update is a new version. Withdrawing one stops new clones and leaves existing ones alone. Its files are kept as long as a room's row names them.

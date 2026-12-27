@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { test, type TestContext } from "node:test";
-import { cloneOf, readRecipe } from "../../../protocol/spawn-backend/src/core/room-computer-recipe.ts";
-import { trialRoom, type Publication } from "../../../protocol/spawn-backend/src/core/room-computer-publish.ts";
+import { cloneOf, noKeysIn, readRecipe } from "../../../protocol/spawn-backend/src/core/room-computer-recipe.ts";
+import { overview, trialRoom, type Publication } from "../../../protocol/spawn-backend/src/core/room-computer-publish.ts";
 import { COMPUTER_LIMITS, ComputerRefusal, makeOperation, setupCommandId, type PackView } from "../src/contract.ts";
 import { KeySearch, isForKeys, looksLikeKey } from "../src/secrets.ts";
 import { DeskBench } from "../src/testing/desk-bench.ts";
@@ -99,11 +99,14 @@ test("planted keys are refused, wherever they are, and nothing is sent", async (
   put(b, "planted/wide.txt", Buffer.from(`a\n${KEYS.github}\n`, "utf16le"));
   put(b, "planted/raw.bin", Buffer.concat([Buffer.from([0, 1, 2, 255]), Buffer.from(KEYS.aws), Buffer.from([0])]));
   put(b, `planted/${KEYS.github}`, "nothing");
-  put(b, "planted/.env", "NAME=me"); put(b, "planted/.ssh/config", "Host x"); put(b, "planted/clean.txt", "nothing here");
+  put(b, "planted/prod.env", "NAME=me"); put(b, "planted/.env", "NAME=me"); put(b, "planted/.ssh/config", "Host x"); put(b, "planted/clean.txt", "nothing here");
   const refused = await ask(["planted", "notes/plan.md"]);
   assert.deepEqual([refused.state, refused.problem?.code, refused.recipe], ["refused", "COMPUTER_SECRET_FOUND", null]);
-  assert.deepEqual(refused.found.map((one) => one.path), under(files(b, ROOM)).filter((path) => path.startsWith("planted/") && path !== "planted/clean.txt"));
-  assert.deepEqual(refused.found.filter((one) => one.what === "file_for_keys").map((one) => one.path), ["planted/.env", "planted/.ssh/config"]);
+  assert.deepEqual(refused.found.map((one) => one.path), under(files(b, ROOM)).filter((path) => path.startsWith("planted/") && path !== "planted/clean.txt" && !path.includes("/.")));
+  assert.deepEqual(refused.found.filter((one) => one.what === "file_for_keys").map((one) => one.path), ["planted/prod.env"]);
+  // Nobody who picks a folder sees these in it. By their own names they are refused.
+  assert.deepEqual(refused.left_out, [{ path: "planted/.env", why: "hidden" }, { path: "planted/.ssh", why: "hidden" }]);
+  for (const path of ["planted/.env", "planted/.ssh", "planted/.ssh/config"]) assert.deepEqual((await ask([path])).found.map((one) => one.what), ["file_for_keys"], path);
   assert.equal(b.kept.size, 0, "it was sent before it was looked through");
   assert.ok(!JSON.stringify({ ...refused, found: [] }).includes("ghp_"));
   // The recipe's own words are for everybody too.
@@ -122,11 +125,79 @@ test("a key is found wherever a file is cut while it is read", async () => {
   }
 });
 
+test("no file takes long to look through, whatever its room wrote into it", async () => {
+  // Each of these makes a pattern start anew at every letter.
+  for (const unit of ["a-", "aA1-", "a.", "a_", "1,", "255 , ", "a@a.", "apple ", "API_KEY", "password : ", "//a:b", "0x12"]) {
+    const search = new KeySearch(), from = performance.now();
+    await search.see(Buffer.from(unit.repeat(Math.ceil(300_000 / unit.length)))); await search.end();
+    // It took ten seconds and more before. A slow computer needs a fraction of one.
+    assert.ok(performance.now() - from < 5_000, `${unit}: ${Math.round(performance.now() - from)} ms`);
+  }
+});
+
 test("what looks like a key and what doesn't", () => {
   for (const text of [...Object.values(KEYS), "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123456", "-----BEGIN PRIVATE KEY-----", "password: hunter2hunter2x"]) assert.ok(looksLikeKey(text), text);
   for (const text of ["const token = process.env.API_TOKEN;", "password: string;", "token = getToken(session)", '"integrity": "sha512-abc"', "The secret of a good plan is rest.", "secret_name = \"billing\"", "https://example.com/a:b@c"]) assert.ok(!looksLikeKey(text), text);
   for (const path of [".env", "a/.env.local", "id_rsa", "x.pem", ".aws/credentials", "a/.config/gcloud/x"]) assert.ok(isForKeys(path), path);
   for (const path of [".env.example", "env.ts", "keys.md", "a/config.json", "monkey.txt"]) assert.ok(!isForKeys(path), path);
+});
+
+/** Made at random for each run, in the forms that wallets and services use. None of them opens anything. */
+const letters = (many: number, from: string) => Array.from({ length: many }, () => from[randomInt(from.length)]).join("");
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", ALL = `${BASE58}0OIl`;
+const WORDS = "apple river stone cloud table green horse window paper music garden silver".split(" ");
+const made = (): Record<string, string> => ({
+  "a Solana key file": JSON.stringify([...randomBytes(64)]), "one over several lines": JSON.stringify([...randomBytes(64)], null, 2), "a Solana key": letters(88, BASE58), "one of 87": `the wallet: ${letters(87, BASE58)}`,
+  "a named Solana key": `SOLANA_PRIVATE_KEY=${letters(88, BASE58)}`, "an Ethereum key": `0x${randomBytes(32).toString("hex")}`, "a named one": `const privateKey = "0x${randomBytes(32).toString("hex")}";`, "a key among hashes": `private key for the tx: 0x${randomBytes(32).toString("hex")}`,
+  "a phrase with a name": `mnemonic: ${WORDS.join(" ")}`, "a phrase in quotes": `Seed phrase = "${WORDS.join(" ")}"`, "a phrase as a list": `"mnemonic": ${JSON.stringify(WORDS)}`, "a phrase alone": WORDS.join(" "), "a long one": [...WORDS, ...WORDS].join(" "),
+  "one with words that sentences have too": "then when where also any such only into just like other more", "one of those in a line": "words: then when where also any such only into just like other more",
+  "one word on each line": WORDS.join("\n"), "the same from Windows": WORDS.join("\r\n"), "as a list": WORDS.map((word) => `- ${word}`).join("\n"), "in a program": `const words = [\n${WORDS.map((word) => `  "${word}",`).join("\n")}\n];`, "with empty lines": WORDS.join("\n\n"),
+  "under a heading of one word": `seed\n${WORDS.join("\n")}`, "with one more below": `My recovery words\n${WORDS.join("\n")}\nfine`, "that begins with seed": ["seed", ...WORDS.slice(1)].join("\n"),
+  "a key file, a number on each line": [...randomBytes(64)].join(",\n"), "a Bitcoin key": `K${letters(50, BASE58)}1`, "a test key": `sk_test_${letters(24, ALL)}`,
+  "one over two lines": `seed phrase: ${WORDS.slice(0, 6).join(" ")}\n  ${WORDS.slice(6).join(" ")}`,
+  "a numbered phrase": WORDS.map((word, at) => `${at + 1}. ${word}`).join("\n"),
+  "a value with a label": `passphrase_two: "${letters(6, "abcdef")}12cd34!"`, "one inside a name": `"dbPasswordMain": "ab12-cd34-${letters(4, "0123456789")}"`, "a credential": `credential: "a1${letters(12, BASE58)}"`,
+  "a password without digits": "DB_PASS=correcthorsebattery", "one in settings": "database:\n  password: correcthorsebatterystaple\n", "one in code": 'login({ user: "me", password: "correcthorsebattery" })',
+  "a live key behind an equals sign": `STRIPE=sk_live_${letters(24, ALL)}`, "one with a name": `STRIPE_KEY=sk_live_${letters(24, ALL)}`, "a GitHub key behind one": `X=ghp_${letters(30, ALL)}a1B2c3`,
+  "a key in an address": "https://mainnet.example-rpc.com/?api-key=1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "a login in a header": `curl -H 'Authorization: Bearer ${randomBytes(24).toString("hex")}' https://api.example`, "a basic one": "Authorization: Basic bWU6Y29ycmVjdGhvcnNl",
+  "a signed token": `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${letters(43, BASE58)}`, "a Google key": `AIza${letters(35, ALL)}`,
+});
+test("wallet keys, seed phrases, passwords and logins are found, in files and in the recipe's own words", async () => {
+  for (let round = 0; round < 40; round++) for (const [what, text] of Object.entries(made())) {
+    const search = new KeySearch();
+    await search.see(Buffer.from(`some text\n${text}\n// more\n`)); await search.end();
+    assert.ok(search.found, `${what}: ${text}`);
+    assert.throws(() => noKeysIn({ ...NEEDS, check: { ...NEEDS.check, words: ["echo", text] } }), refuses("COMPUTER_SECRET_FOUND"), what);
+  }
+  assert.throws(() => noKeysIn({ ...NEEDS, check: { ...NEEDS.check, words: ["echo", ...WORDS] } }), refuses("COMPUTER_SECRET_FOUND"));
+});
+test("what only looks a little like one may go", () => {
+  const hash = randomBytes(32).toString("hex"), signature = letters(88, BASE58), address = letters(44, BASE58);
+  for (const text of [
+    `sha256: ${hash}`, `const txHash = "0x${hash}";`, `"blockHash": "0x${hash}"`, `bytes32 constant TOPIC = 0x${hash};`, `https://solscan.io/tx/${signature}`, `signature: ${signature}`, `The mint is ${address}.`, `const token = "${address}";`, `token: "0x${hash.slice(0, 40)}"`,
+    "0x0000000000000000000000000000000000000000000000000000000000000001", JSON.stringify(Array.from({ length: 64 }, (_, at) => at)), JSON.stringify(Array.from({ length: 64 }, (_, at) => (at % 8) * 32)),
+    "we walked along the river and then went home before the rain came down", "could take many small steps after dinner while others would still walk home", "Wallets:\n- solana\n- phantom\n- backpack\n", "they went along the river before dark and then came home again", "The seed is sown in spring, and it grows until autumn.", WORDS.concat("candle").join("\n"), WORDS.with(3, "from").join("\n"), WORDS.slice(1).join("\n"), WORDS.map((word) => `${word} = 1`).join("\n"), "tags: apple river stone cloud table green horse window",
+    `"txid": "${signature}", "hash": "0x${hash}"`, "DB_PASS=", "DB_PASS=your-password-here", "DB_PASS=<password>", "DB_PASS=$OTHER", "MAX_TOKENS=100000", "TOKEN_LIMIT=1000000", "API_KEY = settings.API_KEY", 'password: "changeme"', "password: string", '{ "password": "Passwort" }', "password: z.string().min(12)",
+    "tokenValue = scanMinimumNumberOfHexDigits(1);", "https://example.com/?key=home", "Authorization: Bearer <token>",
+  ]) assert.ok(!looksLikeKey(text), text);
+});
+test("files that are there to hold keys are known by their names", () => {
+  for (const path of ["prod.env", "keypair.json", "my-keypair.json", "wallet.json", "secrets.yml", "a/secrets.toml", ".streamlit/secrets.toml", ".dev.vars", ".dev.vars.staging", "terraform.tfstate", "terraform.tfstate.backup", "x.tfvars", ".wrangler/state/x", "id_ed25519.bak", ".env~", ".env.swp", "wallet.json.old", "cookies.txt", ".mcp.json", "my.ppk", ".config/solana/cli.yml", ".bash_history", ".claude/settings.local.json", ".codex/auth.json", "a/.config/gh/hosts.yml"]) assert.ok(isForKeys(path), path);
+  for (const path of ["secrets.md", "src/secrets.ts", "wallet.ts", "history.md", "history", "auth.ts", "cookies.md", "token.json", "secrets.example.yml", ".env.example", "environment.yml", "keyboard.json", "walletconnect.json"]) assert.ok(!isForKeys(path), path);
+});
+
+test("the owner sees each file, its kind, and which to look at, and gets no hidden one that wasn't picked", async (t) => {
+  const b = await open(t), hash = randomBytes(32).toString("hex");
+  put(b, "app/main.ts", "export const one = 1;\n"); put(b, "app/readme.md", `Write to someone@company.dev, or look in /home/anna/notes.\n`); put(b, "app/lock.json", `{"sum":"${hash}"}`); put(b, "app/logo.png", new Uint8Array([137, 80, 0, 1])); put(b, "app/tool", new Uint8Array([127, 69, 76, 70, 0])); put(b, "app/rows.csv", "a,b\n"); put(b, "app/run.log", "started\n");
+  put(b, "app/.bash_history", "ls\n"); put(b, "app/.claude/settings.local.json", "{}"); put(b, "app/.eslintrc", "{}"); put(b, "app/deep/.hidden/x.txt", "x");
+  const listed = await steps(b, b.publisher.begin(ROOM, { paths: ["app", "app/.eslintrc", "notes"], needs: NEEDS }).publication_id, ["listed", "refused"]);
+  assert.deepEqual(listed.recipe?.files.map((file) => [file.path, file.kind]), [["app/.eslintrc", "settings"], ["app/lock.json", "settings"], ["app/logo.png", "media"], ["app/main.ts", "code"], ["app/readme.md", "words"], ["app/rows.csv", "data"], ["app/run.log", "log"], ["app/tool", "other"], ["notes/plan.md", "words"]], JSON.stringify(listed));
+  assert.deepEqual(listed.left_out, ["app/.bash_history", "app/.claude", "app/deep/.hidden"].map((path) => ({ path, why: "hidden" })));
+  const shown = overview(listed);
+  assert.deepEqual(shown.look_at, [{ path: "app/lock.json", holds: ["random"] }, { path: "app/logo.png", holds: ["unread"] }, { path: "app/readme.md", holds: ["email", "home_folder"] }, { path: "app/tool", holds: ["unread"] }]);
+  assert.deepEqual([shown.kinds.map((one) => [one.kind, one.files]), shown.not_shown], [[["code", 1], ["words", 2], ["settings", 2], ["data", 1], ["log", 1], ["media", 1], ["other", 1]], 0]);
+  // What to look at is for the owner. Everybody else gets the recipe.
+  assert.ok(!JSON.stringify(listed.recipe).includes("look_at") && !JSON.stringify(listed.recipe).includes("home_folder"));
 });
 
 test("a setup or a check that fails on a new computer keeps it from being published, and says why", async (t) => {

@@ -5,7 +5,7 @@ import {
 } from "./contract.ts";
 import type { ComputerHost } from "./host.ts";
 import { ProviderError, isFault, type Target } from "./provider.ts";
-import { KeySearch, isForKeys, looksLikeKey } from "./secrets.ts";
+import { KeySearch, isForKeys, kindOf, looksLikeKey } from "./secrets.ts";
 import { END, after, before } from "./tar.ts";
 import { orStopped, until } from "./transfer.ts";
 
@@ -20,7 +20,7 @@ const DATE = Date.parse("2000-01-01T00:00:00Z") / 1000;
 
 type Found = PackView["found"][number];
 type LeftOut = PackView["left_out"][number];
-interface Pack { computer_id: string; digest: string; state: PackView["state"]; files: PackedFile[]; left_out: LeftOut[]; left_out_count: number; found: Found[]; result: string | null; problem: ComputerProblem | null; stop: AbortController; done: Promise<void>; ended_ms: number | null }
+interface Pack { computer_id: string; digest: string; state: PackView["state"]; files: PackedFile[]; left_out: LeftOut[]; left_out_count: number; look_at: PackView["look_at"]; look_at_count: number; found: Found[]; result: string | null; problem: ComputerProblem | null; stop: AbortController; done: Promise<void>; ended_ms: number | null }
 
 /** Packs the files that an owner picked, so that others can start with them.
  *
@@ -47,7 +47,7 @@ export class Packs {
     if (Date.parse(operation.expires_at) <= this.host.now()) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the operation has run out");
     const target = this.host.usable(computer_id, generation);
     if ([...this.packs.values()].some((one) => one.computer_id === computer_id && one.state === "running")) throw new ComputerRefusal("COMPUTER_LIMIT_REACHED", "one at a time");
-    const pack: Pack = { computer_id, digest: input_digest, state: "running", files: [], left_out: [], left_out_count: 0, found: [], result: null, problem: null, stop: new AbortController(), done: Promise.resolve(), ended_ms: null };
+    const pack: Pack = { computer_id, digest: input_digest, state: "running", files: [], left_out: [], left_out_count: 0, look_at: [], look_at_count: 0, found: [], result: null, problem: null, stop: new AbortController(), done: Promise.resolve(), ended_ms: null };
     this.packs.set(op_id, pack);
     const limit = setTimeout(() => pack.stop.abort(), PACK_MS);
     limit.unref();
@@ -71,8 +71,8 @@ export class Packs {
   forget(beforeMs: number): void { for (const [op, pack] of this.packs) if (pack.ended_ms !== null && pack.ended_ms < beforeMs) this.packs.delete(op); }
 
   private view(opId: string): PackView {
-    const { state, files, left_out, left_out_count, found, result, problem } = this.packs.get(opId)!;
-    return readPackView({ schema: COMPUTER_SCHEMA, op_id: opId, state, files: state === "done" ? files : [], left_out, left_out_count, found, digest: result, problem });
+    const { state, files, left_out, left_out_count, look_at, look_at_count, found, result, problem } = this.packs.get(opId)!, done = state === "done";
+    return readPackView({ schema: COMPUTER_SCHEMA, op_id: opId, state, files: done ? files : [], left_out, left_out_count, look_at: done ? look_at : [], look_at_count: done ? look_at_count : 0, found, digest: result, problem });
   }
   private async stop(which: (pack: Pack) => boolean): Promise<void> {
     const mine = [...this.packs.values()].filter((pack) => pack.state === "running" && which(pack));
@@ -96,7 +96,7 @@ export class Packs {
 
   /** Every plain file that was picked, by its own name or with its folder. */
   private async choose(target: Target, paths: string[], pack: Pack, signal: AbortSignal): Promise<string[]> {
-    const { files } = this.host.provider, chosen = new Set<string>();
+    const { files } = this.host.provider, chosen = new Set<string>(), picked = new Set(paths);
     let names = 0;
     const leave = (path: string, why: LeftOut["why"]) => { pack.left_out_count++; if (pack.left_out.length < SHOWN) pack.left_out.push({ path, why }); };
     const take = (path: string) => {
@@ -115,7 +115,9 @@ export class Packs {
       for (const { name, type } of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
         const path = folder === "" ? name : `${folder}/${name}`;
         try { workspacePath(path, "path"); } catch { leave(folder, "no_file"); continue; }
-        const why = kept(path) ?? (type === "link" ? "link" : type === "other" ? "no_file" : null);
+        // Whoever picks a folder sees what is in it, and hidden files aren't shown. One that is wanted is picked by its own name.
+        const hidden = name.startsWith(".") && !(folder === "" && name === ".spawn") && !picked.has(path) ? "hidden" as const : null;
+        const why = kept(path) ?? hidden ?? (type === "link" ? "link" : type === "other" ? "no_file" : null);
         if (why) leave(path, why); else if (type === "folder") await walk(path); else take(path);
       }
     };
@@ -161,7 +163,9 @@ export class Packs {
       yield before({ path, folder: false, program, bytes }, DATE);
       yield* parts;
       yield after(bytes);
-      pack.files.push({ path, bytes, sha256: `sha256:${hash.digest("hex")}`, program, searched: search.text });
+      pack.files.push({ path, bytes, sha256: `sha256:${hash.digest("hex")}`, program, searched: search.text, kind: kindOf(path, search.text) });
+      const { holds } = search;
+      if (holds.length > 0) { pack.look_at_count++; if (pack.look_at.length < SHOWN) pack.look_at.push({ path, holds }); }
     }
     // Before the end is written, and so before anything is sent.
     if (pack.found.length > 0) throw new ComputerRefusal("COMPUTER_SECRET_FOUND");
