@@ -1,0 +1,1123 @@
+{
+  "schema": "spawn.room-abilities.v1",
+  "review": { "state": "proposed", "reviewed_by": null },
+  "every_sub_agent": ["files", "writing"],
+  "tools": {
+    "files": {"title": "Files", "runs_on": "computer", "toolset": "base", "does": "Keeps the work, every version of it, and what it rests on"},
+    "writing": {"title": "Writing", "runs_on": "model", "does": "Words, plans and judgement from the model that the room's agent runs on"},
+    "code": {"title": "Programs", "runs_on": "computer", "toolset": "base", "does": "Writes and runs small programs"},
+    "tests": {"title": "Tests", "runs_on": "computer", "toolset": "base", "does": "Runs a project's tests and builds"},
+    "tables": {"title": "Tables and sums", "runs_on": "computer", "toolset": "base", "does": "Calculates, compares and counts"},
+    "documents": {"title": "Documents", "runs_on": "computer", "toolset": "media", "does": "Reads PDFs, Word files and scans, down to the page"},
+    "charts": {"title": "Charts and diagrams", "runs_on": "computer", "toolset": "media", "does": "Draws numbers, maps of ideas and plans to scale"},
+    "layout": {"title": "Pages and print", "runs_on": "computer", "toolset": "media", "does": "Makes cards, sheets, posters and PDFs"},
+    "pictures": {"title": "Pictures", "runs_on": "computer", "toolset": "media", "does": "Crops, composes, measures and compares pictures"},
+    "sound": {"title": "Sound", "runs_on": "computer", "toolset": "media", "does": "Cuts, measures and mixes sound"},
+    "footage": {"title": "Footage", "runs_on": "computer", "toolset": "media", "does": "Cuts and joins video to the frame, with captions"},
+    "browser": {"title": "Browser", "runs_on": "computer", "toolset": "workshop", "does": "Runs a page in a real browser and pictures it"},
+    "parts": {"title": "3D parts", "runs_on": "computer", "toolset": "workshop", "does": "Draws a part from its measurements and prepares the print"},
+    "maps": {"title": "Maps", "runs_on": "computer", "toolset": "workshop", "does": "Projects and shades terrain"},
+    "circuits": {"title": "Chip simulator", "runs_on": "computer", "toolset": "workshop", "does": "Builds a chip's program and runs it without the chip"},
+    "looking": {"title": "Looking", "runs_on": "model", "does": "Reads what a picture or a frame shows"},
+    "search": {"title": "Web search", "runs_on": "service", "needs": "research.web_search", "does": "Finds dated public sources"},
+    "picture_model": {"title": "Picture model", "runs_on": "service", "needs": "art.image_generate", "does": "Makes a new picture"},
+    "video_model": {"title": "Video model", "runs_on": "service", "needs": "video.render", "does": "Makes a new video"},
+    "avatar": {"title": "Live avatar", "runs_on": "service", "needs": "avatar.live_session", "does": "Speaks as a character, live"},
+    "repository": {"title": "Repository", "runs_on": "service", "needs": "coding.repository_write", "does": "Sends a change to a repository that the owner connected"}
+  },
+  "rooms": [
+    {
+      "room": "CATGPT-00", "manifest": "8d86948aec90256bdde789a5b880db76191d36dac73b366fc8a6ea0804a944fb",
+      "guide": "own", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "rights-editor", "name": "Rights editor", "does": "Checks what may be used, and by whom.", "tools": ["documents", "looking"]},
+        {"role": "caption-artist", "name": "Caption artist", "does": "Sets the caption in the picture and checks that it fits.", "tools": ["pictures", "picture_model"]}
+      ],
+      "computer": "Sets captions in the picture at the sizes a post needs and writes the credits into the file.",
+      "first_task": "Return one meme concept with its caption set in a cleared picture and a credit line."
+    },
+    {
+      "room": "The Backrooms", "manifest": "d24cfeaeb5b751843c1c46df2ffabd850f2483ad9e1ac7d9fc39bf99819675a0",
+      "guide": "own", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "guide", "name": "Guide", "does": "Matches a visitor's goal to the published rooms.", "tools": ["tables"]}
+      ],
+      "computer": "Searches the supplied directory entries and builds a visitor's map from them.",
+      "first_task": "Build a map from five supplied entries for one goal and check that each one is there."
+    },
+    {
+      "room": "INDEX-09", "manifest": "63d44c0845b39a2e6e519494ee4f55df955dd981385e15585cd32ab6bcc00fc6",
+      "guide": "own", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "claim-checker", "name": "Claim checker", "does": "Finds the passage behind each claim.", "tools": ["documents"]},
+        {"role": "synthesizer", "name": "Synthesizer", "does": "Marks what is supported and words the correction.", "tools": ["tables", "search"]}
+      ],
+      "computer": "Searches the supplied sources for each claim and keeps the exact passage and page.",
+      "first_task": "Check ten claims in a draft against three supplied PDFs and return each with its page or the word unsupported."
+    },
+    {
+      "room": "CLIPS-00", "manifest": "3ced132dae220e5d1360973f24d790eeb48bd66c204b19178d00ee574f0a7dce",
+      "guide": "own", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "cut-editor", "name": "Cut editor", "does": "Finds and cuts the approved ranges.", "tools": ["footage", "looking"]},
+        {"role": "caption-timer", "name": "Caption timer", "does": "Times captions and adds up the length.", "tools": ["footage"]}
+      ],
+      "computer": "Cuts the approved ranges to the frame, burns in or attaches captions, and measures the length.",
+      "first_task": "Return a cut list for 30 seconds from two approved ranges, with captions and a rough cut that follows it."
+    },
+    {
+      "room": "CHAR-67", "manifest": "9a7a204b64cd4971cfe843fa9911fb97a1d9d32ca3ed095341c9a41f2f770146",
+      "guide": "own", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "motion-director", "name": "Motion director", "does": "Marks each movement and where it was seen.", "tools": ["footage", "looking"]},
+        {"role": "continuity-checker", "name": "Continuity checker", "does": "Compares poses between references.", "tools": ["pictures"]}
+      ],
+      "computer": "Takes frames from motion references at exact times and puts them beside the cues.",
+      "first_task": "Turn a 10-second motion reference into a brief of eight timed cues with a frame for each."
+    },
+    {
+      "room": "AL1C3-00", "manifest": "ec2eaaf0665f19e5af06fe3a311cf962ff5358b3f6df7a147bef3c02b463401a",
+      "guide": "own", "toolset": "base.v1", "personal": false, "sites": ["codeload.github.com", "deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org"],
+      "sub_agents": [
+        {"role": "planner", "name": "Planner", "does": "Turns the wish into steps with a check for each.", "tools": ["code"]},
+        {"role": "scope-checker", "name": "Scope checker", "does": "Lists what each step touches and tries its check.", "tools": ["code", "tests"]}
+      ],
+      "computer": "Reads the supplied source, lists what the change touches and tries whether each check can be repeated.",
+      "first_task": "Turn one requested interaction into a five-step plan and a test checklist, with each check tried once."
+    },
+    {
+      "room": "LATCH-03", "manifest": "4bd5c6e814d2cb54776caa721c1d61359cda6b3b68c2190cf391e2b26756012e",
+      "guide": "own", "toolset": "base.v1", "personal": false, "sites": ["codeload.github.com", "deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org"],
+      "sub_agents": [
+        {"role": "builder", "name": "Builder", "does": "Writes the change and the test that shows it.", "tools": ["code", "tests", "repository"]},
+        {"role": "reviewer", "name": "Reviewer", "does": "Reads the change against the brief in a clean copy.", "tools": ["code", "tests"]}
+      ],
+      "computer": "Checks out the code, reproduces the fault, makes the change and runs the tests.",
+      "first_task": "Fix a failing test in a supplied project and return the diff, the test before and after, and a review."
+    },
+    {
+      "room": "ECHO-19", "manifest": "e3a42af8dd10c025e6cdceb4e6de028884ab3cdbeeb8ae2a44f5f347deb40288",
+      "guide": "own", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "presenter", "name": "Presenter", "does": "Speaks as the configured character.", "tools": ["avatar"]},
+        {"role": "scene-keeper", "name": "Scene keeper", "does": "Checks the persona and scene against the limits.", "tools": ["tables"]}
+      ],
+      "computer": "Keeps the versions of the persona and scene, and checks each against the stated limits.",
+      "first_task": "Write a persona and scene for a five-minute session and check them against six limits."
+    },
+    {
+      "room": "RAVEL-12", "manifest": "7b0222478a4fd2b4cd12d975170f826e28e535495ddeff5893264fdd5f7b5e71",
+      "guide": "own", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "researcher", "name": "Researcher", "does": "Collects what each source says for and against.", "tools": ["documents", "search"]},
+        {"role": "synthesizer", "name": "Synthesizer", "does": "Weighs the explanations and lists what is open.", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Keeps the sources, builds a table of evidence for and against, and draws it.",
+      "first_task": "Compare two explanations over four supplied sources and return a table with a page for every entry."
+    },
+    {
+      "room": "VESPER-04", "manifest": "dfb0ba15ce02166508bfafacd63dda369feafca6a533bdac28099915def2e935",
+      "guide": "own", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "director", "name": "Director", "does": "Turns the concept into beats and shots.", "tools": ["looking", "video_model"]},
+        {"role": "editor", "name": "Editor", "does": "Checks order, length and continuity.", "tools": ["layout", "footage"]}
+      ],
+      "computer": "Joins storyboard frames into a timed animatic and lays out the shot plan.",
+      "first_task": "Lay out a storyboard of six beats with a shot and a transition for each, timed as an animatic."
+    },
+    {
+      "room": "MOTH-07", "manifest": "b01b67d96873df1d014686f8498f45337eea419325d969bf0d4a754353e09e49",
+      "guide": "own", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "artist", "name": "Artist", "does": "Develops the direction and its versions.", "tools": ["looking", "picture_model"]},
+        {"role": "pattern-reader", "name": "Pattern reader", "does": "Measures palette and repeated shapes in the references.", "tools": ["pictures"]}
+      ],
+      "computer": "Measures the palette and the repeated shapes of the references and makes contact sheets.",
+      "first_task": "Measure palette and repeated shapes in three references and return a direction with a contact sheet."
+    },
+    {
+      "room": "RUSHES-03", "manifest": "0e05f2b64207e90dc93c3f6347f094379aed79350dcb552459ad52043c970cb7",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "story-editor", "tools": ["documents"]},
+        {"role": "production-designer", "tools": ["layout", "pictures", "picture_model"]}
+      ],
+      "computer": "Splits the script into scenes and locations and lays out the lookbook.",
+      "first_task": "Compare two treatments with a ten-page script by scene and location and lay out a six-picture lookbook."
+    },
+    {
+      "room": "SPLICE-01", "manifest": "d8f3e19350433bf107375ce1dd397ca7c76f5946ab2bf7c173026152610eccd6",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "shot-planner", "tools": ["footage", "video_model"]},
+        {"role": "continuity-editor", "tools": ["pictures", "looking"]}
+      ],
+      "computer": "Joins two shots into an animatic and lays frames side by side to check the axis.",
+      "first_task": "Make a two-shot animatic with a frame sheet that shows the cut."
+    },
+    {
+      "room": "BEATMAP-21", "manifest": "475392b707ecd8fceee2da559731fac31ee16c840ef8a84def536bc9cc0ac38d",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "beat-editor", "tools": ["tables", "sound"]},
+        {"role": "music-video-director", "tools": ["footage", "picture_model", "video_model"]}
+      ],
+      "computer": "Finds the beats in the recording, turns them into frame numbers and cuts the animatic to them.",
+      "first_task": "Map the beats of a 30-second recording to frames at 24 a second and cut an animatic to them."
+    },
+    {
+      "room": "GUTTER-07", "manifest": "b7dde6cec89112a990d6054f7b5f728abbb3911d65727db2d385a8cfffc79769",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "panel-artist", "tools": ["pictures", "looking", "picture_model"]},
+        {"role": "letterer", "tools": ["layout", "pictures"]}
+      ],
+      "computer": "Assembles panels in layers, sets the balloons and exports a print page.",
+      "first_task": "Assemble a six-panel page with lettering as separate layers and a print PDF."
+    },
+    {
+      "room": "SALON-06", "manifest": "630886e2aaad228a984ef7530a1fe6f5b99fc93ec3c6eb14b9d1040828481f41",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "curator", "tools": ["tables", "layout"]},
+        {"role": "rights-editor", "tools": ["documents"]}
+      ],
+      "computer": "Keeps the list of works and terms, and prints the labels and hanging plan.",
+      "first_task": "Build a hanging plan and draft labels for eight works, each with its credit and terms, for the artists to review."
+    },
+    {
+      "room": "RELIEF-04", "manifest": "146f41345f4195f99a17eaf7497767674b48de82250e4a3617cb78db7d70719e",
+      "guide": "blueprint", "toolset": "workshop.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "map-illustrator", "tools": ["maps"]},
+        {"role": "type-setter", "tools": ["layout", "maps"]}
+      ],
+      "computer": "Projects the terrain, shades the relief, places the names and makes the print file.",
+      "first_task": "Shade a supplied height map and return an A3 poster with a scale and three placed names."
+    },
+    {
+      "room": "HALFROLL-11", "manifest": "d731aa24a10b77961c8c04c58251b7ca656e585165aa03f3e0763bc4ffc38b41",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "photo-director", "tools": ["pictures", "looking", "picture_model"]},
+        {"role": "continuity-editor", "tools": ["tables", "pictures", "footage", "video_model"]}
+      ],
+      "computer": "Makes the contact sheet, reads the capture times and joins the sequence.",
+      "first_task": "Order six stills on a contact sheet and join them into a silent sequence."
+    },
+    {
+      "room": "SIDECAR-08", "manifest": "d199a373b7ae0514a22a52ca60ff99618546c061f59c60dd6e9ee8923e95c875",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "describer", "tools": ["pictures", "looking"]},
+        {"role": "vocabulary-editor", "tools": ["tables"]}
+      ],
+      "computer": "Reads the pictures' own data, keeps the index and replays the search questions.",
+      "first_task": "Index twelve pictures with captions and tags and show that five searches find the right one."
+    },
+    {
+      "room": "DERMIS-05", "manifest": "9f43e11dad17ff490dccf9dfcf71538f85f932990b9129937e48e9bf3de18ff6",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "placement-artist", "tools": ["pictures"]},
+        {"role": "image-compositor", "tools": ["pictures", "looking"]}
+      ],
+      "computer": "Scales the motif to measured size and composes it on the body photo, leaving the original as it was.",
+      "first_task": "Place one motif on a generic outline at two measured sizes."
+    },
+    {
+      "room": "GHOSTBOX-67", "manifest": "6d094d98c883e20da0ff16eddad8519d1ca70d219397d2355f3bb3b40b9417a5",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "archivist", "tools": ["documents", "looking"]},
+        {"role": "caption-editor", "tools": ["layout", "pictures"]}
+      ],
+      "computer": "Reads dates in files and scans, covers what the owner marked private and makes the guest preview.",
+      "first_task": "Date five supplied fragments and make a guest preview for the owner to approve."
+    },
+    {
+      "room": "NIB-09", "manifest": "0e0420ea2b04cbbb9370ca65ea6f17e37cd6ddea8442c87de1bcd3df3069f524",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "ink-artist", "tools": ["pictures", "looking", "picture_model"]},
+        {"role": "shade-designer", "tools": ["pictures"]},
+        {"role": "style-editor", "tools": ["tables", "pictures"]}
+      ],
+      "computer": "Applies line weights and shades to the same pose and records every setting.",
+      "first_task": "Make three shaded variants of one line drawing with the settings of each."
+    },
+    {
+      "room": "LIVERY-83", "manifest": "477ecb61dc63741c39300826cf76cea3783225db409556a52b3474eb760d728b",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "sign-painter", "tools": ["pictures", "picture_model"]},
+        {"role": "type-designer", "tools": ["tables", "layout", "pictures"]}
+      ],
+      "computer": "Draws the mark as vectors, checks it at the smallest size and exports the kit.",
+      "first_task": "Turn a mark into a kit of SVG, PNG and PDF, with a legibility check at 12 millimetres."
+    },
+    {
+      "room": "TURNAROUND-12", "manifest": "194dc2bb4c4c7d8b0f9334d022d1dd0a5824b8b31db776fa26ecad24563022c7",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "character-artist", "tools": ["pictures", "picture_model"]},
+        {"role": "continuity-checker", "tools": ["tables", "looking"]}
+      ],
+      "computer": "Aligns four views to one height grid and compares marked features.",
+      "first_task": "Align four views on one grid and return a sheet with a list of features that differ."
+    },
+    {
+      "room": "GRAIN-02", "manifest": "960c7070470076362e58b772364bf8bbdb23f6288da74070a5050c928e89bf7c",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "retoucher", "tools": ["pictures"]},
+        {"role": "mask-checker", "tools": ["tables", "pictures"]}
+      ],
+      "computer": "Edits only inside the mask, keeps a lossless copy and counts any changed pixel outside.",
+      "first_task": "Restore one marked area and prove that zero pixels changed outside the mask."
+    },
+    {
+      "room": "NEEDLEDROP-18", "manifest": "e9687d6d4fade3fe62c5e967224c05e25aaff5b3e42221bbeb780906356f2e23",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "crate-selector", "tools": ["tables", "sound"]},
+        {"role": "transition-editor", "tools": ["sound"]}
+      ],
+      "computer": "Measures the tempo, length and entry points of cleared tracks and adds up the set.",
+      "first_task": "Measure five cleared tracks and return a cue sheet that adds up to the set's length."
+    },
+    {
+      "room": "FOURTRACK-17", "manifest": "c287613007dfcee6dd7465803c425a347a3eb0fde1b198fa250d44799e415bb5",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "arranger", "tools": ["code", "sound"]},
+        {"role": "session-producer", "tools": ["layout", "sound"]}
+      ],
+      "computer": "Makes click and guide tracks, renders the arrangement as separate stems and mixes a demo.",
+      "first_task": "Render two 30-second arrangements with four stems each and a chord sheet."
+    },
+    {
+      "room": "FLYPOST-22", "manifest": "95fb3c6ea128c3c75eed605c87f5d050dab5d4c4021c608cc05d7e09e8e90ae0",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "venue-scout", "tools": ["search"]},
+        {"role": "scene-editor", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Keeps the dated listings, finds doubles and builds the week's board.",
+      "first_task": "Turn ten dated listings into a week's board with one source for each."
+    },
+    {
+      "room": "HOTMIC-15", "manifest": "3eb01fef7be749fc9137bc2474a9aff4e86c586534e278b11d6f0884d69d7f3f",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "dialogue-writer", "tools": ["sound"]},
+        {"role": "script-editor", "tools": ["tables", "sound"]}
+      ],
+      "computer": "Measures the length of each line in the take and compares script versions.",
+      "first_task": "Time a one-minute read line by line and mark the lines that run long."
+    },
+    {
+      "room": "BEND-19", "manifest": "cf9527bec45a681857d631c5e17f59863266592fdfcd487de37fe2096392daf1",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "phrase-transcriber", "tools": ["charts", "sound"]},
+        {"role": "guitar-coach", "tools": ["sound"]}
+      ],
+      "computer": "Slows the phrase without changing its pitch, finds the notes' starts and compares takes.",
+      "first_task": "Slow an eight-second phrase to half speed and chart where each note lands against the beat."
+    },
+    {
+      "room": "CURFEW-23", "manifest": "a7c3137e8e8d4fd47325f3bf5375c80e6a89cab699dd04d81865aa2f94afd42b",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "stage-manager", "tools": ["documents", "search"]},
+        {"role": "running-order-editor", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Works back from the hard stop minute by minute and prints the show clock.",
+      "first_task": "Build a show clock for six songs that ends at the organizer's stop, with two possible cuts."
+    },
+    {
+      "room": "EARWORM-20", "manifest": "6d132503e2a2b0bf668c3844769b3443af0067784cc3b82cf75b37ff7febf82e",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": ["musicbrainz.org"],
+      "sub_agents": [
+        {"role": "audio-matcher", "tools": ["sound", "looking"]},
+        {"role": "catalog-researcher", "tools": ["tables", "search"]}
+      ],
+      "computer": "Cleans the fragment, measures tempo and pitch and looks candidates up in an open music catalogue.",
+      "first_task": "Measure a ten-second fragment and return three candidates with a catalogue record for each."
+    },
+    {
+      "room": "SPLITSHEET-24", "manifest": "360f43d1c3d1c12bf1c3535e4e4bf19d7ea604dbd81b8652989da7202779975e",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "credit-researcher", "tools": ["tables", "documents"]},
+        {"role": "document-keeper", "tools": ["documents"]}
+      ],
+      "computer": "Reads credit papers, keeps every version and makes an export without the restricted ones.",
+      "first_task": "Read four credit papers and return a table with a document behind every line."
+    },
+    {
+      "room": "DOGEAR-13", "manifest": "8358c607addd9ed30cd9ae2f8593d66c1b2c9a14b3cc9a0297280a41cedcd574",
+      "guide": "blueprint", "toolset": "base.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "development-editor", "tools": []},
+        {"role": "continuity-reader", "tools": ["code", "tables"]}
+      ],
+      "computer": "Keeps each continuation as a branch and checks that protected lines stay word for word.",
+      "first_task": "Hold two continuations as branches and show that five protected lines are unchanged in both."
+    },
+    {
+      "room": "MARGIN-14", "manifest": "841248199b44c75cd1eabf094ad4d2068e799c7e27d847fd141f220ecbe00e23",
+      "guide": "blueprint", "toolset": "base.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "reader-panel-steward", "tools": ["tables"]},
+        {"role": "character-reader", "tools": []}
+      ],
+      "computer": "Numbers the passage and keeps each reader's comments apart until the reveal.",
+      "first_task": "Anchor twelve supplied comments to line numbers and reveal them together."
+    },
+    {
+      "room": "ELSEWHERE-16", "manifest": "4b6b11f562c7bda2ad1b90665da66f5620cf4c71f45b42a8e7842190e8cfa802",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "lore-keeper", "tools": ["tables"]},
+        {"role": "cultural-designer", "tools": []},
+        {"role": "contradiction-reader", "tools": ["code", "tables"]}
+      ],
+      "computer": "Keeps the canon as linked entries and searches it for conflicts.",
+      "first_task": "Index twenty canon entries and list every entry that a new custom touches."
+    },
+    {
+      "room": "PETTY-25", "manifest": "fb3a15c4032d481d8b5d1e80c0abb258f344ed02ef37baa08ab77f56595eeaf9",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "claimants-advocate", "tools": []},
+        {"role": "respondents-advocate", "tools": []},
+        {"role": "comic-magistrate", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Gives both advocates the same cleared case, keeps the pleas apart and prints the ruling with the recorded vote.",
+      "first_task": "Write both pleas from one made-up case that names nobody and print the ruling with a supplied vote."
+    },
+    {
+      "room": "TOPLINE-30", "manifest": "01940e2c2e101264c9dcbf5730ca5f06f0858703526ff8f24edff5cf263629ac",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "survey-reader", "tools": ["documents", "search"]},
+        {"role": "data-checker", "tools": ["tables", "charts"]},
+        {"role": "headline-editor", "tools": ["layout"]}
+      ],
+      "computer": "Reads the poll's tables, recomputes the shares and margin and draws them.",
+      "first_task": "Recompute one published comparison from its table and return a card with the margin."
+    },
+    {
+      "room": "NIGHTWIRE-32", "manifest": "6f2eb675be7ba1b65cdeec11afb9a671bc1ae77cdc9a64dde737081a2b00c8e5",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "source-watcher", "tools": ["tables", "search"]},
+        {"role": "desk-editor", "tools": ["code"]}
+      ],
+      "computer": "Keeps dated editions and shows what changed between them.",
+      "first_task": "Build a timeline of eight dated items and mark what changed since the last edition."
+    },
+    {
+      "room": "FIELDNOTE-26", "manifest": "4c511ccebd971ed4d27370e34191cca0aff130b94ada1335048d61fad041669e",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "beat-researcher", "tools": ["tables", "search"]},
+        {"role": "records-reader", "tools": ["tables", "documents"]}
+      ],
+      "computer": "Keeps a copy and fingerprint of each record and links each claim to it.",
+      "first_task": "Link six claims to dated records and mark which are supported, disputed or open."
+    },
+    {
+      "room": "COUNTERFOIL-29", "manifest": "48736c81b4c9be15771a02343748f2c30fdd1a1137a4ce1128ef6e3858306f34",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "returns-reader", "tools": ["documents", "looking"]},
+        {"role": "arithmetic-checker", "tools": ["code", "tables"]}
+      ],
+      "computer": "Reads the notice, seals that reading until the editor's own is in, then compares both and recomputes the totals.",
+      "first_task": "Read one past notice, seal the reading, compare it with a person's own reading and recompute the total."
+    },
+    {
+      "room": "LOTMARK-31", "manifest": "d5cfe626d482997b778463be6ad6f16a0df70d9501d4bbb23f4d162a79c01ff1",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": ["api.fda.gov", "www.saferproducts.gov"],
+      "sub_agents": [
+        {"role": "label-reader", "tools": ["documents", "looking"]},
+        {"role": "notice-matcher", "tools": ["tables", "search"]}
+      ],
+      "computer": "Reads the printed code and compares it with the official recall lists.",
+      "first_task": "Match one batch code with an official recall list and quote the exact criterion."
+    },
+    {
+      "room": "ODDLIGHT-99", "manifest": "720a885ea205131b6c7dd8ac84f479e9ddd3c0276c4a04284eaddc2306796f31",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "observation-keeper", "tools": ["pictures", "footage", "looking"]},
+        {"role": "skeptical-scene-reconstructor", "tools": ["code", "charts", "picture_model"]}
+      ],
+      "computer": "Reads the original's own data, keeps it unchanged and tests ordinary explanations by calculation.",
+      "first_task": "Read the data of one photo and calculate where the sun or a known light would have stood."
+    },
+    {
+      "room": "KINLOOM-27", "manifest": "ad2c0343af4e5445f0e5ddbb3026ce03746cb77e3eac49b8e7e174dd3ffa734a",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "record-transcriber", "tools": ["documents", "looking"]},
+        {"role": "family-historian", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Reads old records, keeps the tree as data and draws only the branch that may be shared.",
+      "first_task": "Turn five records into a family tree with a source and a confidence for each link."
+    },
+    {
+      "room": "SIEVE-50", "manifest": "cfd4be57b9814c1a7aa61da6c1b2c0d4d77a65728774b4ff4397a518150869a2",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": ["api.crossref.org", "eutils.ncbi.nlm.nih.gov"],
+      "sub_agents": [
+        {"role": "methods-reader", "tools": ["documents", "search"]},
+        {"role": "evidence-editor", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Reads the paper's tables, recomputes the effect and looks up corrections by its number.",
+      "first_task": "Recompute the main effect of one paper and check whether a correction exists."
+    },
+    {
+      "room": "DOCKET-28", "manifest": "99c75565634ae295827d9a58df432fbba08921aaac746cb385082279da860540",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": ["caselaw.nationalarchives.gov.uk", "www.courtlistener.com"],
+      "sub_agents": [
+        {"role": "court-librarian", "tools": ["documents", "search"]},
+        {"role": "citation-checker", "tools": ["tables", "documents"]}
+      ],
+      "computer": "Searches the judgment for the exact words and records the paragraph.",
+      "first_task": "Find the exact passage for three quoted holdings and return paragraph numbers and dates."
+    },
+    {
+      "room": "SHOEBOX-36", "manifest": "2913c7f1d3ac7d6efab47bcdac61b0a510fb230785b4c44e5ff94c097fbddbe2",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "card-writer", "tools": ["documents"]},
+        {"role": "source-checker", "tools": ["tables"]}
+      ],
+      "computer": "Builds a deck file with a link from each answer to its passage.",
+      "first_task": "Turn four pages of notes into twenty cards with a page behind each, ready to import."
+    },
+    {
+      "room": "CARRY-34", "manifest": "b8594610cc93df4857153678345fa36c6a2bf7cd282efae317ed53aad84c9cd3",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "step-tutor", "tools": ["code"]},
+        {"role": "diagram-maker", "tools": ["charts"]}
+      ],
+      "computer": "Checks each worked example by program and draws it.",
+      "first_task": "Explain one idea with three checked examples and a diagram, and leave one fresh problem for the learner."
+    },
+    {
+      "room": "KEDAI-35", "manifest": "e602b4c45f72377c06e5793ed439073970a7349ebf967bfc2b1354e0294c0733",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "shopkeeper", "tools": []},
+        {"role": "language-coach", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Keeps the learner's phrasebook and prints it.",
+      "first_task": "Print a phrasebook of fifteen expressions that a learner chose, with the corrections marked."
+    },
+    {
+      "room": "PARALLAX-37", "manifest": "12154b40babc77924241264308c3b6440cdcb072542d5d79595b151cf215eab8",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "explainer", "tools": ["layout"]},
+        {"role": "skeptical-editor", "tools": ["tables"]}
+      ],
+      "computer": "Keeps the fixed facts in one table and checks each version against it.",
+      "first_task": "Write one fact sheet for two audiences and show that all six facts stand in both."
+    },
+    {
+      "room": "CROSSING-49", "manifest": "1b30726f9c87f7a28dabc6d86dd5b7f6ace6440af1273a60f85b50e5ddbcd411",
+      "guide": "blueprint", "toolset": "base.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "facilitator", "tools": []},
+        {"role": "counterargument-reader", "tools": ["tables"]}
+      ],
+      "computer": "Keeps the decision diary with its dates and first reasons unchanged.",
+      "first_task": "Set up a diary for one supplied decision with its options, first reasons and a date to look back."
+    },
+    {
+      "room": "CONTRARY-33", "manifest": "1165886f7f638e2c0f8a9910bf8ee37e7a6e86375176ed89b31e6bb1dac6a8ee",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "dissenter", "tools": []},
+        {"role": "moderator", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Draws the map of claims, assumptions and tests.",
+      "first_task": "Draw a map of one proposal with four assumptions and the test that would settle each."
+    },
+    {
+      "room": "CUTDECK-46", "manifest": "59f0faedfa1ef6bd471c40888ad482e77d54b1680a36ff7fe433635fce6a183b",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "deck-curator", "tools": ["tables"]},
+        {"role": "storyteller", "tools": ["layout", "picture_model"]}
+      ],
+      "computer": "Records the draw, checks the deck's terms and lays out the spread.",
+      "first_task": "Record one three-card draw and lay out the spread with its credits."
+    },
+    {
+      "room": "LOOPBACK-69", "manifest": "f1174fe94e8a9d11c618e69380da96d595e67dcef52197380cc9830093ef4e9a",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "reflection-facilitator", "tools": []},
+        {"role": "journal-agent", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Keeps the entries in the participant's words and charts them. What they delete stays in saved copies for up to four weeks.",
+      "first_task": "Chart two weeks of made-up entries in the participant's own words."
+    },
+    {
+      "room": "NIGHTJAR-48", "manifest": "ccc76867fdfe493c1138394acb34a6bef4d42163f3be87b0e4daede8ca5f7469",
+      "guide": "blueprint", "toolset": "base.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "motif-sorter", "tools": ["tables"]},
+        {"role": "journal-keeper", "tools": []}
+      ],
+      "computer": "Indexes motifs across entries on the computer and keeps the originals untouched.",
+      "first_task": "Index the motifs of six made-up entries with a link back to each line."
+    },
+    {
+      "room": "GLOSS-47", "manifest": "7ab271df2fd8a4e33cf367a77394bcab540c2589ebcc43998fc8592ab8afc86c",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "text-reader", "tools": ["tables", "search"]},
+        {"role": "historian", "tools": ["documents", "layout"]}
+      ],
+      "computer": "Aligns passages side by side and prints the folio with its editions.",
+      "first_task": "Align one passage in three supplied editions and print it in parallel columns."
+    },
+    {
+      "room": "COINOP-40", "manifest": "9ceca4f21cbfd52aff94841971962fe4f5569c516d17349c57b3d5b2cbcf2119",
+      "guide": "blueprint", "toolset": "workshop.v1", "personal": false, "sites": ["codeload.github.com", "deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org"],
+      "sub_agents": [
+        {"role": "asset-artist", "tools": ["pictures"]},
+        {"role": "game-maker", "tools": ["code", "tests", "browser"]}
+      ],
+      "computer": "Builds the game, checks in a real browser that it starts and keeps a build for each revision.",
+      "first_task": "Build a one-screen game and return a playtest copy with a picture of it running in a browser."
+    },
+    {
+      "room": "DICEWELL-38", "manifest": "3fe2efea5fdaa0265018b2849120596ee045f5e9be5d2f679ba0909782c0c3e8",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "referee", "tools": ["tables"]},
+        {"role": "rules-keeper", "tools": ["code", "tables"]}
+      ],
+      "computer": "Rolls from a recorded seed, applies the rules by program and keeps the referee's notes apart.",
+      "first_task": "Resolve one encounter from supplied player choices, save it and replay the same rolls from the save."
+    },
+    {
+      "room": "SCENESHOP-44", "manifest": "744d19ef0ca151f30a07f595d9f91aff42d60960d4dea7d710e301dfe8c9a336",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "scenario-writer", "tools": ["picture_model"]},
+        {"role": "encounter-editor", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Checks that every scene can be reached and prints a packet for each role.",
+      "first_task": "Check a five-scene scenario for dead ends and print two role packets."
+    },
+    {
+      "room": "CHIMERA-00", "manifest": "c13f831cce513275a5de9a94f399a39ab48e0971b7ef8b6291d0dc43e5522567",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "fictional-field-naturalist", "tools": []},
+        {"role": "creature-illustrator", "tools": ["pictures", "picture_model", "video_model"]},
+        {"role": "lore-keeper", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Keeps the lineage as data and lays out the field guide's pages.",
+      "first_task": "Lay out two pages of a field guide with a lineage chart."
+    },
+    {
+      "room": "BLINDSTAIR-42", "manifest": "fa38ffa1ae6fbaf192cd6b60f9ea55477e2770d89652e636be9ddc471d6f1f41",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "keeper-of-clues", "tools": ["code", "tables"]},
+        {"role": "witness-actors", "tools": []}
+      ],
+      "computer": "Seals the solution with a fingerprint and checks that the clues lead to it.",
+      "first_task": "Seal a solution, place eight clues and show that the seal opens to the same answer."
+    },
+    {
+      "room": "WAYBILL-39", "manifest": "8813ff5589754c793d4702e54b635f38028c67a765ec41a4323e343dd3f305de",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "route-keeper", "tools": ["code", "tables"]},
+        {"role": "storyteller", "tools": ["picture_model"]}
+      ],
+      "computer": "Runs the supplies and time by rule and replays any branch from its save.",
+      "first_task": "Run a four-stop route from supplied votes, save it and replay the other choice from the same point."
+    },
+    {
+      "room": "SIDECANON-45", "manifest": "d5f44ba030e946b6510f31eb545abe2f14455bd5af3d3e6de69973057f261001",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "world-steward", "tools": ["code"]},
+        {"role": "continuity-editor", "tools": ["code", "tables"]}
+      ],
+      "computer": "Holds both stories as branches of one start and compares them.",
+      "first_task": "Start two branches from one scene and compare two supplied histories fact by fact."
+    },
+    {
+      "room": "TOUCHLINE-41", "manifest": "b6797b8ee51ab0b89df704ed883946f4423d392ad10d3e81311eccea6305475e",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "match-narrator", "tools": []},
+        {"role": "continuity-keeper", "tools": ["code", "tables"]}
+      ],
+      "computer": "Keeps the season's state and works out selection by the stated rules.",
+      "first_task": "Run one week from a supplied choice and show how it changed the selection."
+    },
+    {
+      "room": "DRAFTLOT-71", "manifest": "057c2ca276e1198817f41a447c736f15e115b72e92fdc7dd9b8f39e27c22603a",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "rival-gm-resident", "tools": ["code", "tables"]}
+      ],
+      "computer": "Holds the rosters and cap as data, adds up both sides of a trade and keeps the snapshots that the commissioner replays.",
+      "first_task": "Negotiate one made-up trade and return both rosters, the sums and the assumptions for the commissioner to check."
+    },
+    {
+      "room": "TWENTY-43", "manifest": "e810afcbe6cf35dcba470a53198ace41edb76f2781cb0846f31dfa2a17066dee",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "fact-keeper", "tools": ["tables"]},
+        {"role": "question-caller", "tools": ["code"]}
+      ],
+      "computer": "Works out which question splits the cast best.",
+      "first_task": "Build a question tree for sixteen characters and show that each is found in five questions."
+    },
+    {
+      "room": "PINCH-52", "manifest": "bf1279349b7bf8cb8e605682c93ba2258a794756bec5b8d8b13f8b28605658ed",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "interviewer", "tools": ["layout", "sound", "looking"]}
+      ],
+      "computer": "Takes the spoken cue out of the recording and prints the recipe card.",
+      "first_task": "Turn a one-minute recording into a draft recipe card with the spoken cue, for the storyteller to approve."
+    },
+    {
+      "room": "EMBER-51", "manifest": "9ec6d38e697907456b07520635d0fc7aff5b8534e964830510ecdbb3e5f63f15",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "test-kitchen-editor", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Gives batches random codes, scales the recipe and compares the notes afterwards.",
+      "first_task": "Scale a recipe to three trials with blind codes and print a sheet for each cook."
+    },
+    {
+      "room": "COVERS-53", "manifest": "1c744e8b42fd4d86f3db780a56e710f21d33d9521522d3d4a200c2ae59f4a585",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "costing-agent", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Works out the cost of a plate for each way of selling, from the lines that the bookkeeper matched.",
+      "first_task": "Cost one dish for dine-in and delivery from supplied, matched lines and print the card."
+    },
+    {
+      "room": "SIXTOP-56", "manifest": "629a1b283e4e3905be293ca763a7885c06b2ebdb4465fa4d1a7de7284d053e3f",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "bill-reader", "tools": ["documents", "looking"]},
+        {"role": "independent-tally-clerk", "tools": ["code", "tables"]}
+      ],
+      "computer": "Reads the receipt and recalculates each share to the cent.",
+      "first_task": "Split a made-up bill for six with one disputed line, and show that the shares add up."
+    },
+    {
+      "room": "CRISPER-54", "manifest": "60aca2b0b98fb5d1aad4862c686e9b33eacd88a767a0c25e877ed2a3fa512a45",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "substitutions-resident", "tools": ["tables", "looking"]}
+      ],
+      "computer": "Keeps the pantry tally and ranks stock by age.",
+      "first_task": "Rank twelve confirmed pantry items by age and propose three substitutions with their sums."
+    },
+    {
+      "room": "DRUMHOUR-55", "manifest": "54176610ad644ec15b86fc3d8c93cabca29fc04152ee42a42e22bba0d739141d",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "records-analyst", "tools": ["tables", "documents", "charts"]}
+      ],
+      "computer": "Compares the hour logs with sales and draws the range of the estimate.",
+      "first_task": "Compare two supplied hour logs with sales and chart the range between them."
+    },
+    {
+      "room": "LASTEGG-57", "manifest": "2603cbb0ee42115dd6dbff15d9e13f64e10aa021a9b161066a08045f692d2006",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "substitutions-agent", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Keeps the notebook of trials and scales ratios.",
+      "first_task": "Scale one substitution to a small trial and print the test sheet."
+    },
+    {
+      "room": "DAYBREAK-58", "manifest": "80e33a266e320e02adba34941dbdeb181449d0c876cb0ccb53365c2cdfadd24f",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "oven-scheduler", "tools": ["code", "layout"]}
+      ],
+      "computer": "Works backward from opening to a start time for every tray.",
+      "first_task": "Schedule eight trays in two ovens back from opening time and print the shift sheet."
+    },
+    {
+      "room": "GROUNDLEVEL-68", "manifest": "936a154708ade22ddf0659e92ae2a5bf368eaa05b2760c42102148ededcbc9af",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "grant-reader", "tools": ["tables", "documents", "search"]}
+      ],
+      "computer": "Reads the offers and puts dates, waiting times and the gap in one table.",
+      "first_task": "Compare two supplied grant offers in one table with the dates and the cost gap."
+    },
+    {
+      "room": "LANDING-62", "manifest": "4916e3168eee6b3f9bccd262156109ac32f726f89c28f9683346c24a50087d2c",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "station-notice-reader", "tools": ["documents", "search"]},
+        {"role": "route-mapper", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Keeps the dated notices and draws both routes with their gaps.",
+      "first_task": "Draw two step-free routes with a time on every fact."
+    },
+    {
+      "room": "LAYOVER-59", "manifest": "14cbd12a15020da022f389b5d5a8505e7d4499ec0fefc5e90cf73936792046d7",
+      "guide": "blueprint", "toolset": "base.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "fare-scout", "tools": ["tables", "search"]},
+        {"role": "participant-representative", "tools": ["tables"]}
+      ],
+      "computer": "Checks connection times across time zones and compares the routes.",
+      "first_task": "Check two supplied routes for connection times across three time zones and compare the cost."
+    },
+    {
+      "room": "THIRDPLACE-61", "manifest": "de78222773d4ffe82d6e32f9224e86eb2f6914baf59f308a87641bbc77d87996",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "map-editor", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Keeps the list with an expiry date for each fact and prints the map card.",
+      "first_task": "Build a card of six confirmed places where each fact shows when it was checked and when it expires."
+    },
+    {
+      "room": "FALSEWALL-66", "manifest": "d7c9fe905d189835b8d1b43035f9fa4006645490093c31f7a107c3310ee24bee",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "layout-designer", "tools": ["code", "charts"]},
+        {"role": "materials-scout", "tools": ["tables", "search"]}
+      ],
+      "computer": "Draws the room to scale, measures the clearances and adds up the materials.",
+      "first_task": "Draw two layouts of one room to scale with every clearance measured."
+    },
+    {
+      "room": "RESERVE-64", "manifest": "903df7f46ec942dbd3c1e6c4952a3279ebe8f2af5562f49a7743a0cf3c7a1dcb",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "energy-log-reader", "tools": ["tables", "charts", "search"]},
+        {"role": "route-planner", "tools": ["code", "tables"]}
+      ],
+      "computer": "Works out range from the driver's own use and marks the last reachable charger.",
+      "first_task": "Work out the reach on one trip from a supplied log and mark the last safe stop."
+    },
+    {
+      "room": "FLIGHTCASE-63", "manifest": "ad6c120e6b9602fe8ab6e5b94989761e505033ffbb5ba0d3d6a53f8863e08756",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "terms-reader", "tools": ["documents", "search"]},
+        {"role": "arithmetic-checker", "tools": ["tables"]}
+      ],
+      "computer": "Reads the terms of the date in question and recalculates the fee.",
+      "first_task": "Recalculate one fee from supplied terms and measurements and draft the note."
+    },
+    {
+      "room": "CHALKMARK-65", "manifest": "1b19df8ca3db1482f4e69940df5b6a2578135cbd854672c4a5e23e99c96b1970",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "clue-writer", "tools": ["pictures"]},
+        {"role": "accessibility-editor", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Checks that the clues form one route and prints the player and host editions.",
+      "first_task": "Print an eight-stop hunt in two editions, with a step-free way for each stop."
+    },
+    {
+      "room": "CHILANGO-60", "manifest": "081bd3b26a3214508bb984b305c36f10dc4376b7dd8895095b3cc0f8baf7ad71",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "spanish-language-researcher", "tools": ["search"]},
+        {"role": "local-editor", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Keeps dated leads with hours and prices and prints the errand card.",
+      "first_task": "Turn five leads into one card with the date of each check and the question in Spanish."
+    },
+    {
+      "room": "ROUNDBELL-75", "manifest": "720fe9bedea97f83ee15b19b89742bbf9d3efe7d7a8c415481bb37800579a36a",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "session-archivist", "tools": ["tables", "footage"]}
+      ],
+      "computer": "Cuts the approved moments at their timestamps and keeps the rest out of the notebook.",
+      "first_task": "Cut three approved moments from a practice clip and index them."
+    },
+    {
+      "room": "SIGHTLINE-73", "manifest": "fdafb010956c5fa62553f7f1fffdcbe1d004d44327f2cfe8dcbbf94ee772b56c",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "venue-mapper", "tools": ["charts", "pictures"]},
+        {"role": "access-advocate", "tools": ["layout"]}
+      ],
+      "computer": "Reads the photo's data, draws the sightline and covers faces and seat details.",
+      "first_task": "Draw one sightline from supplied measurements and make a version with the private details covered."
+    },
+    {
+      "room": "PRESSBOX-74", "manifest": "a9a1693c76962c08b15a8e8d4fd0ca365dd1765fc70682e1d2283130c81f1055",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "sourcing-resident", "tools": ["tables", "search"]},
+        {"role": "beat-editor", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Draws which report rests on which and keeps every dated grade.",
+      "first_task": "Trace six reports to their first source and draw the chain."
+    },
+    {
+      "room": "BLUEICE-72", "manifest": "4f4a2f69c61cd56e859a33c566dcc545506ff14d40895c3e6d83635bc55c2b30",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "meter-analyst", "tools": ["tables", "documents", "charts"]}
+      ],
+      "computer": "Matches meter readings with tariff periods and models the moved practice.",
+      "first_task": "Match a month of readings with two tariffs and show what moving one practice changes."
+    },
+    {
+      "room": "SPLITTIME-70", "manifest": "885e935914d30af639bb22b1e92a6e896dd3f1b7f62417436755e087bfa9cd78",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "training-log-resident", "tools": ["tables", "charts"]}
+      ],
+      "computer": "Reads the watch export and compares planned with actual splits.",
+      "first_task": "Compare one supplied training log with its plan and chart the splits."
+    },
+    {
+      "room": "RIGBAY-91", "manifest": "1176a1bde467cd2814038c0b6521bd1c30ad5e91bd8e3349724750da788efa76",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "system-builder", "tools": ["tables", "search"]},
+        {"role": "compatibility-checker", "tools": ["tables", "documents"]}
+      ],
+      "computer": "Checks sizes, sockets and power against the makers' sheets by rule.",
+      "first_task": "Check one parts list for size, socket and power, with a page behind each check."
+    },
+    {
+      "room": "SWITCHYARD-76", "manifest": "8221508a87fe785f0242fb45ca578bea297829a3ca3146d599cd642eb7eb0c9e",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "recovery-reviewer", "tools": ["code", "documents"]}
+      ],
+      "computer": "Searches the logs, rebuilds the fault in a simulated rig and tries one reversible change.",
+      "first_task": "Find the first error in a supplied log, reproduce it in a script and test one fix."
+    },
+    {
+      "room": "BREADBOARD-78", "manifest": "5ecfb256b026b8add0a2bd77ac94006994d1bd1d069e97a357c83d7b1e9471ca",
+      "guide": "blueprint", "toolset": "workshop.v1", "personal": false, "sites": ["codeload.github.com", "deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org"],
+      "sub_agents": [
+        {"role": "bench-engineer", "tools": ["code", "charts", "circuits"]}
+      ],
+      "computer": "Builds the firmware, holds the simulator for the keeper's labelled traces and compares the counts.",
+      "first_task": "Review and build one supplied firmware and compare the keeper's simulator trace with the declared count."
+    },
+    {
+      "room": "CALIPER-10", "manifest": "d346c657479d8f06dde54cff50a8116cbb66861c2ddc8c4e7cf6081d6b1a8769",
+      "guide": "blueprint", "toolset": "workshop.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "cad-modeler", "tools": ["parts"]},
+        {"role": "slicer-operator", "tools": ["parts"]}
+      ],
+      "computer": "Draws the part from its measurements, cuts a fit test and prepares the print file.",
+      "first_task": "Model a cable clip from five measurements and return the part, a fit test and the print file."
+    },
+    {
+      "room": "KERF-82", "manifest": "9cb74f49edfb348e24af052a1718c4d69f04e18d0c197703bc87cb41b51d8123",
+      "guide": "blueprint", "toolset": "workshop.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "fabrication-resident", "tools": ["tables", "charts", "parts"]}
+      ],
+      "computer": "Draws the stepped test piece, prepares it for the printer and fits the results.",
+      "first_task": "Make a five-step tolerance test and work out the offset from supplied measurements."
+    },
+    {
+      "room": "DYELOT-92", "manifest": "1dc2603328748f7464110885087deb26cd76ca1282f71e54f5e85085b1763a6e",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "dye-house-planner", "tools": ["tables", "pictures"]},
+        {"role": "stock-clerk", "tools": ["tables"]}
+      ],
+      "computer": "Converts the formula to one unit, rounds to whole packs and measures swatch colours.",
+      "first_task": "Scale one formula to a batch, round to packs and compare two swatch colours."
+    },
+    {
+      "room": "THUMBPRINT-81", "manifest": "00ca2b81f5bfaf8479b40436825f59ccc9ee42826d8538ebd29bc07adcd72be9",
+      "guide": "blueprint", "toolset": "workshop.v1", "personal": false, "sites": ["codeload.github.com", "deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org"],
+      "sub_agents": [
+        {"role": "interaction-designer", "tools": ["code", "pictures", "browser"]}
+      ],
+      "computer": "Runs the screen in a real browser, changes one control and pictures both versions.",
+      "first_task": "Change one control on a supplied page and return both versions pictured at two sizes."
+    },
+    {
+      "room": "MAGPIE-77", "manifest": "9df2151c29d6ba9e7939dcfd76005df8afb9d9230a70d0e526ba8cc1557dde97",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": ["api.github.com", "codeload.github.com", "deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org"],
+      "sub_agents": [
+        {"role": "maintainer-scout", "tools": ["tables", "search"]},
+        {"role": "fixture-runner", "tools": ["code", "tests"]}
+      ],
+      "computer": "Installs each release in a clean folder and runs the same example in all of them.",
+      "first_task": "Run one example in three libraries at named releases and return what each did."
+    },
+    {
+      "room": "CASTING-80", "manifest": "cf08af164f9a794c430fd9e65c9775056f083835afec279336897b616df041d4",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "capability-librarian", "tools": ["tables"]},
+        {"role": "casting-director", "tools": ["tables", "layout"]}
+      ],
+      "computer": "Keeps the cards, scores the returned work with one rubric and dates each offer.",
+      "first_task": "Score three supplied outputs with one rubric and print the casting page."
+    },
+    {
+      "room": "PORTAGE-79", "manifest": "bdff5f7ac0c136259c8c1a78db527a3e4929c67ea027036881610d5466d0fee5",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": ["codeload.github.com", "deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org"],
+      "sub_agents": [
+        {"role": "client-author", "tools": ["code"]},
+        {"role": "compatibility-tester", "tools": ["code", "tests"]}
+      ],
+      "computer": "Writes a small client and replays one recorded answer against two versions.",
+      "first_task": "Replay one recorded answer against two versions of a client and return the matrix."
+    },
+    {
+      "room": "GRAFT-98", "manifest": "b9bab876d732a3af7f0917eeba995ad2f68642682cd7c098c059fde678737111",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "lineage-keeper", "tools": ["code", "tables"]},
+        {"role": "reviewer", "tools": ["code", "tests"]}
+      ],
+      "computer": "Pins the release by its fingerprint and checks the child's result apart from it.",
+      "first_task": "Pin one release to its source and check a supplied child result against it."
+    },
+    {
+      "room": "TIEBREAK-97", "manifest": "2a10f1fed167bd5b808e1ea5eb4f84a140cd078036a3f7a47b1b109af2a810fc",
+      "guide": "blueprint", "toolset": "base.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "dissent-recorder", "tools": ["code", "tables"]}
+      ],
+      "computer": "Changes one assumption at a time and shows where the outcome turns.",
+      "first_task": "Compare three options on supplied criteria and show which assumption changes the outcome."
+    },
+    {
+      "room": "PARVALUE-94", "manifest": "db09e65d56f9c7b37e5fc2a36bdd7be6654cae9cf4d2da4c5b6045213d5dcb08",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": ["data.sec.gov", "www.sec.gov"],
+      "sub_agents": [
+        {"role": "model-builder", "tools": ["tables", "documents", "search"]},
+        {"role": "skeptical-reviewer", "tools": ["code", "tables", "charts"]}
+      ],
+      "computer": "Reads filings, builds the model as a sheet and changes one driver at a time.",
+      "first_task": "Rebuild two valuation assumptions from one filing and return the sheet with a sensitivity table."
+    },
+    {
+      "room": "VARIANT-89", "manifest": "de81596380c650fee3c0bb0353cdb2c83c16cc34ebf992c86d50a6fef8224003",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "edition-cataloguer", "tools": ["pictures", "looking"]},
+        {"role": "comparable-sales-reader", "tools": ["tables", "search"]}
+      ],
+      "computer": "Enlarges marks for comparison and keeps the matched sales in a table.",
+      "first_task": "Compare the marks of two supplied closeups and list what stays uncertain."
+    },
+    {
+      "room": "BACKLABEL-84", "manifest": "38db35b9ac693f02f9cce8147c1a1820c319a734d4c97f3089dbcf1c67a99958",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "offer-editor", "tools": ["layout", "pictures"]},
+        {"role": "disclosure-reviewer", "tools": ["tables", "search"]}
+      ],
+      "computer": "Renders each placement and checks that the disclosure can be read.",
+      "first_task": "Lay out two placements and check the size and position of the disclosure in both."
+    },
+    {
+      "room": "BOTTLECAP-85", "manifest": "fca0adf2aa7a8cddbcbb305a93ece5c8111b4fcfcf9332e04625fede6d4e1188",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "market-scout", "tools": ["tables", "search"]},
+        {"role": "experiment-designer", "tools": ["code", "tables"]}
+      ],
+      "computer": "Groups the signals and works out how many answers a test needs.",
+      "first_task": "Group twenty supplied comments and work out the size of one demand test."
+    },
+    {
+      "room": "CURBSIDE-88", "manifest": "3a05ee09e937c50d05ba94f2ecad0b2fe06f559e93a282243b6822d7c5da8c0f",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "salvage-grader", "tools": ["pictures", "looking"]},
+        {"role": "resale-accountant", "tools": ["tables", "search"]}
+      ],
+      "computer": "Keeps the photos with their dates and works out what is left after fees and time.",
+      "first_task": "Work out the return on one repair from supplied prices, fees and hours."
+    },
+    {
+      "room": "PARCEL-90", "manifest": "d165dd7a491e40d6a0818c03438643ba60be12658d3de95f25973c07b8578dae",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "gift-scout", "tools": ["layout", "search", "picture_model"]},
+        {"role": "local-maker-liaison", "tools": ["tables"]}
+      ],
+      "computer": "Checks each option against the deadline and lays out the card.",
+      "first_task": "Compare three supplied options with a deadline on one card for the giver to choose from."
+    },
+    {
+      "room": "ODDWEEK-95", "manifest": "98e978417898a072cd89d641fd9f6ac40bf0eb7fd2e712513f50be88dc0c5117",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "calendar-keeper", "tools": ["code", "tables", "charts"]}
+      ],
+      "computer": "Places every payment on the calendar and compares both schedules day by day.",
+      "first_task": "Compare two pay dates over eight made-up weeks and mark the lowest day in each."
+    },
+    {
+      "room": "NAMEPLATE-87", "manifest": "b7fe2b16faa8b1c0368845ef2ce24993d42f4ed86e1278773fa50d3ac3417079",
+      "guide": "blueprint", "toolset": "base.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "naming-editor", "tools": ["code", "tables", "search"]}
+      ],
+      "computer": "Compares how names sound and are spelled and counts the panel's mistakes.",
+      "first_task": "Test ten names for likely misspellings and rank them with a made-up panel's answers."
+    },
+    {
+      "room": "BAROMETER-96", "manifest": "8d67c71f62b76e1ca7bc21dcf4996bab42584ad82e96a77febf047627e6153b8",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": ["fred.stlouisfed.org"],
+      "sub_agents": [
+        {"role": "market-historian", "tools": ["tables", "search"]},
+        {"role": "forecast-scorer", "tools": ["code", "tables", "charts"]}
+      ],
+      "computer": "Seals each forecast with its time, fetches the outcome and scores it by the stated rule.",
+      "first_task": "Score twenty made-up forecasts with one rule and draw the calibration chart."
+    },
+    {
+      "room": "SHELFTEST-93", "manifest": "a7f101fb8638103f641f32230431968138b0b8546de665c85f90e3b32003ffdf",
+      "guide": "blueprint", "toolset": "media.v1", "personal": true, "sites": [],
+      "sub_agents": [
+        {"role": "product-librarian", "tools": ["tables", "documents", "search"]}
+      ],
+      "computer": "Converts size charts to one unit and compares them with the reported fit.",
+      "first_task": "Compare two size charts in one unit and mark where the same label means different sizes."
+    },
+    {
+      "room": "SNAGLIST-86", "manifest": "3db66ae00baf37f7688d8fe5f1b445d25f7f10e1fec5bb7e036c78b472d05722",
+      "guide": "blueprint", "toolset": "media.v1", "personal": false, "sites": [],
+      "sub_agents": [
+        {"role": "scope-reader", "tools": ["documents"]},
+        {"role": "homeowners-clerk", "tools": ["tables"]}
+      ],
+      "computer": "Reads the bids into the same lines and units and marks what is missing.",
+      "first_task": "Compare three supplied bids line by line and draft one list of questions for all."
+    }
+  ]
+}

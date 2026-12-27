@@ -32,6 +32,8 @@ jobs:
       - run: node --test backrooms/tool-profiles.test.mjs
       - run: node backrooms/toolsets/check.mjs
       - run: node --test backrooms/toolsets/check.test.mjs
+      - run: node backrooms/abilities/check.mjs
+      - run: node --test backrooms/abilities/check.test.mjs
 
   toolset-images:
     runs-on: ubuntu-latest
