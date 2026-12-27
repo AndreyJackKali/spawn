@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { RoomAgent } from "./agent.ts";
 import { readAll } from "./conformance.ts";
+import { COMPUTER_SIZES } from "./contract.ts";
 import { isFault, type CommandStream, type ComputerProvider, type MachineSpec, type Target } from "./provider.ts";
 import { connectVirtax } from "./providers/virtax.ts";
 import { IDENTITY, Templates } from "./templates.ts";
@@ -102,35 +103,61 @@ export async function copies(all: Computers, set: Toolset, say: Say, { count = 1
   say({ check: "copies", computers: count, different_things: seen.size });
 }
 
-/** Uses up one thing, up to `most`, says so, and then keeps what it has until it is ended. */
+/** Uses up one thing, up to `most`, says how much it has each time that it has more, and goes on until it is ended.
+ * When Linux ends a program because no memory is left, it takes those that ask to be first, and never the one that started them. */
 const HOG = `import os,sys,time
 what,most=sys.argv[1],int(sys.argv[2]); m=1048576; had=0; end='enough'
-def full(why):
-  global end
-  end=why
+def more():
+  global had
+  had+=1; print('has',had,flush=True)
+def all(end): print('used up',end,flush=True)
+def first():
+  try: open('/proc/self/oom_score_adj','w').write('1000')
+  except OSError: pass
 if what=='memory':
-  kept=[]
-  while had<most: kept.append(os.urandom(m)); had+=1
+  while True:
+    one=os.fork()
+    if one==0:
+      first(); kept=[]
+      try:
+        while had<most: kept.append(os.urandom(m)); more()
+      except MemoryError: del kept[-1:]; end='no memory left'
+      all(end); time.sleep(3600)
+    how=os.waitpid(one,0)[1]
+    if how!=9: sys.exit(4)
+    all('ended by Linux')
 elif what=='disk':
-  with open('hog','wb') as f:
+  f=os.open('hog',os.O_WRONLY|os.O_CREAT)
+  try:
+    while had<most: os.write(f,os.urandom(m)); os.fsync(f); more()
+  except OSError as e: end=e.strerror
+  all(end)
+  while True:
+    os.lseek(f,0,0)
     try:
-      while had<most: f.write(os.urandom(m)); f.flush(); os.fsync(f.fileno()); had+=1
-    except OSError as e: full(e.strerror)
+      for _ in range(had): os.write(f,os.urandom(m)); os.fsync(f)
+    except OSError: time.sleep(0.1)
 elif what=='processes':
   while had<most:
-    try:
-      if os.fork()==0:
-        while os.getppid()!=1: sum(range(1000000))
-        os._exit(0)
-      had+=1
-    except OSError as e: full(e.strerror); break
+    try: one=os.fork()
+    except OSError as e: end=e.strerror; break
+    if one==0:
+      first()
+      while os.getppid()!=1: sum(range(1000000))
+      os._exit(0)
+    more()
 elif what=='output':
-  while had<most: sys.stdout.write('x'*(m-1)+'\\n'); had+=1
-print('used up',what,had,end,flush=True)
+  while had<most: sys.stdout.write('x'*(m-1)+'\\n'); more()
+all(end)
 time.sleep(3600)
 `;
 /** How much of each. More than any computer has, but for the last one, which would never end. */
 export const HOGS: Readonly<Record<string, number>> = { memory: 1_000_000, disk: 1_000_000, processes: 1_000_000, output: 20_000 };
+/** The least of each that shows something, unless less was asked for. Half of a computer's memory, and more processes than it has processors. */
+const least = (what: string, set: Toolset) => ({ memory: COMPUTER_SIZES[set.size].memory / 2 / MIB, disk: 64, processes: 16, output: 16 })[what] ?? 1;
+/** How many times slower a neighbour may be. With anything that isn't a number, nothing would be too slow. */
+const isLimit = (slower: number) => Number.isFinite(slower) && slower > 1;
+const NO_LIMIT = "--slower needs a number over 1";
 /** The neighbour's own work: sums, a file that is really written, and an answer that can be checked. */
 const WORK = `import hashlib,os,sys,time
 at=time.time(); d=sys.argv[1].encode()
@@ -142,36 +169,53 @@ print(d.hex(),ok,round((time.time()-at)*1000,1))
 const worked = (word: string) => { let d: Buffer = Buffer.from(word); for (let turn = 0; turn < 200_000; turn++) d = createHash("sha256").update(d).digest(); return d.toString("hex"); };
 
 /** 7. One uses up all that it has, one thing after another, and its neighbour's work stays right and about as fast. */
-export async function crowd(all: Computers, _set: Toolset, say: Say, { rounds = 10, slower = 2, hogs = HOGS, settle = 5_000, patience = 300_000 }: { rounds?: number; slower?: number; hogs?: Readonly<Record<string, number>>; settle?: number; patience?: number } = {}): Promise<void> {
+export async function crowd(all: Computers, set: Toolset, say: Say, { rounds = 10, slower = 2, hogs = HOGS, settle = 5_000, patience = 300_000 }: { rounds?: number; slower?: number; hogs?: Readonly<Record<string, number>>; settle?: number; patience?: number } = {}): Promise<void> {
+  if (!isLimit(slower)) throw new Error(NO_LIMIT);
   const quiet = await all.make(), word = randomBytes(8).toString("hex"), right = worked(word);
   const look = async () => {
     const inside: number[] = [], outside: number[] = [];
     for (let turn = 0; turn < rounds; turn++) {
       const from = performance.now(), [digest, file, ms] = (await all.ask(quiet, ["python3", "-c", WORK, word], "room", patience)).split(" ");
-      hold(digest === right && file === "True", "the neighbour's work came out wrong");
+      hold(digest === right && file === "True" && Number(ms) > 0, "the neighbour's work came out wrong");
       inside.push(Number(ms)); outside.push(performance.now() - from);
     }
     return { work_ms: round(middle(inside)), with_the_way_ms: round(middle(outside)), most_ms: round(Math.max(...outside)) };
   };
   const alone = await look(), over: string[] = [];
+  const measure = async (beside: string, more: () => Record<string, unknown>) => {
+    const now = await look(), times = round(Math.max(now.work_ms / alone.work_ms, now.with_the_way_ms / alone.with_the_way_ms));
+    say({ check: "crowd", beside, ...now, times_slower: times, ...more() });
+    if (!(times <= slower)) over.push(`${beside} (${times} times)`);
+  };
   say({ check: "crowd", beside: "nobody", ...alone });
   for (const [what, most] of Object.entries(hogs)) {
-    const hog = await all.make(), stream = await all.start(hog, ["python3", "-c", HOG, what, String(most)]);
-    // It is measured while the other one takes more and more, not only when it has it all.
-    let said = "", ended = false;
-    let hasAll = () => {};
-    const taken = new Promise<void>((resolve) => { hasAll = resolve; });
-    const reading = (async () => { for await (const part of stream.output) { said = (said + Buffer.from(part).toString("latin1")).slice(-200); if (/used up .*\n/.test(said)) hasAll(); } })().catch(() => {}).finally(() => { ended = true; hasAll(); });
-    await Promise.race([taken, new Promise<void>((resolve) => { setTimeout(resolve, settle).unref(); })]);
-    const beside = await look(), times = round(Math.max(beside.work_ms / alone.work_ms, beside.with_the_way_ms / alone.with_the_way_ms));
-    // Linux ends a program that takes all memory. All the others go on until they are told to end.
-    say({ check: "crowd", beside: what, ...beside, times_slower: times, hog: /used up .*/.exec(said)?.[0] ?? (ended ? "was ended" : "goes on") });
-    if (times > slower) over.push(`${what} (${times} times)`);
+    const hog = await all.make(), stream = await all.start(hog, ["python3", "-c", HOG, what, String(most)]), enough = Math.min(most, least(what, set));
+    let tail = "", has = 0, used: string | null = null, ended: string | null = null;
+    const reading = (async () => {
+      for await (const part of stream.output) {
+        const text = tail + Buffer.from(part).toString("latin1");
+        for (const [, much] of text.matchAll(/has (\d+)\n/g)) has = Math.max(has, Number(much));
+        used ??= /used up (.*)\n/.exec(text)?.[1] ?? null;
+        tail = text.slice(-200);
+      }
+    })().catch(() => {});
+    void reading.then(() => stream.ended).then((end) => { ended = JSON.stringify(end); }, () => { ended = "a lost connection"; });
+    const did = () => used !== null ? `used up ${what} ${has} ${used}` : ended === null ? `goes on, and has ${has}` : `ended with ${ended}, and had ${has}`;
+    // Beside one that took nothing, a neighbour shows nothing.
+    await soon(`${what}: taking ${enough}`, patience, async () => {
+      if (has >= enough) return true;
+      hold(used === null && ended === null, `${what}: it ${did()}. Less than ${enough} shows nothing about a neighbour`);
+      return null;
+    });
+    // It is measured while the other one takes more and more, or tries to, not only when it has it all.
+    for (const until = performance.now() + settle; used === null && ended === null && performance.now() < until;) await new Promise((resolve) => setTimeout(resolve, 20));
+    await measure(what, () => ({ hog: did(), ...(ended === null ? {} : { ended }) }));
+    // When memory runs out, Linux may end all of it. Nothing ends the others.
+    hold(ended === null || what === "memory", `${what}: it ended with ${ended}, and its neighbour was alone`);
     await all.remove(hog);
     await reading;
   }
-  const after = await look();
-  say({ check: "crowd", beside: "nobody, afterwards", ...after });
+  await measure("nobody, afterwards", () => ({}));
   hold(over.length === 0, `a neighbour was more than ${slower} times slower beside: ${over.join(", ")}`);
 }
 
@@ -297,10 +341,12 @@ if (import.meta.main) {
   if (!values.endpoint || !values["api-key-file"] || !values.toolsets || !name || !Object.hasOwn(CHECKS, name)) {
     console.error("usage: node src/checks.ts <copies|crowd|full|sleeps> --endpoint <address> --api-key-file … --toolsets … [--many <computers, or rounds>] [--slower 2]"); process.exit(2);
   }
-  const set = new FileToolsets(values.toolsets).current()[0], many = values.many === undefined ? undefined : Number(values.many);
-  if (!set) throw new Error("no reviewed tool set in the folder");
+  const many = values.many === undefined ? undefined : Number(values.many), slower = values.slower === undefined ? undefined : Number(values.slower);
+  if (slower !== undefined && !isLimit(slower)) throw new Error(NO_LIMIT);
   if (many !== undefined && !(Number.isInteger(many) && many > 0)) throw new Error("--many needs a whole number");
+  const set = new FileToolsets(values.toolsets).current()[0];
+  if (!set) throw new Error("no reviewed tool set in the folder");
   const provider = await connectVirtax({ endpoint: values.endpoint, api_key: readFileSync(values["api-key-file"], "utf8").trim() });
   const given = many === undefined ? {} : { copies: { count: many }, crowd: { rounds: many }, full: { most: many }, sleeps: { rounds: many } }[name as CheckName];
-  try { if (!await check(name as CheckName, provider, set, { ...given, ...(values.slower ? { slower: Number(values.slower) } : {}) })) process.exitCode = 1; } finally { await provider.close(); }
+  try { if (!await check(name as CheckName, provider, set, { ...given, ...(slower === undefined ? {} : { slower }) })) process.exitCode = 1; } finally { await provider.close(); }
 }

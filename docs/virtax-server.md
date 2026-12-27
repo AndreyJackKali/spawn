@@ -202,7 +202,7 @@ $C sleeps $A | tee sleeps.jsonl                  # 1,000 times. The line after 5
 | --- | --- | --- |
 | `copies` | Makes 100 computers from one template, one after another, and reads who each is | Two with the same machine id, SSH key or random numbers, or one that was open before it had its own |
 | `full` | Makes computers that count, until none fits | One that is half made, a count that stopped, or no room though one went. **It ends sooner when the disk is 65% full**, and says how many were awake then. That is this server's limit, and it needs more disk or a smaller number |
-| `crowd` | Lets one computer use up its memory, disk, processors and output, one after another, while its neighbour works | A neighbour whose work is wrong, or takes more than twice as long. `--slower` sets another limit |
+| `crowd` | Lets one computer use up its memory, disk, processors and output, one after another, while its neighbour works | A neighbour whose work is wrong, or takes more than twice as long, also once the other one is gone. `--slower` sets another limit, a number over 1. It fails too when the greedy one took too little or stopped early, because then it shows nothing |
 | `sleeps` | Sleeps and wakes, and tells a program something new each time | A file or a byte of memory that isn't as it was, or a program that started anew |
 
 **One that fails keeps strangers off this server.** The other checks need the host, a second server or somebody who pulls the plug: 1 through the gateway, 3 to 6, and 10.

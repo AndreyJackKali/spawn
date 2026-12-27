@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
@@ -112,12 +112,67 @@ test("crowd: a neighbour works on, right and as fast, whatever another one uses 
   const one = { rounds: 1, hogs: { memory: 1 }, settle: 0 };
   await fails("crowd", says(/True/, "False"), one, /work came out wrong/);
   await fails("crowd", says(/^./, "x"), one, /work came out wrong/);
+  await fails("crowd", says(/[\d.]+\n$/, "soon\n"), one, /work came out wrong/);
   // It can be slow inside while the way there and back hides it.
   await fails("crowd", says(/[\d.]+\n$/, "99999\n"), { ...one, slower: 30 }, /more than 30 times slower beside: memory \(/);
   await fails("crowd", beside((stream) => ({ ...stream, ended: Promise.resolve({ code: 1 }) })), one, /a command ended with \{"code":1\}/);
   const held = beside((stream) => stream), begin = held.startCommand.bind(held);
-  held.startCommand = async (target, command) => { const stream = await begin(target, command); if ((await held.list()).length > 1) for (const each of await held.list()) held.signal(each.computer_id, "SIGSTOP"); return stream; };
+  held.startCommand = async (target, command) => { const stream = await begin(target, command); if (command.words[2]?.includes("200000") && (await held.list()).length > 1) for (const each of await held.list()) held.signal(each.computer_id, "SIGSTOP"); return stream; };
   await fails("crowd", held, { ...one, patience: 3_000 }, /a command took more than 3000 ms/);
+});
+
+test("crowd: it passes only beside one that really used something up", { skip }, async (t) => {
+  /** The greedy program, with a change to it. */
+  const greedy = (change: (program: string) => string) => {
+    const desk = new Desk(t), start = desk.startCommand.bind(desk);
+    desk.startCommand = (one, command) => start(one, command.words[2]?.includes("used up") ? { ...command, words: ["python3", "-c", change(command.words[2]), ...command.words.slice(3)] } : command);
+    return desk;
+  };
+  const one = { rounds: 1, slower: 1_000, settle: 0 }, MANY = 1_000_000;
+  for (const what of ["memory", "disk", "processes", "output"]) {
+    await fails("crowd", greedy(() => "raise SystemExit(3)"), { ...one, hogs: { [what]: 1 } }, new RegExp(`^${what}: it ended with \\{"code":3\\}, and had 0\\. Less than 1 shows nothing`));
+    // It took enough, and was gone before its neighbour was measured.
+    const gone = greedy(() => "print('has 2000', flush=True); raise SystemExit(3)"), hogs = { [what]: MANY };
+    if (what === "memory") assert.equal((await run("crowd", gone, { ...one, settle: 60_000, hogs })).passed, true);
+    else await fails("crowd", gone, { ...one, settle: 60_000, hogs }, new RegExp(`^${what}: it ended with \\{"code":3\\}, and its neighbour was alone$`));
+  }
+  await fails("crowd", greedy(() => "import time; time.sleep(60)"), { ...one, patience: 2_000, hogs: { output: 1 } }, /^output: taking 1 took more than 2000 ms$/);
+
+  // A real limit, on how large a file may be. It goes on when the disk is full.
+  const disk = (most: number) => greedy((program) => `import resource; resource.setrlimit(resource.RLIMIT_FSIZE,(${most}<<20,${most}<<20))\n${program}`);
+  const enough = await run("crowd", disk(66), { ...one, settle: 60_000, hogs: { disk: MANY } });
+  assert.ok(enough.passed, enough.failed);
+  assert.equal(enough.lines[2]!["hog"], "used up disk 66 File too large");
+  await fails("crowd", disk(3), { ...one, hogs: { disk: MANY } }, /^disk: it used up disk 3 File too large\. Less than 64 shows/);
+  // Linux ends the one that takes the memory, and it starts again. The neighbour is measured once that happened.
+  const memory = (most: number) => greedy((program) => program.replace("kept.append(os.urandom(m)); more()", `more(); had==1050 and time.sleep(3); had==${most} and os.kill(os.getpid(),9)`));
+  const again = await run("crowd", memory(1_100), { ...one, settle: 60_000, hogs: { memory: MANY } });
+  assert.ok(again.passed, again.failed);
+  assert.equal(again.lines[2]!["hog"], "used up memory 1100 ended by Linux");
+  await fails("crowd", memory(1_000), { ...one, hogs: { memory: MANY } }, /^memory: it used up memory 1000 ended by Linux\. Less than 1024 shows/);
+  // Or it is told that there is no more, and keeps what it has.
+  const none = await run("crowd", greedy((program) => program.replace("kept.append(os.urandom(m)); more()", "more(); had==1100 and (_ for _ in ()).throw(MemoryError)")), { ...one, settle: 60_000, hogs: { memory: MANY } });
+  assert.equal(none.lines[2]!["hog"], "used up memory 1100 no memory left");
+});
+
+test("crowd: too slow is a number over 1, and counts afterwards too", { skip }, async (t) => {
+  for (const slower of [NaN, Infinity, 1, 0, -2]) {
+    const { failed, lines } = await run("crowd", new Desk(t), { slower });
+    assert.deepEqual([failed, lines.length], ["--slower needs a number over 1", 2]);
+  }
+  for (const slower of ["abc", "", "1"]) {
+    const said = spawnSync(process.execPath, ["src/checks.ts", "crowd", "--endpoint", "https://127.0.0.1:1", "--api-key-file", "/dev/null", "--toolsets", "/dev/null", "--slower", slower], { cwd: join(import.meta.dirname, ".."), encoding: "utf8" });
+    assert.notEqual(said.status, 0);
+    assert.match(said.stderr, /--slower needs a number over 1/);
+  }
+  const desk = new Desk(t), start = desk.startCommand.bind(desk); let beside = false;
+  desk.startCommand = async (one, command) => {
+    const stream = await start(one, command);
+    if ((await desk.list()).length > 1) beside = true;
+    else if (beside) return { ...stream, output: (async function* () { await new Promise((resolve) => setTimeout(resolve, 3_000)); yield* stream.output; })() };
+    return stream;
+  };
+  await fails("crowd", desk, { rounds: 1, slower: 5, hogs: { output: 1 }, settle: 0 }, /slower beside: nobody, afterwards \([\d.]+ times\)$/);
 });
 
 test("full: it refuses cleanly, the others go on, and one fits when one goes", { skip }, async (t) => {
