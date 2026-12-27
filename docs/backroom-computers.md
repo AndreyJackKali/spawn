@@ -101,9 +101,10 @@ One row per room, in the same database as the room:
   "room_id": "room_…",
   "computer_id": "cmp_…",        // never reused
   "generation": 3,               // goes up whenever the machine is replaced
-  "wanted": "awake",             // awake | asleep | off | removed
+  "wanted": "awake",             // awake | asleep | off | stored | removed
   "seen": "awake",               // see the states below
-  "seen_at": "2027-01-04T18:20:11Z",
+  "seen_at": "2027-01-04T18:20:11.000Z",
+  "last_known": null,            // while unknown: the state before, and its time
   "toolset": { "id": "base", "version": 4, "digest": "sha256:…" },
   "size": "small",
   "server": "srv_…",             // null until one is chosen
@@ -133,6 +134,23 @@ One row per room, in the same database as the room:
 | `removed` | Taken away by the owner | Nothing |
 
 virtax's `paused` is not used, because it keeps the memory of the server **[V]**.
+
+These are all the changes there are. The code refuses any other:
+
+| From | To |
+| --- | --- |
+| `none` | `preparing`, `waiting`, `removed` |
+| `preparing` | `awake`, `waiting`, `failed`, `off`, `unknown`, `removed` |
+| `awake` | `preparing`, `asleep`, `off`, `unknown`, `removed` |
+| `asleep` | `preparing`, `off`, `stored`, `waiting`, `unknown`, `removed` |
+| `off` | `preparing`, `stored`, `waiting`, `unknown`, `removed` |
+| `stored` | `preparing`, `waiting`, `removed` |
+| `waiting` | `preparing`, `none`, `asleep`, `off`, `stored`, `unknown`, `removed` |
+| `failed` | `preparing`, `off`, `stored`, `unknown`, `removed` |
+| `unknown` | `none`, `preparing`, `awake`, `asleep`, `off`, `stored`, `waiting`, `failed`, `removed` |
+| `removed` | Nothing. It is the end |
+
+SPAWN looks at a computer from time to time, so it can miss a state in between. It then records the change as if the state had been `unknown` for a moment.
 
 ### Operations
 
@@ -173,7 +191,7 @@ Each request is signed by SPAWN over the method, path, body digest, time, a one-
 
 ### Refusals
 
-`COMPUTERS_OFF`, `COMPUTER_NOT_ALLOWED`, `COMPUTER_ROOM_OFF`, `COMPUTER_WAKING`, `COMPUTER_NO_SPACE`, `COMPUTER_LIMIT_REACHED`, `COMPUTER_UNREACHABLE`, `COMPUTER_GENERATION_STALE`, `COMPUTER_OPERATION_REUSED`, `COMPUTER_COMMAND_UNKNOWN`, `COMPUTER_FILE_TOO_LARGE`, `COMPUTER_PATH_REFUSED`, `COMPUTER_TOOLSET_RETIRED`, `COMPUTER_SAVE_FAILED`.
+`COMPUTERS_OFF`, `COMPUTER_NOT_ALLOWED`, `COMPUTER_ROOM_OFF`, `COMPUTER_WAKING`, `COMPUTER_NO_SPACE`, `COMPUTER_LIMIT_REACHED`, `COMPUTER_UNREACHABLE`, `COMPUTER_GENERATION_STALE`, `COMPUTER_OPERATION_REUSED`, `COMPUTER_REMOVED`, `COMPUTER_COMMAND_UNKNOWN`, `COMPUTER_FILE_UNKNOWN`, `COMPUTER_FILE_CHANGED`, `COMPUTER_FILE_TOO_LARGE`, `COMPUTER_PATH_REFUSED`, `COMPUTER_TOOLSET_RETIRED`, `COMPUTER_SAVE_FAILED`, `COMPUTER_REQUEST_INVALID`, `COMPUTER_REQUEST_UNSIGNED`.
 
 Each says in plain words whether trying again can help.
 
