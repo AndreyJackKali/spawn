@@ -312,6 +312,17 @@ function isLoopbackRedirect(uri) {
   }
 }
 
+// RFC 9110 section 5.6.3: optional whitespace is SP / HTAB only.
+// String.trim() also strips VT, FF and NBSP, so a cache header padded
+// with those bytes was read as a plain directive, a zero age, or a named
+// Vary field, while a conforming parser sees a malformed value. Strip
+// only the whitespace HTTP allows in the cache-header readers below; a
+// value still carrying the other bytes then fails their token and
+// delta-seconds checks instead of being padded into validity.
+function trimOws(value) {
+  return value.replace(/^[ \t]+|[ \t]+$/g, "");
+}
+
 // Vary: * (RFC 9111 §4.1) means the selected representation depends on
 // request aspects beyond any listed field, so a cache must not reuse it
 // for a later request without successful validation. This cache keeps no
@@ -327,7 +338,7 @@ function isLoopbackRedirect(uri) {
 function varyForbidsReuse(vary) {
   if (vary === null) return false;
   for (const member of vary.split(",")) {
-    const name = member.trim();
+    const name = trimOws(member);
     if (!name) continue;
     if (name === "*") return true;
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) return true;
@@ -352,6 +363,13 @@ function parseMaxAge(cacheControl) {
       continue;
     }
     if (character === '"') inQuotes = !inQuotes;
+    // Non-OWS whitespace outside a quoted-string (VT, FF, NBSP, ...) is
+    // not directive padding a conforming parser strips: the list is
+    // malformed, so nothing is cached. Simply ignoring such a directive
+    // would also drop a padded no-store/no-cache and fall back to the
+    // default lifetime, so refuse the whole list like an unterminated
+    // quote below. Inside a quoted-string it is ordinary value bytes.
+    if (!inQuotes && /[^\S \t]/.test(character)) return 0;
     if (character === "," && !inQuotes) {
       directives.push(current);
       current = "";
@@ -363,10 +381,10 @@ function parseMaxAge(cacheControl) {
   directives.push(current);
   let maxAge = null;
   for (const directive of directives) {
-    const trimmed = directive.trim();
+    const trimmed = trimOws(directive);
     if (!trimmed) continue;
     const eq = trimmed.indexOf("=");
-    const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim().toLowerCase();
+    const name = trimOws(eq === -1 ? trimmed : trimmed.slice(0, eq)).toLowerCase();
     // no-cache (RFC 9111 §5.2.2.4) forbids reusing the stored response
     // without successful validation; this cache keeps no validator, so
     // the only compliant reuse is none — refetch, like no-store, even
@@ -399,7 +417,7 @@ function parseMaxAge(cacheControl) {
 // age unknown, so nothing is cached rather than assuming zero.
 function parseAgeMs(age) {
   if (age === null) return 0;
-  const value = age.trim();
+  const value = trimOws(age);
   if (!/^\d+$/.test(value)) return Infinity;
   return Number(value) * 1000;
 }
@@ -772,7 +790,7 @@ export function createClaudeOAuth(config = {}) {
     let exactLifetime = ageHeader !== null;
     if (expiresHeader !== null) {
       exactLifetime = true;
-      const expiresValue = expiresHeader.trim();
+      const expiresValue = trimOws(expiresHeader);
       const expiresAt = Date.parse(expiresValue);
       remaining =
         Number.isFinite(expiresAt) && new Date(expiresAt).toUTCString() === expiresValue

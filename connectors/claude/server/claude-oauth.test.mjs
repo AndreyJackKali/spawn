@@ -885,6 +885,45 @@ test("the cache honours an Expires lifetime when no max-age is sent", async () =
   );
 });
 
+test("non-HTTP whitespace does not pad cache headers into validity", async () => {
+  // RFC 9110 section 5.6.3: optional whitespace is SP / HTAB only.
+  // String.trim() also strips VT, FF and NBSP, so a Cache-Control, Age or
+  // Vary value padded with those bytes was read as a plain directive, a
+  // zero age, or a named Vary field, while a conforming parser sees a
+  // malformed value: the metadata (redirect_uris included) then stayed
+  // cached for a lifetime, or reused past a Vary, that was never granted
+  // in valid form. Such padding is malformed here, like a malformed
+  // delta-seconds above, so nothing is cached.
+  const resolveTwice = async (headers) => {
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(hostedDoc()), {
+        headers: { "content-type": "application/json", ...headers },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => 0 });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  for (const headers of [
+    { "cache-control": "\vmax-age=86400" },
+    { "cache-control": "max-age=\u00a086400" },
+    { "cache-control": "max-age=86400\f" },
+    { "cache-control": "max-age=86400, \vno-store" },
+    { "cache-control": "max-age=600", age: "\v0" },
+    { "cache-control": "max-age=600", vary: "\vAccept" },
+  ]) {
+    assert.equal(await resolveTwice(headers), 2, JSON.stringify(headers));
+  }
+  // SP/HTAB padding is the optional whitespace HTTP actually allows.
+  assert.equal(
+    await resolveTwice({ "cache-control": "max-age=600", age: " 0 ", vary: "\tAccept" }),
+    1,
+  );
+});
+
 test("concurrent resolutions share one in-flight metadata fetch", async () => {
   // The authorize and token endpoints are reachable without a session, and
   // resolving a CIMD client_id fetches claude.ai. Without single-flight, a
