@@ -673,6 +673,17 @@ test("a computer that can't be saved as it is stays, and says so, until it can",
   assert.equal(host.machines.get(id).generation, 1);
 });
 
+test("a store never waits for a command, and a room that is off stops it", (t) => {
+  for (const [on, wanted] of [[true, "awake"], [false, "off"]]) {
+    const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+    bench.store.ask("room_1", "store", { act: "store" }, 1); const [store] = bench.store.take();
+    if (!on) bench.store.setPower("room_1", false, 2);
+    hears(bench, host, store, { seen: "awake", commands_running: 1, changed_at: new Date(bench.ms).toISOString(), operation: { op_id: store.operation.op_id, state: "refused", problem: noCopy } });
+    assert.deepEqual([bench.store.get("room_1").wanted, bench.store.get("room_1").problem?.code], [wanted, "COMPUTER_SAVE_FAILED"]);
+    if (!on) { settle(bench, host); assert.equal(bench.store.get("room_1").seen, "off"); }
+  }
+});
+
 test("a copy whose answer was lost still counts after a reset, and not after a restore", (t) => {
   for (const act of [{ act: "reset" }, { act: "restore", saved_copy: { id: "sav_" + "7".repeat(20), digest: sha("7"), taken_at: new Date(START).toISOString() }, without_saving: true }]) {
     const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); bench.ms += MINUTE;

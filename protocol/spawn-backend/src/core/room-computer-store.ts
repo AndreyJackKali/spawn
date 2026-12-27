@@ -528,9 +528,9 @@ export class RoomComputerStore {
       // There was no space, and nothing of it is there. Any server may take it now.
       const free = to === "waiting" && !row.filled && row.workspace.from !== "keep" && this.openCount(row.computer_id) === 0;
       record.problem = report.problem ?? (record.problem?.code === "COMPUTER_SAVE_FAILED" && isDirty(row) ? record.problem : null);
-      // It can't be saved as it is, so it isn't put away. Once it is awake again there is another chance.
+      // It can't be saved as it is, or a command would only change it again, so it isn't put away. Once it is awake and idle there is another chance.
       const refused = report.operation?.state === "refused" && report.operation.problem?.code === "COMPUTER_SAVE_FAILED";
-      if (refused && record.wanted === "stored" && !gone && !canSave(row)) {
+      if (refused && record.wanted === "stored" && !gone && (!canSave(row) || report.commands_running > 0)) {
         record.wanted = report.seen === "asleep" && row.powered ? "asleep" : report.seen === "awake" && row.powered ? "awake" : "off";
         record.problem = new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem();
       }
