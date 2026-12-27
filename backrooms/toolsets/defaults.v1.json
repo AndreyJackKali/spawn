@@ -1,0 +1,4 @@
+{
+  "schema": "spawn.toolset-defaults.v1",
+  "by_kind": { "art": "base", "coding": "base", "live_avatar": "base", "research": "base", "video": "base" }
+}

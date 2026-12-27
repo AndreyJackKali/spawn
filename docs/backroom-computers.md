@@ -287,20 +287,23 @@ Machines and disks made earlier from a removed point keep what they share with i
 
 ## Tool sets
 
-A tool set is a reviewed image plus what we promise about it. `backrooms/toolsets/<id>.json`:
+A tool set is a reviewed image plus what we promise about it. Each version has a folder, `backrooms/toolsets/<id>.v<version>/`, with the image's sources beside `toolset.json`:
 
 ```jsonc
 {
   "schema": "spawn.toolset.v1",
   "id": "blender",
   "version": 1,
-  "image": "ghcr.io/spawn-backrooms/toolset-blender@sha256:…",  // always by digest
+  "title": "Blender",
+  "image": "ghcr.io/spawn-backrooms/toolset-blender@sha256:…",  // always by digest, or null while it is only proposed
   "size": "large",
   "boot_disk_gib": 16,
   "user": "room",
   "provides": [{ "name": "Blender", "check": ["blender", "--version"], "license": "GPL-3.0-or-later" }],
   "sites": ["pypi.org", "files.pythonhosted.org"],
   "smoke_test": "smoke.sh",
+  "restart": [],                     // programs that hold an identity and are started again in every copy
+  "files": { "Dockerfile": "sha256:…", "smoke.sh": "sha256:…" },
   "review": { "state": "proposed", "reviewed_by": null }
 }
 ```
@@ -318,7 +321,8 @@ virtax has no graphics cards for machines yet. Its roadmap lists them **[V]**. S
 - **A point is a cache.** It can be rebuilt from the image at any time, and it is rebuilt after each virtax upgrade.
 - **A machine from a point gets the point's size** **[V]**. The builder starts it at the smallest size with a higher ceiling, and the host grows the machine after it starts. virtax allows growing up to a ceiling set at the start **[V]**.
 - **A version never changes.** A fix is a new version. Existing computers stay on theirs until the owner changes, unless it is retired for a security reason.
-- **A room's kind picks the first tool set.** The owner can change it. Catalogue rooms name theirs in the catalogue.
+- **The image builds the same twice.** Its base is named by digest and its packages come from Debian's archive as it stood on one day, so anyone can build it again and compare.
+- **A room's kind picks the first tool set**, as `backrooms/toolsets/defaults.v1.json` says. The owner can change it. Catalogue rooms name theirs in the catalogue.
 
 ## What agents can do
 
