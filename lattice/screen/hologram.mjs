@@ -29,7 +29,7 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
       pictured = given?.sha256 ?? null; picture = null;
       if (given) { const next = image(); next.onload = () => { if (pictured === given.sha256) { picture = next; drawn = "again"; } }; next.src = given.url; }
     }
-    const model = end ? blank(room, ENDS[end] ?? ENDS.gone) : describe(live || !view ? view : { ...view, seen: "unknown", commands: [], files: [], picture: null }, { room, now: now(), skew });
+    const model = end ? blank(room, ENDS[end] ?? ENDS.gone) : describe(live || !view ? view : { ...view, seen: "unknown", commands: [], files: [], file_kinds: [], picture: null }, { room, now: now(), skew });
     const next = JSON.stringify([model, far, pictured, picture !== null]);
     // Drawing and sending it to the graphics card costs something, so only what changed does it.
     if (next === drawn) return;

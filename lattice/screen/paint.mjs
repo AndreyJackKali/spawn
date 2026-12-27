@@ -36,7 +36,7 @@ export function paint(ctx, model, { theme = THEME, far = false, picture = null, 
     ctx.fillStyle = tone; ctx.beginPath(); ctx.arc(EDGE + 22, 292, 22, 0, 7); ctx.fill();
     write(model.status, EDGE + 74, 316, tone, `500 68px ${t.sans}`, inner - 74);
     if (model.lead) write(model.lead.title, EDGE, 520, t.text, `500 84px ${t.mono}`);
-    const last = model.lead?.lines.findLast((line) => line.trim() !== "");
+    const last = model.lead?.lines?.findLast((line) => line.trim() !== "");
     if (last) write(last, EDGE, 660, t.dim, `400 60px ${t.mono}`);
     if (model.stand_in) label(ctx, t, width, height, 60);
     ctx.restore();
@@ -51,7 +51,7 @@ export function paint(ctx, model, { theme = THEME, far = false, picture = null, 
   ctx.fillStyle = tone; ctx.beginPath(); ctx.arc(width - EDGE - wide - 26, 79, 10, 0, 7); ctx.fill();
   ctx.fillStyle = t.line; ctx.fillRect(EDGE, 122, inner, 2);
 
-  const side = model.files.length > 0 || picture ? 380 : 0, main = inner - (side ? side + 40 : 0);
+  const side = model.files.length > 0 || model.kinds.length > 0 || picture ? 380 : 0, main = inner - (side ? side + 40 : 0);
   let y = 178;
   const { lead } = model;
   if (lead) {
@@ -62,7 +62,7 @@ export function paint(ctx, model, { theme = THEME, far = false, picture = null, 
     y += 26;
     const step = 33, floor = height - EDGE - (model.others.length > 0 ? 28 + model.others.length * 38 : 0), room = Math.max(0, Math.floor((floor - y - 20) / step));
     ctx.save(); ctx.beginPath(); ctx.rect(EDGE, y, main, floor - y); ctx.clip();
-    lead.lines.slice(-room).forEach((line, at, all) => write(line, EDGE, y + 38 + at * step, at === all.length - 1 && lead.running ? t.text : t.dim, `400 26px ${t.mono}`, main));
+    (lead.lines ?? []).slice(-room).forEach((line, at, all) => write(line, EDGE, y + 38 + at * step, at === all.length - 1 && lead.running ? t.text : t.dim, `400 26px ${t.mono}`, main));
     ctx.restore();
     model.others.forEach((one, at) => write(`${one.title} · ${one.status.toLowerCase()}`, EDGE, floor + 40 + at * 38, t.dim, `400 26px ${t.mono}`, main));
   } else {
@@ -76,9 +76,9 @@ export function paint(ctx, model, { theme = THEME, far = false, picture = null, 
       ctx.drawImage(picture, x, down - 30, w, h); ctx.strokeStyle = t.line; ctx.lineWidth = 2; ctx.strokeRect(x, down - 30, w, h);
       down += h + 40;
     }
-    if (model.files.length > 0) {
+    if (model.files.length > 0 || model.kinds.length > 0) {
       write("Files", x, down, t.light, `600 27px ${t.sans}`, side);
-      const all = model.files.map((one) => [{ added: "+", changed: "~", removed: "−" }[one.change], one.name, one.size]);
+      const all = [...model.files.map((one) => [{ added: "+", changed: "~", removed: "−" }[one.change], one.name, one.size]), ...model.kinds.map((kind) => ["~", kind, ""])];
       for (const [sign, name, size] of all) {
         down += 40;
         if (down > height - EDGE) break;

@@ -18,7 +18,7 @@ const STATES = {
 };
 /** Said where there is no view to show. */
 export const ENDS = {
-  off: "Only its owner sees this screen",
+  off: "This room keeps its screen to itself",
   full: "Every seat is taken. One opens soon",
   time: "Still watching?",
   gone: "This screen has closed",
@@ -53,7 +53,7 @@ export function describe(view, { room = "", now = Date.now(), skew = 0 } = {}) {
   const busy = view.seen === "awake" && running.length > 0;
   const commands = view.commands.map((one) => {
     const from = ms(one.started_at), to = ms(one.ended_at) ?? at;
-    return { title: plain(one.title), by: plain(one.by, 60), status: ended(one), running: one.ended_at === null, good: one.ended_at === null || (one.state === "exited" && !one.exit_code), time: from === null ? "" : span(from, to), lines: one.lines.map((line) => plain(line)) };
+    return { title: plain(one.title), by: plain(one.by, 60), status: ended(one), running: one.ended_at === null, good: one.ended_at === null || (one.state === "exited" && !one.exit_code), time: from === null ? "" : span(from, to), lines: one.lines === null ? null : one.lines.map((line) => plain(line)) };
   });
   const lead = main ? commands[view.commands.indexOf(main)] : null, words = STATES[view.seen] ?? STATES.unknown;
   return {
@@ -63,10 +63,12 @@ export function describe(view, { room = "", now = Date.now(), skew = 0 } = {}) {
     since: view.seen === "awake" ? "" : (() => { const from = ms(view.seen_at); return from === null ? "" : span(from, at); })(),
     lead, others: commands.filter((one) => one !== lead),
     files: view.files.map((one) => ({ name: plain(one.name, 80), change: one.change, size: one.change === "removed" ? "" : size(one.bytes) })),
+    // A visitor gets how many files of which kind, in place of their names.
+    kinds: (view.file_kinds ?? []).map((one) => `${plain(one.kind, 40)}: ${one.count | 0}`),
     picture: view.picture, stand_in: view.stand_in === true,
   };
 }
 export function blank(room, status, state = "quiet") {
-  return { room: plain(room, 60), state, status, since: "", lead: null, others: [], files: [], picture: null, stand_in: false };
+  return { room: plain(room, 60), state, status, since: "", lead: null, others: [], files: [], kinds: [], picture: null, stand_in: false };
 }
 export const STAND_IN = "STAND-IN COMPUTER";
