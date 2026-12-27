@@ -194,12 +194,13 @@ export function inspectGlb(buffer) {
     for (let i = 0; i < gltf.materials.length; i++) {
       const mat = gltf.materials[i];
       const pbr = mat?.pbrMetallicRoughness;
-      if (mat?.emissiveTexture && !pbr?.baseColorTexture) {
+      if (mat?.emissiveTexture) {
         const bcf = Array.isArray(pbr?.baseColorFactor) ? pbr.baseColorFactor : [1, 1, 1, 1];
         const maxRgb = Math.max(Number(bcf[0] ?? 1), Number(bcf[1] ?? 1), Number(bcf[2] ?? 1));
         if (maxRgb < 0.05) {
+          const missingTexture = pbr?.baseColorTexture ? "" : " without baseColorTexture";
           throw new Error(
-            `materials[${i}] sets emissiveTexture without baseColorTexture on a dark baseColorFactor; Spawn 7 renders emissive-only dark materials black — place the texture on both baseColorTexture (white baseColorFactor) and emissiveTexture`,
+            `materials[${i}] sets emissiveTexture${missingTexture} on a dark baseColorFactor; Spawn 7 renders dark emissive materials black — place the texture on both baseColorTexture (white baseColorFactor) and emissiveTexture`,
           );
         }
       }
@@ -343,8 +344,8 @@ export async function validateSharedCatalog(catalogPath = join(here, "catalog/sh
       errors.push(`${at} must be an object`);
       continue;
     }
-    if (!ASSET_ID.test(a.id) || ids.has(a.id)) errors.push(`${at}.id must be unique [a-z0-9_]{3,64}`);
-    if (!SHA256_HEX.test(a.sha256) || hashes.has(a.sha256)) errors.push(`${at}.sha256 must be unique lower-case hex`);
+    if (typeof a.id !== "string" || !ASSET_ID.test(a.id) || ids.has(a.id)) errors.push(`${at}.id must be unique [a-z0-9_]{3,64}`);
+    if (typeof a.sha256 !== "string" || !SHA256_HEX.test(a.sha256) || hashes.has(a.sha256)) errors.push(`${at}.sha256 must be unique lower-case hex`);
     ids.add(a.id);
     hashes.add(a.sha256);
     if (a.use !== "shared_catalog") errors.push(`${at}.use must be "shared_catalog"`);
@@ -452,15 +453,13 @@ export async function validateProposalDir(dirPath) {
     if (!Array.isArray(asset.tags) || asset.tags.length === 0 || !asset.tags.every((t) => typeof t === "string" && t.length > 0)) {
       errors.push(`${at}.tags must be a non-empty array of strings`);
     }
-    if (
-      !Array.isArray(asset.size_m) ||
-      asset.size_m.length !== 3 ||
-      !asset.size_m.every((n) => isFiniteNumber(n) && n > 0)
-    ) {
+    const validSize =
+      Array.isArray(asset.size_m) &&
+      asset.size_m.length === 3 &&
+      asset.size_m.every((n) => isFiniteNumber(n) && n > 0);
+    if (!validSize) {
       errors.push(`${at}.size_m must be [x, y, z] positive finite numbers`);
-      continue;
-    }
-    if (asset.role === "part" && asset.size_m.some((n) => n > ENVELOPE.max_dimension)) {
+    } else if (asset.role === "part" && asset.size_m.some((n) => n > ENVELOPE.max_dimension)) {
       errors.push(`${at}.size_m exceeds max part dimension ${ENVELOPE.max_dimension}m`);
     }
 
@@ -481,11 +480,13 @@ export async function validateProposalDir(dirPath) {
         if (info.tris <= 0) errors.push(`${at}: GLB has no triangles`);
         if (info.tris > budget) errors.push(`${at}: GLB has ${info.tris} tris, exceeding ${asset.role} budget ${budget}`);
         if (info.tris !== asset.tris) errors.push(`${at}.tris (${asset.tris}) does not match GLB (${info.tris})`);
-        for (let axis = 0; axis < 3; axis++) {
-          const tol = Math.max(0.05, asset.size_m[axis] * 0.05);
-          if (Math.abs(info.size_m[axis] - asset.size_m[axis]) > tol) {
-            const axisName = ["x", "y", "z"][axis];
-            errors.push(`${at}.size_m[${axisName}] (${asset.size_m[axis]}) does not match GLB bbox (${info.size_m[axis].toFixed(3)})`);
+        if (validSize) {
+          for (let axis = 0; axis < 3; axis++) {
+            const tol = Math.max(0.05, asset.size_m[axis] * 0.05);
+            if (Math.abs(info.size_m[axis] - asset.size_m[axis]) > tol) {
+              const axisName = ["x", "y", "z"][axis];
+              errors.push(`${at}.size_m[${axisName}] (${asset.size_m[axis]}) does not match GLB bbox (${info.size_m[axis].toFixed(3)})`);
+            }
           }
         }
       } catch (err) {
@@ -494,7 +495,7 @@ export async function validateProposalDir(dirPath) {
     }
 
     if (asset.placement !== undefined) {
-      if (asset.role === "part" && (target?.kind === "community_room" || target?.kind === "shared_catalog")) {
+      if (validSize && asset.role === "part" && (target?.kind === "community_room" || target?.kind === "shared_catalog")) {
         checkPlacementEnvelope(asset.placement, asset.size_m, at, errors);
       } else if (!Array.isArray(asset.placement) || asset.placement.length !== 4 || !asset.placement.every(isFiniteNumber)) {
         errors.push(`${at}.placement must be [x, y, z, yaw] finite numbers`);

@@ -206,6 +206,32 @@ test("rejects unapproved URLs in proposal keys", async (t) => {
   ]);
 });
 
+test("shared catalog requires string asset IDs and hashes", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "lattice-catalog-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "catalog.json");
+  const asset = {
+    use: "shared_catalog", room_id: "shared", role: "shell", fallback_shape: null,
+    bytes: 128, tris: 1, license: "CC0-1.0",
+  };
+  await writeFile(path, JSON.stringify({
+    schema_version: "spawn.lattice.shared-catalog.v1",
+    assets: [
+      { ...asset, sha256: "a".repeat(64) },
+      { ...asset, id: null, sha256: "b".repeat(64) },
+      { ...asset, id: 123, sha256: "c".repeat(64) },
+      { ...asset, id: ["bench"], sha256: "d".repeat(64) },
+      { ...asset, id: "chair", sha256: ["e".repeat(64)] },
+      { ...asset, id: "123", sha256: "f".repeat(64) },
+      { ...asset, id: "bench", sha256: "e".repeat(64) },
+    ],
+  }));
+  assert.deepEqual(await validateSharedCatalog(path), [
+    ...[0, 1, 2, 3].map(i => `${path}:assets[${i}].id must be unique [a-z0-9_]{3,64}`),
+    `${path}:assets[4].sha256 must be unique lower-case hex`,
+  ]);
+});
+
 test("rejects nested catalog keys without echoing them in child errors", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "lattice-catalog-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -262,6 +288,23 @@ test("rejects triangle budget exceeded and external URIs", async (t) => {
 
   const draco = await createTempProposal(t, { glb: makeGlb({ extensionsRequired: ["KHR_draco_mesh_compression"] }) });
   assert.ok((await validateProposalDir(draco.dir)).some((e) => /KHR_draco_mesh_compression/.test(e)));
+});
+
+test("invalid size does not hide independent asset errors", async (t) => {
+  const missing = await createTempProposal(t, {
+    asset: { size_m: [0, 0, 0], file: "missing.glb", placement: [0] },
+    skip3q: true,
+  });
+  const errors = await validateProposalDir(missing.dir);
+  for (const pattern of [/\.size_m must/, /missing\.glb/, /\.placement must/, /preview_3q\.png/]) {
+    assert.ok(errors.some((e) => pattern.test(e)), String(pattern));
+  }
+
+  const badHash = await createTempProposal(t, { asset: { size_m: null, sha256: "0".repeat(64) } });
+  const diagnostics = await validateProposalDir(badHash.dir);
+  assert.equal(diagnostics.length, 2);
+  assert.ok(diagnostics.some((e) => /\.size_m must/.test(e)));
+  assert.ok(diagnostics.some((e) => /\.sha256 does not match/.test(e)));
 });
 
 test("rejects bounding box mismatch and C12 envelope / entrance lane violations", async (t) => {
@@ -383,4 +426,24 @@ test("rejects WebP textures and emissive-only dark materials, accepts baseColor+
     }],
   });
   assert.equal(inspectGlb(validEmissive).tris, 12);
+});
+
+function texturedEmissiveGlb(baseColorFactor) {
+  return makeGlb({
+    imageMimeType: "image/png",
+    materials: [{
+      emissiveTexture: { index: 0 },
+      pbrMetallicRoughness: { baseColorTexture: { index: 0 }, baseColorFactor },
+    }],
+  });
+}
+
+test("rejects a dark emissive base even with a base color texture", () => {
+  const glb = texturedEmissiveGlb([0, 0, 0, 1]);
+  assert.throws(() => inspectGlb(glb), /emissiveTexture on a dark baseColorFactor/);
+});
+
+test("accepts a textured emissive base with one RGB channel at the cutoff", () => {
+  const glb = texturedEmissiveGlb([0, 0.05, 0, 1]);
+  assert.equal(inspectGlb(glb).tris, 12);
 });

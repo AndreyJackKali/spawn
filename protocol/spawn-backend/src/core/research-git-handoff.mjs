@@ -29,7 +29,11 @@ const retainedPath=x=>typeof x==='string'&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|
 // Windows also reserves COM¹-³/LPT¹-³ and CONIN$/CONOUT$ (see research-exchange).
 // The reserved ranges run COM0-9/LPT0-9, and trailing stem spaces are stripped
 // before the device check, so "COM1 .txt" names the device too.
-const path=x=>retainedPath(x)&&!/["<>|?*]/.test(x)&&x.split('/').every(p=>new TextEncoder().encode(p).byteLength<=255&&!/^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i.test(p.split('.')[0].replace(/ +$/,''))&&!/^(?:\.g[i\u0131]t|g[i\u0131]t~1)$/i.test(p)&&p.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g,'').toLowerCase()!=='.git');
+// Match research-exchange freshPath on main: refuse bidi controls, C1 controls,
+// and line separators on fresh capture and consent admission so candidate
+// admission and handoff agree. Retained reads keep retainedPath, and ZWJ/ZWNJ
+// stay allowed for script shaping and emoji.
+const path=x=>retainedPath(x)&&!/["<>|?*]/.test(x)&&!/[\u0080-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(x)&&x.split('/').every(p=>new TextEncoder().encode(p).byteLength<=255&&!/^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i.test(p.split('.')[0].replace(/ +$/,''))&&!/^(?:\.g[i\u0131]t|g[i\u0131]t~1)$/i.test(p)&&p.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g,'').toLowerCase()!=='.git');
 // Same portable duplicate key as research-exchange: case-colliding and
 // canonically equivalent (NFC vs NFD) spellings are one file on case- or
 // normalization-insensitive filesystems, so fresh capture refuses both.
