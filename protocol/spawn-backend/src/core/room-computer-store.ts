@@ -50,6 +50,12 @@ interface ComputerRow {
   /** Operations that failed since the last one that worked, for the wait before the next. */
   failures: number;
   changed_ms: number | null;
+  /** This generation's machine was open at least once, so its workspace is whole. */
+  filled: boolean;
+  /** A server was chosen for this generation, so another one needs a new generation. */
+  placed: boolean;
+  /** Its programs hold a lease that ended. They must not go on, whatever is wanted next. */
+  must_restart: boolean;
   /** When its server last answered about it. */
   heard_ms: number;
 }
@@ -99,6 +105,8 @@ export class RoomComputerStore {
     port.sql.exec(`CREATE TABLE IF NOT EXISTS room_computer_operations_v1(
       seq INTEGER PRIMARY KEY AUTOINCREMENT, op_id TEXT NOT NULL UNIQUE, computer_id TEXT NOT NULL, kind TEXT NOT NULL, act TEXT NOT NULL,
       after_op TEXT, after_any INTEGER NOT NULL, state TEXT NOT NULL, wire TEXT, attempts INTEGER NOT NULL, due_ms INTEGER NOT NULL, ended_ms INTEGER, problem TEXT)`);
+    // The saved copies that SPAWN gave a place for. A host's word about any other is not taken.
+    port.sql.exec("CREATE TABLE IF NOT EXISTS room_computer_copies_v1(saved_copy_id TEXT PRIMARY KEY, computer_id TEXT NOT NULL, generation INTEGER NOT NULL)");
     port.sql.exec(`CREATE INDEX IF NOT EXISTS room_computer_operations_open_v1 ON room_computer_operations_v1(computer_id,seq) WHERE ${OPEN}`);
   }
 
@@ -143,7 +151,7 @@ export class RoomComputerStore {
           last_used_at: null, problem: null,
         },
         rules: { sites: given.sites, keys: [] }, powered: given.powered, workspace: { from: "empty", saved_copy: null },
-        opened_lease: null, revision: 0, failures: 0, changed_ms: null, heard_ms: this.port.now(),
+        opened_lease: null, revision: 0, failures: 0, changed_ms: null, filled: false, placed: false, must_restart: false, heard_ms: this.port.now(),
       };
       row.record.computer_id = row.computer_id;
       this.port.sql.exec("INSERT INTO room_computers_v1(computer_id,room_id,seen,wanted,server,body) VALUES(?,?,?,?,?,?)",
@@ -153,8 +161,9 @@ export class RoomComputerStore {
   }
 
   /** Called in the transaction that changes the room's power. Turning it off
-   * retires the lease, so what waits to be sent is dropped and the machine is
-   * stopped even if its files can't be saved first: its disk stays. */
+   * retires the lease, so whatever was asked under it is dropped, also what was
+   * sent and not answered, and the machine is stopped even if its files can't be
+   * saved first: its disk stays. Only a removal goes on. */
   setPower(roomId: string, on: boolean, leaseGeneration: number): ComputerRecord | null {
     return this.port.atomic(() => {
       const row = this.forRoom(roomId);
@@ -165,12 +174,16 @@ export class RoomComputerStore {
       row.record.lease_generation = leaseGeneration;
       if (row.record.wanted === "removed") { this.save(row); return row.record; }
       if (!on) {
-        this.dropQueued(row.computer_id, "COMPUTER_ROOM_OFF");
+        // The host lets an operation under a newer lease take the place of an older one.
+        this.drop(row.computer_id, "COMPUTER_ROOM_OFF", "all but removals and sent saves");
         if (row.record.wanted !== "stored") row.record.wanted = "off";
+        row.must_restart = row.record.server !== null;
         // Nobody waits for space for a room that is off.
         this.backFromWaiting(row);
-      } else if (row.record.seen === "off") {
+      } else if (row.record.seen === "off" || (row.record.wanted === "off" && row.record.server !== null)) {
+        // Also when the machine wasn't seen to stop yet. It is started anew then, and doesn't just go on.
         row.record.wanted = "awake";
+        this.drop(row.computer_id, "COMPUTER_WAKING", "all but removals and sent saves");
       }
       this.save(row);
       this.enqueueNeeded(row, `power:${leaseGeneration}:${on ? "on" : "off"}`, !on);
@@ -210,6 +223,8 @@ export class RoomComputerStore {
     switch (act.act) {
       case "wake":
         record.wanted = "awake";
+        // Whoever wants it awake now doesn't want it stored any more.
+        this.dropStores(row.computer_id);
         this.save(row);
         this.enqueue(row, opId, "ensure", asked, null);
         // Awake already, with nothing else under way: there is nothing to send.
@@ -224,6 +239,7 @@ export class RoomComputerStore {
       }
       case "restart":
         record.wanted = "awake";
+        this.dropStores(row.computer_id);
         this.save(row);
         return this.enqueue(row, opId, "ensure", asked, null);
       case "store":
@@ -246,7 +262,7 @@ export class RoomComputerStore {
   private withoutMachine(row: ComputerRow, opId: string, asked: string, act: ComputerAct): void {
     const { record } = row;
     if (act.act === "save") throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "there is no machine to save");
-    if (act.act === "sleep" || act.act === "store" || act.act === "remove") this.dropQueued(row.computer_id, act.act === "remove" ? "COMPUTER_REMOVED" : "COMPUTER_WAKING");
+    if (act.act === "sleep" || act.act === "store" || act.act === "remove") this.drop(row.computer_id, act.act === "remove" ? "COMPUTER_REMOVED" : "COMPUTER_WAKING", "queued");
     if (act.act === "sleep") record.wanted = "off";
     if (act.act === "restore") record.saved_copy = act.saved_copy;
     if (act.act === "set_rules") row.rules = act.rules;
@@ -262,13 +278,13 @@ export class RoomComputerStore {
   private begin(row: ComputerRow, act: ComputerAct | { act: "reconcile" }): { restart: boolean } {
     const { record } = row;
     const replace = (workspace: ComputerRow["workspace"]) => {
-      record.generation += 1;
-      row.workspace = workspace;
-      row.opened_lease = null;
+      this.nextGeneration(row, workspace);
+      row.placed = record.server !== null;
     };
     const hasMachine = record.server !== null;
     // With no machine there is no disk to keep: the files are in the saved copy, or there are none yet.
-    const kept = (): ComputerRow["workspace"] => (hasMachine ? { from: "keep", saved_copy: null } : fromSaved(record.saved_copy));
+    // A workspace that was never whole isn't kept either. It is filled again from where it was to come from.
+    const kept = (): ComputerRow["workspace"] => (!hasMachine ? fromSaved(record.saved_copy) : row.filled ? { from: "keep", saved_copy: null } : row.workspace);
     switch (act.act) {
       case "reset": replace(kept()); break;
       case "change_toolset":
@@ -278,12 +294,16 @@ export class RoomComputerStore {
         row.rules = { ...row.rules, sites: act.sites };
         replace(kept());
         break;
-      case "restore": replace(fromSaved(act.saved_copy)); break;
+      case "restore":
+        replace(fromSaved(act.saved_copy));
+        // From here on this is the copy to go on from. A newer one from before stays in the list of copies.
+        record.saved_copy = act.saved_copy;
+        break;
       case "store": record.wanted = "stored"; break;
       case "remove": record.wanted = "removed"; break;
       default: break;
     }
-    return { restart: act.act === "restart" && record.wanted === "awake" };
+    return { restart: (act.act === "restart" || row.must_restart) && record.wanted === "awake" };
   }
 
   /* --------------------------------------------------- the outbox -- */
@@ -296,11 +316,9 @@ export class RoomComputerStore {
       const row = this.need(roomId), { record } = row;
       if (record.server !== null) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED", "it has a server already");
       if (record.wanted !== "awake" || !["none", "stored", "waiting", "failed"].includes(record.seen)) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "nothing to place");
-      if (record.seen === "stored" || record.saved_copy !== null) {
-        record.generation += 1;
-        row.workspace = fromSaved(record.saved_copy);
-      }
-      row.opened_lease = null;
+      if (row.placed || record.seen === "stored" || record.saved_copy !== null) this.nextGeneration(row, fromSaved(record.saved_copy));
+      row.placed = true;
+      row.must_restart = false;
       record.server = server;
       record.problem = null;
       this.see(row, "preparing", this.port.now());
@@ -355,7 +373,8 @@ export class RoomComputerStore {
     }
     if (op.state === "queued" && op.after_op !== null && !op.after_any) {
       const before = this.op(op.after_op);
-      if (before && before.state !== "done") {
+      // One that nobody can find any more wasn't shown to have worked.
+      if (before?.state !== "done") {
         this.finish(op, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
         // It was going to sleep. It stays as it is, and is asked again later.
         if (row.record.wanted === "asleep" && row.record.seen === "awake") row.record.wanted = "awake";
@@ -386,6 +405,8 @@ export class RoomComputerStore {
       if (!op || op.kind !== "save" || (op.state !== "queued" && op.state !== "sent")) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "no such save");
       if (op.wire !== null) return JSON.parse(op.wire);
       const row = this.row(op.computer_id)!;
+      if (this.all("SELECT 1 FROM room_computer_copies_v1 WHERE saved_copy_id=?", input.saved_copy_id).length > 0) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED", "a saved copy of this name exists");
+      this.port.sql.exec("INSERT INTO room_computer_copies_v1(saved_copy_id,computer_id,generation) VALUES(?,?,?)", input.saved_copy_id, op.computer_id, row.record.generation);
       const wire = readSave(makeOperation("save", { op_id: opId, computer_id: op.computer_id, generation: row.record.generation, expires_at: iso(this.port.now() + OPERATION_LIFE_MS), input }));
       this.port.sql.exec("UPDATE room_computer_operations_v1 SET state='sent',wire=? WHERE op_id=?", JSON.stringify(wire), opId);
       return wire;
@@ -402,9 +423,12 @@ export class RoomComputerStore {
 
   /* -------------------------------------------------- what came of it -- */
 
-  /** Takes in what a host says about one computer, from an answer or from a look. */
-  observe(value: unknown): ObserveResult {
+  /** Takes in what a host says about one computer, from an answer or from a look.
+   * `server` is the one that was asked, which the caller knows from the
+   * connection. A host is only believed about itself and what SPAWN put there. */
+  observe(server: string, value: unknown): ObserveResult {
     const report = readReport(value);
+    if (report.server !== server) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "a server spoke for another one");
     return this.port.atomic((): ObserveResult => {
       const row = this.row(report.computer_id);
       if (!row || row.record.server !== report.server) return report.seen === "removed" || report.seen === "none" ? { result: "older" } : { result: "stray" };
@@ -415,12 +439,15 @@ export class RoomComputerStore {
       if (report.generation < record.generation || report.revision < row.revision) { this.save(row); return { result: "older" }; }
       row.heard_ms = this.port.now();
       row.revision = report.revision;
-      if (report.saved_copy && (!record.saved_copy || report.saved_copy.taken_at > record.saved_copy.taken_at)) record.saved_copy = report.saved_copy;
+      if (report.saved_copy && this.isNews(row, report.saved_copy)) record.saved_copy = report.saved_copy;
       if (report.last_used_at && (!record.last_used_at || report.last_used_at > record.last_used_at)) record.last_used_at = report.last_used_at;
       if (report.changed_at) row.changed_ms = Math.max(row.changed_ms ?? 0, Date.parse(report.changed_at));
 
       const gone = report.seen === "none" || report.seen === "removed";
-      if (gone && record.wanted !== "removed" && record.wanted !== "stored") {
+      // It was put away as told, though somebody wants it back by now.
+      const about = report.operation?.state === "done" ? this.op(report.operation.op_id) : null;
+      const putAway = about?.computer_id === row.computer_id && about.kind === "ensure" && about.wire !== null && (JSON.parse(about.wire) as ComputerOperation<DesiredComputer>).input.wanted === "stored";
+      if (gone && !putAway && record.wanted !== "removed" && record.wanted !== "stored") {
         // Before its first operation arrives, a host has never heard of it. After that, it lost it.
         if (this.openCount(row.computer_id) > 0) { this.save(row); return { result: "older" }; }
         this.lost(row);
@@ -430,10 +457,14 @@ export class RoomComputerStore {
       const to: SeenState = !gone ? report.seen : record.wanted === "removed" ? "removed" : record.saved_copy ? "stored" : "none";
       const missed = this.see(row, to, Date.parse(report.seen_at));
       row.opened_lease = report.seen === "awake" ? report.lease_generation : null;
+      if (report.seen === "awake") row.filled = true;
+      if (report.seen === "off" || to === "stored" || to === "none") row.must_restart = false;
+      // There was no space, and nothing of it is there. Any server may take it now.
+      const free = to === "waiting" && !row.filled && row.workspace.from !== "keep" && this.openCount(row.computer_id) === 0;
       record.problem = report.problem ?? (record.problem?.code === "COMPUTER_SAVE_FAILED" && isDirty(row) ? record.problem : null);
-      if (to === "stored" || to === "none" || to === "removed") {
+      if (free || to === "stored" || to === "none" || to === "removed") {
         record.server = null;
-        if (to === "removed") this.dropQueued(row.computer_id, "COMPUTER_REMOVED");
+        if (to === "removed") this.drop(row.computer_id, "COMPUTER_REMOVED", "queued");
       }
       this.save(row);
       this.enqueueNeeded(row, `seen:${record.generation}:${row.revision}`);
@@ -461,6 +492,7 @@ export class RoomComputerStore {
     if (!op || op.computer_id !== row.computer_id || (op.state !== "queued" && op.state !== "sent")) return;
     if (state !== "done" && state !== "refused" && state !== "failed") return;
     row.failures = state === "done" ? 0 : row.failures + 1;
+    if (state === "done" && op.kind === "ensure" && op.wire !== null && (JSON.parse(op.wire) as ComputerOperation<DesiredComputer>).input.restart) row.must_restart = false;
     this.finish(op, state, problem);
   }
 
@@ -504,14 +536,16 @@ export class RoomComputerStore {
   private lost(row: ComputerRow): void {
     const { record } = row, before = record.last_known?.seen ?? record.seen;
     const had = row.changed_ms !== null || (before !== "none" && before !== "preparing");
-    this.dropQueued(row.computer_id, "COMPUTER_UNREACHABLE", true);
+    const removing = record.wanted === "removed" || this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE computer_id=? AND ${OPEN}`, row.computer_id).some((op) => { const act = JSON.parse(op.act) as ComputerAct; return act.act === "remove" && act.without_saving; });
+    this.drop(row.computer_id, removing ? "COMPUTER_REMOVED" : "COMPUTER_UNREACHABLE", "all");
     if (record.seen !== "unknown") this.see(row, "unknown", this.port.now());
-    this.see(row, record.saved_copy ? "stored" : "none", this.port.now());
+    if (removing) record.wanted = "removed";
+    this.see(row, removing ? "removed" : record.saved_copy ? "stored" : "none", this.port.now());
     record.server = null;
-    record.generation += 1;
-    row.workspace = fromSaved(record.saved_copy);
-    row.changed_ms = row.opened_lease = null;
+    this.nextGeneration(row, fromSaved(record.saved_copy));
+    row.placed = row.must_restart = false;
     row.revision = row.failures = 0;
+    if (removing) { record.problem = null; return; }
     record.problem = had ? faultProblem("COMPUTER_LOST") : null;
   }
 
@@ -527,7 +561,10 @@ export class RoomComputerStore {
 
   /** Forgets operations that ended before a time. After that, an old key is a new request. */
   forget(beforeMs: number): void {
-    this.port.atomic(() => { this.port.sql.exec("DELETE FROM room_computer_operations_v1 WHERE ended_ms<?", beforeMs); });
+    this.port.atomic(() => {
+      // What became of a save counts for as long as something waits for it.
+      this.port.sql.exec(`DELETE FROM room_computer_operations_v1 WHERE ended_ms<? AND op_id NOT IN (SELECT after_op FROM room_computer_operations_v1 WHERE after_op IS NOT NULL AND ${OPEN})`, beforeMs);
+    });
   }
 
   touch(roomId: string): void {
@@ -540,6 +577,21 @@ export class RoomComputerStore {
 
   /* ----------------------------------------------------------- inside -- */
 
+  /** Another machine takes over, with its files from there. */
+  private nextGeneration(row: ComputerRow, workspace: ComputerRow["workspace"]): void {
+    row.record.generation += 1;
+    row.workspace = workspace;
+    row.opened_lease = null;
+    row.filled = false;
+    // Files that come from a saved copy are as that copy has them.
+    if (workspace.from !== "keep") row.changed_ms = null;
+  }
+  /** Whether a copy is one that SPAWN asked this very machine for, and newer than the one on record. */
+  private isNews(row: ComputerRow, copy: SavedCopyPin): boolean {
+    const known = row.record.saved_copy;
+    if (known && (known.id === copy.id || copy.taken_at <= known.taken_at)) return false;
+    return this.all("SELECT 1 FROM room_computer_copies_v1 WHERE saved_copy_id=? AND computer_id=? AND generation=?", copy.id, row.computer_id, row.record.generation).length > 0;
+  }
   private see(row: ComputerRow, to: SeenState, at: number): boolean {
     const { record } = row, from = record.seen;
     const missed = from !== to && !seenCanBecome(from, to);
@@ -580,10 +632,23 @@ export class RoomComputerStore {
     this.port.sql.exec("INSERT INTO room_computer_operations_v1(op_id,computer_id,kind,act,after_op,after_any,state,wire,attempts,due_ms,ended_ms,problem) VALUES(?,?,?,?,?,?,'queued',NULL,0,?,NULL,NULL)",
       opId, row.computer_id, kind, act, after, evenUnsaved ? 1 : 0, due);
   }
-  /** Drops what was not sent. What was sent may have been done, so it stays until it is answered or runs out. */
-  private dropQueued(computer: string, code: "COMPUTER_ROOM_OFF" | "COMPUTER_REMOVED" | "COMPUTER_UNREACHABLE" | "COMPUTER_WAKING", sentToo = false): void {
-    this.port.sql.exec(`UPDATE room_computer_operations_v1 SET state='dropped',problem=?,ended_ms=? WHERE computer_id=? AND state IN ('queued'${sentToo ? ",'sent'" : ""})`,
-      JSON.stringify(new ComputerRefusal(code).toProblem()), this.port.now(), computer);
+  /** Drops operations. What was sent may have been done all the same, so it only
+   * goes when the next one makes up for that. */
+  private drop(computer: string, code: "COMPUTER_ROOM_OFF" | "COMPUTER_REMOVED" | "COMPUTER_UNREACHABLE" | "COMPUTER_WAKING", which: "queued" | "all but removals and sent saves" | "all"): void {
+    for (const op of this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE computer_id=? AND ${OPEN}`, computer)) {
+      if (which === "queued" && op.state !== "queued") continue;
+      if (which === "all but removals and sent saves" && (this.isRemoval(op) || (op.kind === "save" && (op.state === "sent" || this.waitedForByRemoval(op))))) continue;
+      this.finish(op, "dropped", new ComputerRefusal(code).toProblem());
+    }
+  }
+  private isRemoval(op: OpRow): boolean { return (JSON.parse(op.act) as ComputerAct).act === "remove"; }
+  private waitedForByRemoval(save: OpRow): boolean {
+    return this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE after_op=? AND ${OPEN}`, save.op_id).some((op) => this.isRemoval(op));
+  }
+  private dropStores(computer: string): void {
+    for (const op of this.all<OpRow>("SELECT * FROM room_computer_operations_v1 WHERE computer_id=? AND state='queued'", computer)) {
+      if ((JSON.parse(op.act) as ComputerAct).act === "store") this.finish(op, "dropped", new ComputerRefusal("COMPUTER_WAKING").toProblem());
+    }
   }
   private openCount(computer: string): number {
     return this.all<{ n: number }>(`SELECT count(*) n FROM room_computer_operations_v1 WHERE computer_id=? AND ${OPEN}`, computer)[0]!.n;
