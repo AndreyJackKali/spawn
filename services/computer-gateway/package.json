@@ -1,0 +1,23 @@
+{
+  "name": "@spawn/computer-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The only way out of a Backroom computer. It lets named sites through and adds keys on the way.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"tests/*.test.ts\"",
+    "check:types": "tsc -p .",
+    "check": "npm run check:types && npm test"
+  },
+  "dependencies": {
+    "virtax": "0.1.23"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.2",
+    "typescript": "7.0.2"
+  }
+}

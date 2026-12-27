@@ -29,6 +29,8 @@ export interface ComputerEntry {
   filling_generation: number;
   /** Whether this generation's machine was made on this server. */
   made: boolean;
+  /** The provider's own name of the machine that was opened last. */
+  machine: string | null;
   /** The provider's mark of the last start it saw, to notice one that nobody asked for. */
   boot: string | null;
   saved_copy: SavedCopyPin | null;

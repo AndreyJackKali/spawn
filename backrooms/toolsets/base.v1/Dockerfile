@@ -29,7 +29,9 @@ RUN set -eu; \
     # The room's own user, in place of the one that the Node.js image brings.
     groupmod -n room node; \
     usermod -l room -d /home/room -m -s /bin/bash -c 'Backroom' node; \
-    printf 'room ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/room; \
+    # What the room runs as root has to find the way out as well.
+    printf '%s\n' 'room ALL=(ALL) NOPASSWD:ALL' \
+      'Defaults:room env_keep += "http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY NODE_USE_ENV_PROXY SPAWN_GATEWAY"' > /etc/sudoers.d/room; \
     chmod 0440 /etc/sudoers.d/room; \
     install -d -o room -g room -m 0755 /workspace; \
     # Not used, and one license less.

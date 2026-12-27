@@ -5,6 +5,7 @@ import {
   type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines,
 } from "../provider.ts";
 import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
+import { COMPUTER_LABEL, GENERATION_LABEL } from "./virtax-labels.ts";
 
 /** Runs computers on virtax. This is the only file that knows virtax.
  *
@@ -38,7 +39,7 @@ export interface VirtaxOptions {
 }
 
 const L = {
-  computer: "spawn.computer", generation: "spawn.generation", op: "spawn.op", part: "spawn.part", made: "spawn.made",
+  computer: COMPUTER_LABEL, generation: GENERATION_LABEL, op: "spawn.op", part: "spawn.part", made: "spawn.made",
   /** On a workspace that a computer was given. Only such a one can hold files. */
   used: "spawn.used",
   toolset: "spawn.toolset", toolsetId: "spawn.toolset-id", toolsetVersion: "spawn.toolset-version", size: "spawn.size", build: "spawn.virtax",

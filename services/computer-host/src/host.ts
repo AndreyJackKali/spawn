@@ -1,7 +1,8 @@
 import {
-  COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, faultProblem, readHealth, readReport,
-  type ComputerFaultCode, type ComputerOperation, type ComputerProblem, type ComputerReport, type DesiredComputer, type HostHealth, type OperationState, type SeenState,
+  COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, faultProblem, readHealth, readLeaseAnswers, readReport,
+  type ComputerFaultCode, type ComputerLeases, type ComputerOperation, type ComputerProblem, type ComputerReport, type DesiredComputer, type HostHealth, type LeaseAnswers, type OperationState, type SeenState,
 } from "./contract.ts";
+import type { Opening } from "../../computer-gateway/src/book.ts";
 import type { ComputerEntry, Journal, OperationEntry } from "./journal.ts";
 import type { HostPorts } from "./ports.ts";
 import { ProviderError, isFault, isTemplateMachine, type ComputerProvider, type MachineSpec, type MachineView, type Target } from "./provider.ts";
@@ -127,7 +128,7 @@ export class ComputerHost {
     if (entry && newer && desired.workspace.from === "keep" && entry.filling_generation > entry.filled_generation) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "its workspace is only half put back");
     const base: ComputerEntry = entry ?? {
       computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: null,
-      filled_generation: 0, filling_generation: 0, made: false, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, problem: null,
+      filled_generation: 0, filling_generation: 0, made: false, machine: null, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, problem: null,
     };
     this.journal.putComputer({
       ...base, desired, generation: operation.generation, newest_lease: Math.max(base.newest_lease, desired.lease_generation),
@@ -217,10 +218,45 @@ export class ComputerHost {
         this.log("found_without_record", { computer: view.computer_id, generation: view.generation });
         this.journal.putComputer({
           computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: view.machine,
-          filled_generation: view.generation, filling_generation: 0, made: true, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), problem: null,
+          filled_generation: view.generation, filling_generation: 0, made: true, machine: view.machine, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), problem: null,
         }, this.now());
       });
     }
+    await this.tellAll();
+  }
+
+  /** Whether the gateway answers. While it doesn't, nothing gets out. */
+  private async tellAll(): Promise<void> {
+    try {
+      const { closed } = await this.ports.gateway.sync(() => {
+        const openings: Opening[] = [], leave: string[] = [];
+        for (const entry of this.journal.computers()) {
+          // Whoever works on it opens and shuts it. An older word from here could undo that.
+          if (this.working.has(entry.computer_id) || this.journal.openOperation(entry.computer_id)) leave.push(entry.computer_id);
+          else if (entry.seen === "awake" && entry.open_lease > 0 && entry.machine !== null && entry.desired) openings.push({ machine: entry.machine, computer_id: entry.computer_id, generation: entry.generation, lease_generation: entry.open_lease, rules: entry.desired.rules });
+        }
+        return { openings, leave };
+      });
+      if (closed > 0) this.log("gateway_had_more_open", { closed });
+    } catch (error) { this.log("gateway_silent", { error: error instanceof ProviderError ? error.fault : error instanceof Error ? error.name : "unknown" }); }
+  }
+
+  /** What SPAWN allows for the next minutes. It is passed on and never written down, because keys are in it. */
+  async lease(message: ComputerLeases): Promise<LeaseAnswers> {
+    const answers = new Map<string, LeaseAnswers["answers"][number]["state"]>(), on: ComputerLeases["leases"] = [];
+    for (const one of message.leases) {
+      const entry = this.journal.computer(one.computer_id);
+      if (!entry || putAway(entry)) answers.set(one.computer_id, "unknown");
+      else if (one.generation < entry.generation || one.lease_generation < entry.newest_lease) answers.set(one.computer_id, "stale");
+      else on.push(one);
+    }
+    if (on.length > 0) {
+      try { for (const { computer_id, state } of await this.ports.gateway.lease({ ...message, leases: on })) answers.set(computer_id, state); } catch (error) {
+        if (error instanceof ProviderError) throw new ComputerRefusal("COMPUTER_UNREACHABLE", "the gateway doesn't answer");
+        throw error;
+      }
+    }
+    return readLeaseAnswers({ schema: COMPUTER_SCHEMA, answers: message.leases.map(({ computer_id }) => ({ computer_id, state: answers.get(computer_id) ?? "stale" })) });
   }
 
   private async noticed(entry: ComputerEntry, listed: MachineView | null): Promise<void> {
@@ -368,7 +404,7 @@ export class ComputerHost {
       const view = await this.provider.observe(entry.computer_id);
       this.go(operation);
       // Only its rules may differ, and those are given again as a whole. All else has to be as asked, as on any other way in.
-      if (view?.state === "running" && view.boot === entry.boot && asAsked(view, entry, desired)) return this.ports.gateway.open(target, { lease_generation: desired.lease_generation, rules: desired.rules });
+      if (view?.state === "running" && view.boot === entry.boot && view.machine === entry.machine && asAsked(view, entry, desired)) return this.ports.gateway.open(target, { machine: view.machine, lease_generation: desired.lease_generation, rules: desired.rules });
     }
     // Shut before anything else, so that nothing gets out under an older lease or identity.
     await this.ports.gateway.close(target);
@@ -428,9 +464,9 @@ export class ComputerHost {
       await this.provider.stop(target, op, { force: true });
       throw failed("COMPUTER_RULES_DIFFER");
     }
-    await this.ports.gateway.open(target, { lease_generation: desired.lease_generation, rules: desired.rules });
+    await this.ports.gateway.open(target, { machine: view.machine, lease_generation: desired.lease_generation, rules: desired.rules });
     if (!this.counts(operation)) { await this.ports.gateway.close(target); throw new Overtaken(); }
-    this.set(entry.computer_id, { seen: "awake", open_lease: desired.lease_generation, boot: view.boot, problem: null });
+    this.set(entry.computer_id, { seen: "awake", open_lease: desired.lease_generation, machine: view.machine, boot: view.boot, problem: null });
   }
 
   /** Stops it once. A host that died in between can tell whether that was done: it
@@ -480,7 +516,7 @@ export class ComputerHost {
         if (!isFault(error, "called_off")) throw error;
         // It runs on, so it has to be usable again.
         this.go(operation);
-        if (lease > 0 && rules) await this.ports.gateway.open(target, { lease_generation: lease, rules });
+        if (lease > 0 && rules) await this.ports.gateway.open(target, { machine: view.machine, lease_generation: lease, rules });
         this.set(entry.computer_id, { seen: "awake", open_lease: lease });
         throw new Ended("failed", faultProblem("COMPUTER_STAYED_AWAKE"));
       }

@@ -17,7 +17,8 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | The room agent: a new identity, the tool set's programs, activity | [`guest/agent.sh`](guest/agent.sh), [`src/agent.ts`](src/agent.ts) | The real script passes in a folder on a Linux machine. Not run in a real computer yet |
 | Files under `/workspace`, and artifacts in and out | [`src/files.ts`](src/files.ts), [`src/transfer.ts`](src/transfer.ts) | Passes with the in-memory provider, and over real TLS to a stand-in for the object store |
 | The signed API | [`src/server.ts`](src/server.ts) | Passes over real HTTP and TLS |
-| What the host needs beside it: gateway, room agent, restore, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces. Stand-ins in the tests |
+| The gateway's side of the host: open, shut, agree again after a restart, pass leases on | [`src/gateway.ts`](src/gateway.ts) | Passes with [the gateway's](../computer-gateway/README.md) own book, over its socket |
+| What the host needs beside it: gateway, room agent, restore, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces. Restoring a saved copy isn't built yet |
 
 ## How the host keeps its word
 

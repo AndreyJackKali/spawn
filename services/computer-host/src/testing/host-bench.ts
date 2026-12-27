@@ -2,9 +2,10 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { COMPUTER_LIMITS, makeOperation, type ComputerOperation, type DesiredComputer } from "../contract.ts";
+import { COMPUTER_LIMITS, makeOperation, type ComputerLeases, type ComputerOperation, type DesiredComputer } from "../contract.ts";
 import { ComputerHost } from "../host.ts";
 import { Journal } from "../journal.ts";
+import type { Opening } from "../../../computer-gateway/src/book.ts";
 import type { HostPorts } from "../ports.ts";
 import type { ComputerProvider, Target } from "../provider.ts";
 import type { Toolset } from "../toolsets.ts";
@@ -18,19 +19,27 @@ export class Killed extends Error {}
 
 /** Ports that write down what they were told. The gateway outlives a host, as the real one does. */
 export class PortsBench implements HostPorts {
-  open = new Map<string, { generation: number; lease: number; sites: string[] }>();
+  open = new Map<string, { generation: number; lease: number; sites: string[]; machine: string }>();
   said: string[] = [];
   /** Answers of the room agent, first to last. Then it always works. */
   agentAnswers: boolean[] = [];
   step: () => void = () => {};
   gateway = {
-    open: async (target: Target, lease: { lease_generation: number; rules: { sites: string[] } }) => {
+    open: async (target: Target, lease: { machine: string; lease_generation: number; rules: { sites: string[] } }) => {
       this.step(); this.said.push("open");
-      this.open.set(target.computer_id, { generation: target.generation, lease: lease.lease_generation, sites: lease.rules.sites });
+      this.open.set(target.computer_id, { generation: target.generation, lease: lease.lease_generation, sites: lease.rules.sites, machine: lease.machine });
       this.step();
     },
     close: async (target: Target) => { this.step(); this.said.push("close"); this.open.delete(target.computer_id); this.step(); },
+    sync: async (say: () => { openings: Opening[]; leave: string[] }) => {
+      const { openings, leave } = say(), before = this.open;
+      this.open = new Map([...before].filter(([computer]) => leave.includes(computer)));
+      for (const one of openings) this.open.set(one.computer_id, { generation: one.generation, lease: one.lease_generation, sites: one.rules.sites, machine: one.machine });
+      return { closed: [...before.keys()].filter((computer) => !this.open.has(computer)).length };
+    },
+    lease: async (message: ComputerLeases) => { this.leased.push(...message.leases); return message.leases.map(({ computer_id }) => ({ computer_id, state: "taken" as const })); },
   };
+  leased: ComputerLeases["leases"] = [];
   agent = {
     start: async (_target: Target, programs: readonly string[]) => { this.step(); this.said.push(`start ${programs.join()}`); this.step(); return this.programsStart; },
     renew: async (target: Target, _programs: readonly string[]) => { this.step(); this.said.push(this.open.has(target.computer_id) ? "renew while open" : "renew"); const answer = this.agentAnswers.shift() ?? true; this.step(); return answer; },

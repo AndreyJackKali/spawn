@@ -24,7 +24,7 @@ test("a computer is made shut, given its identity, checked, and only then opened
   const report = await done(b, id, 1);
   assert.deepEqual([report.seen, report.lease_generation, report.operation?.state, report.problem], ["awake", 1, "done", null]);
   assert.deepEqual(b.ports.said, ["close", "renew", "open"]);
-  assert.deepEqual(b.ports.open.get(id), { generation: 1, lease: 1, sites: ["github.com"] });
+  assert.deepEqual(b.ports.open.get(id), { generation: 1, lease: 1, sites: ["github.com"], machine: [...b.server.machines.keys()][0] });
 });
 
 test("the same operation is answered and not done again, and a changed one is refused", async (t) => {

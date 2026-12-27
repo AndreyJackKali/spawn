@@ -16,9 +16,10 @@ const MOST = 512 * 1024;
  * provider does. So an answer has to be exactly the expected one, or it is none. */
 export class RoomAgent implements RoomAgentPort {
   private provider: ComputerProvider;
+  private environment: Readonly<Record<string, string>>;
   private limits: { renewMs: number; activityMs: number };
-  constructor(provider: ComputerProvider, limits: { renewMs?: number; activityMs?: number } = {}) {
-    this.provider = provider; this.limits = { renewMs: limits.renewMs ?? RENEW_MS, activityMs: limits.activityMs ?? ACTIVITY_MS };
+  constructor(provider: ComputerProvider, options: { renewMs?: number; activityMs?: number; environment?: Readonly<Record<string, string>> } = {}) {
+    this.provider = provider; this.environment = options.environment ?? {}; this.limits = { renewMs: options.renewMs ?? RENEW_MS, activityMs: options.activityMs ?? ACTIVITY_MS };
   }
 
   async renew(target: Target, programs: readonly string[]): Promise<boolean> {
@@ -51,7 +52,7 @@ export class RoomAgent implements RoomAgentPort {
     let stream: CommandStream | null = null, late = false, timer!: ReturnType<typeof setTimeout>;
     const stop = () => { stream?.stop().catch(() => {}); };
     const run = async (): Promise<string | null> => {
-      stream = await this.provider.startCommand(target, { command_id: `cmd_${randomBytes(12).toString("hex")}`, words: ["sh", "-c", AGENT, "spawn-agent", ...given], cwd: "/", user: "root" });
+      stream = await this.provider.startCommand(target, { command_id: `cmd_${randomBytes(12).toString("hex")}`, words: ["sh", "-c", AGENT, "spawn-agent", ...given], cwd: "/", user: "root", env: this.environment });
       if (late) { stop(); return null; }
       const parts: Uint8Array[] = [];
       let size = 0;

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readEnsure, readFileRemove, readFileWrite, workspacePath } from "./contract.ts";
+import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readEnsure, readFileRemove, readFileWrite, readLeases, workspacePath } from "./contract.ts";
 import type { RoomAgent } from "./agent.ts";
 import type { Files } from "./files.ts";
 import type { Commands } from "./commands.ts";
@@ -53,6 +53,7 @@ export function computerRoutes(host: ComputerHost): Route[] {
         return host.page(after === null ? "" : computerId(after, "after"));
       },
     },
+    { method: "PUT", path: /^\/v1\/leases$/, handle: ({ query, body }) => (only(query), host.lease(readLeases(body))) },
     { method: "GET", path: /^\/v1\/health$/, handle: ({ query }) => (only(query), host.health()) },
   ];
 }

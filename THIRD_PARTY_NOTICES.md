@@ -258,7 +258,7 @@ These are installed for tests and builds. They are not listed in the published `
 
 ## Computer host
 
-Production packages of `services/computer-host/package-lock.json`, read from the lockfile on 2026-12-27. None is vendored or modified. `virtax` is the SDK only. virtax itself, which runs on a server, has a license of its own and is not part of this repository.
+Production packages of `services/computer-host/package-lock.json` and `services/computer-gateway/package-lock.json`, which hold the same, read from the lockfiles on 2026-12-27. None is vendored or modified. `virtax` is the SDK only. virtax itself, which runs on a server, has a license of its own and is not part of this repository.
 
 | Package | License |
 | --- | --- |

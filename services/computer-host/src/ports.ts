@@ -1,4 +1,5 @@
-import type { ComputerRules, SavedCopyPin } from "./contract.ts";
+import type { Opening } from "../../computer-gateway/src/book.ts";
+import type { ComputerLeases, ComputerRules, LeaseAnswers, SavedCopyPin } from "./contract.ts";
 import type { Target } from "./provider.ts";
 import type { Toolset } from "./toolsets.ts";
 
@@ -6,10 +7,16 @@ import type { Toolset } from "./toolsets.ts";
 
 /** The only way out of a computer. Closed is what it is when nobody said otherwise. */
 export interface GatewayPort {
-  /** Lets this machine, under this room lease, reach what the rules name. */
-  open(target: Target, lease: { lease_generation: number; rules: ComputerRules }): Promise<void>;
-  /** Shuts it. It must not fail because it is shut already. */
+  /** Lets this very machine, under this room lease, reach what the rules name, for as long as SPAWN's own lease holds. */
+  open(target: Target, about: { machine: string; lease_generation: number; rules: ComputerRules }): Promise<void>;
+  /** Shuts it, whatever machine or generation of it was open. It must not fail because it is shut already. */
   close(target: Target): Promise<void>;
+  /** Makes it agree with the host, for example after either of them started again. It
+   * shuts all that is neither named nor to be left alone. `say` is asked when nothing
+   * that was said before is on its way any more. */
+  sync(say: () => { openings: Opening[]; leave: string[] }): Promise<{ closed: number }>;
+  /** Passes on what SPAWN allows for the next minutes, keys included. */
+  lease(leases: ComputerLeases): Promise<LeaseAnswers["answers"]>;
 }
 
 /** What gives a computer an identity of its own. */
