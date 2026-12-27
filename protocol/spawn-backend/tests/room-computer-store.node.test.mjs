@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { COMPUTER_SCHEMA, ComputerRefusal, faultProblem, isSettled } from "../src/core/room-computer.ts";
+import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, faultProblem, isSettled } from "../src/core/room-computer.ts";
 import { RoomComputerStore } from "../src/core/room-computer-store.ts";
 
 const sha = (letter) => "sha256:" + letter.repeat(64);
@@ -786,7 +786,7 @@ test("a row that was written before these fields were there can be used", (t) =>
   awake(bench, host, "room_2");
   for (const { computer_id, body } of bench.db.prepare("SELECT computer_id,body FROM room_computers_v1").all()) {
     const row = JSON.parse(body);
-    for (const field of ["off_ms", "lose_unsaved", "files_since", "undo", "highest"]) delete row[field];
+    for (const field of ["off_ms", "lose_unsaved", "files_since", "undo", "highest", "resting", "waits_ms", "commands", "stay_until_ms", "giving_way"]) delete row[field];
     bench.db.prepare("UPDATE room_computers_v1 SET body=? WHERE computer_id=?").run(JSON.stringify(row), computer_id);
   }
   bench.open();
@@ -796,4 +796,143 @@ test("a row that was written before these fields were there can be used", (t) =>
     settle(bench, host);
     assert.equal(bench.store.get(room).generation, before + 1);
   }
+  assert.ok(bench.store.loads().every((one) => !Object.values(one).includes(undefined)));
+});
+
+/* ------------------------------------------------- for the scheduler -- */
+
+const load = (bench, room = "room_1") => bench.store.loads().find((one) => one.room_id === room);
+
+test("a computer that would need memory waits until it is let in, and everything else goes on", (t) => {
+  const bench = new Bench(t), host = new Host(bench), shut = () => false;
+  const { computer_id: id } = bench.room();
+  awake(bench, host);
+  assert.deepEqual([load(bench).holds_memory, load(bench).waits_ms], [true, null]);
+  bench.store.ask("room_1", "s", { act: "sleep" }, 1);
+  for (const item of bench.store.take(50, shut)) bench.store.observe("srv_one", host.carryOut(item));
+  assert.deepEqual([bench.store.get("room_1").seen, load(bench).holds_memory], ["asleep", false], "going to sleep needs nobody's word");
+  bench.store.ask("room_1", "r", { act: "set_rules", rules: { sites: ["example.com"], keys: [] } }, 1);
+  assert.equal(bench.store.take(50, shut).length, 1, "nor do its rules while it sleeps");
+  bench.store.observe("srv_one", host.report(id, bench.store.ask("room_1", "r", { act: "set_rules", rules: { sites: ["example.com"], keys: [] } }, 1).op_id));
+
+  const asked = bench.ms += MINUTE;
+  const { op_id: op } = bench.store.ask("room_1", "w", { act: "wake" }, 1);
+  assert.deepEqual(bench.store.take(50, shut), []);
+  assert.deepEqual([bench.store.get("room_1").seen, bench.store.get("room_1").problem.code, load(bench).waits_ms], ["waiting", "COMPUTER_NO_SPACE", asked]);
+  assert.deepEqual(bench.store.take(50, () => true), [], "it isn't asked about again in the same second");
+  bench.ms += 1000;
+  // Its server speaks of it in between. It still waits since it was asked for.
+  bench.store.observe("srv_one", host.report(id));
+  assert.deepEqual([bench.store.take(50, shut), load(bench).waits_ms], [[], asked]);
+  bench.ms += 1000;
+  const [due] = bench.store.take(50, (computer) => computer === id);
+  assert.deepEqual([due.operation.op_id, due.operation.input.wanted, load(bench).holds_memory, load(bench).waits_ms], [op, "awake", true, null], "what was sent may be on its way");
+  // Its answer was lost. The same bytes go out again, also when nothing new is let in.
+  bench.ms += MINUTE;
+  assert.deepEqual(bench.store.take(50, shut), [due]);
+  bench.store.observe("srv_one", host.carryOut(due));
+  assert.deepEqual([bench.store.get("room_1").seen, bench.store.get("room_1").problem, load(bench).waits_ms], ["awake", null, null]);
+  // One that is awake already asks for no more.
+  bench.store.ask("room_1", "again", { act: "restart" }, 1);
+  assert.equal(bench.store.take(50, shut).length, 1);
+});
+
+test("what waits can still be called off, and a room that is off waits for nothing", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  bench.room();
+  awake(bench, host);
+  bench.store.ask("room_1", "s", { act: "sleep" }, 1); settle(bench, host);
+  bench.store.ask("room_1", "w", { act: "wake" }, 1); bench.store.take(50, () => false);
+  bench.store.ask("room_1", "s2", { act: "sleep" }, 1);
+  bench.ms += 1000;
+  settle(bench, host);
+  assert.deepEqual([bench.store.get("room_1").seen, load(bench).waits_ms], ["asleep", null]);
+  bench.store.ask("room_1", "w2", { act: "wake" }, 1); bench.store.take(50, () => false);
+  bench.store.setPower("room_1", false, 2);
+  bench.ms += 1000;
+  settle(bench, host);
+  assert.deepEqual([bench.store.get("room_1").seen, load(bench).waits_ms, load(bench).powered], ["off", null, false]);
+});
+
+test("a rest gives way to a command and to every other wish", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  const { computer_id: id } = bench.room();
+  const rest = (key) => bench.store.ask("room_1", key, { act: "rest", for_others: false }, 1);
+  assert.throws(() => rest("early"), refusal("COMPUTER_WAKING"));
+  awake(bench, host);
+  bench.store.observe("srv_one", host.report(id, null, { commands_running: 1 }));
+  assert.equal(load(bench).commands_running, 1);
+  assert.throws(() => rest("busy"), refusal("COMPUTER_WAKING"));
+  bench.store.observe("srv_one", host.report(id));
+
+  // A command came before the host could act: it stays awake, and nobody tries again by themselves.
+  const stayed = { state: "failed", problem: faultProblem("COMPUTER_STAYED_AWAKE") };
+  rest("one");
+  const [due] = bench.store.take();
+  assert.deepEqual([due.operation.input.wanted, due.operation.input.only_idle], ["asleep", true]);
+  bench.store.observe("srv_one", host.report(id, null, { commands_running: 1, operation: { op_id: due.operation.op_id, ...stayed } }));
+  bench.ms += 10 * MINUTE;
+  assert.deepEqual([bench.store.get("room_1").wanted, bench.store.take()], ["awake", []]);
+
+  // The same when it has files to save first.
+  host.change(id);
+  rest("two");
+  const [save] = bench.store.take();
+  assert.deepEqual([save.kind, save.operation.input.hold, save.operation.input.only_idle], ["save", true, true]);
+  bench.store.observe("srv_one", host.report(id, null, { commands_running: 1, operation: { op_id: save.operation.op_id, ...stayed } }));
+  bench.ms += 10 * MINUTE;
+  assert.deepEqual([bench.store.take(), bench.store.get("room_1").wanted, bench.store.get("room_1").problem], [[], "awake", null]);
+  bench.store.observe("srv_one", host.report(id));
+
+  // Somebody wants it asleep too: then a command is no reason any more.
+  rest("three"); bench.store.ask("room_1", "said", { act: "sleep" }, 1);
+  assert.equal(bench.store.take()[0].operation.input.only_idle, false);
+  bench.ms += MINUTE;
+  settle(bench, host);
+  assert.equal(bench.store.get("room_1").seen, "asleep");
+  // Somebody wants it awake: then it doesn't sleep.
+  awake(bench, host);
+  bench.store.ask("room_1", "under-way", { act: "set_rules", rules: { sites: [], keys: [] } }, 1);
+  assert.throws(() => rest("not-now"), refusal("COMPUTER_WAKING"));
+  settle(bench, host);
+  rest("four"); bench.store.ask("room_1", "need", { act: "wake" }, 1);
+  const before = host.acts.length;
+  settle(bench, host);
+  assert.equal(bench.store.get("room_1").seen, "awake");
+  assert.ok(!host.acts.slice(before).some((act) => act.startsWith("asleep")), "it wasn't put to sleep in between");
+});
+
+test("a stay awake has a limit and an end, and giving way holds until it is taken back", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  const { computer_id: id } = bench.room();
+  awake(bench, host);
+  for (const wrong of [-1, 1.5, COMPUTER_LIMITS.stayAwakeSecondsMost + 1, NaN]) assert.throws(() => bench.store.stayAwake("room_1", wrong), refusal("COMPUTER_LIMIT_REACHED"));
+  assert.equal(bench.store.stayAwake("room_1", 600), new Date(bench.ms + 10 * MINUTE).toISOString());
+  assert.equal(load(bench).stay_awake_until_ms, bench.ms + 10 * MINUTE);
+  assert.deepEqual([bench.store.stayAwake("room_1", 0), load(bench).stay_awake_until_ms], [null, null]);
+
+  assert.equal(bench.store.mayStart("room_1"), true);
+  bench.store.giveWay(new Set([id, "cmp_00000000000000000099"]));
+  bench.open();
+  assert.deepEqual([bench.store.mayStart("room_1"), load(bench).giving_way], [false, true]);
+  bench.store.giveWay(new Set());
+  assert.equal(bench.store.mayStart("room_1"), true);
+});
+
+test("whoever is asked to sleep for others does so, and gets in line when somebody wants it awake again", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  const { computer_id: id } = bench.room();
+  awake(bench, host);
+  host.change(id);
+  bench.ms += MINUTE;
+  bench.store.ask("room_1", "rest", { act: "rest", for_others: true }, 1);
+  bench.store.ask("room_1", "again", { act: "wake" }, 1);
+  assert.deepEqual([load(bench).wanted, load(bench).holds_memory, load(bench).waits_ms], ["asleep", true, null]);
+  const sent = [];
+  for (let round = 0; round < 3; round++) for (const due of bench.store.take(50, () => false)) { sent.push([due.kind, due.operation.input.wanted ?? "", due.operation.input.only_idle]); bench.store.observe("srv_one", host.carryOut(due)); }
+  assert.deepEqual(sent, [["save", "", true], ["ensure", "asleep", true]]);
+  assert.deepEqual([bench.store.get("room_1").seen, load(bench).wanted, load(bench).waits_ms], ["waiting", "awake", bench.ms]);
+  bench.ms += 1000;
+  settle(bench, host);
+  assert.equal(bench.store.get("room_1").seen, "awake");
 });

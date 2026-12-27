@@ -361,6 +361,8 @@ const desired = objectOf({
   cloned_from: orNull(publicationPin),
   /** Whether changes may go that no saved copy has, when this takes a workspace away. Otherwise the host refuses it. */
   lose_unsaved: flag,
+  /** The scheduler asks for this sleep, and nobody else wants it. The host looks once more, and while a command runs it stays awake. */
+  only_idle: flag,
 });
 export type DesiredComputer = ReturnType<typeof desired>;
 
@@ -423,6 +425,7 @@ function readOperation<Input>(kind: OperationKind, input: Reader<Input>, value: 
 export function readEnsure(value: unknown): ComputerOperation<DesiredComputer> {
   const operation = readOperation("ensure", desired, value);
   const { input } = operation;
+  if (input.only_idle && input.wanted !== "asleep") bad("operation.input.only_idle only goes with asleep");
   if (input.restart && input.wanted !== "awake") bad("operation.input.restart only goes with awake");
   // A published computer is where a clone starts. After that its own files count.
   if (input.cloned_from !== null && input.workspace.from !== "empty") bad("operation.input.cloned_from only goes with an empty workspace");
@@ -494,6 +497,8 @@ const saveInput = objectOf({
   saved_copy_id: savedCopyId,
   /** Hold the room's programs still from the start of the copy, because it is put to sleep, stopped or taken away next. */
   hold: flag,
+  /** For such a sleep: not while a command runs. */
+  only_idle: flag,
 });
 export type SaveInput = ReturnType<typeof saveInput>;
 export const readSave = (value: unknown) => readOperation("save", saveInput, value);

@@ -4,6 +4,7 @@ import {
   type ComputerOperation, type ComputerProblem, type ComputerRecord, type ComputerRules, type ComputerSize, type DesiredComputer,
   type PublicationPin, type SaveInput, type SavedCopyPin, type SeenState, type ToolsetPin,
 } from "./room-computer.ts";
+import type { ComputerLoad } from "./room-computer-scheduler.ts";
 
 /** The rows that say what each Backroom's computer should be, kept in the same
  * database as the room, and the operations that carry it out.
@@ -24,6 +25,9 @@ export interface ComputerStorePort {
 export type ComputerAct =
   | { act: "wake" }
   | { act: "sleep" }
+  /** The same for the scheduler, and it never gets in the way of a command. When it is only idle, every other wish
+   * comes first. When others need its place, somebody who wants it awake again waits in line like them. */
+  | { act: "rest"; for_others: boolean }
   | { act: "restart" }
   | { act: "store" }
   | { act: "save" }
@@ -40,6 +44,7 @@ const siteList = listOf(siteName, COMPUTER_LIMITS.sitesPerRoom);
 function readAct(value: ComputerAct): ComputerAct {
   switch (value.act) {
     case "wake": case "sleep": case "restart": case "store": case "save": case "reset": return objectOf({ act: oneOf(["wake", "sleep", "restart", "store", "save", "reset"]) })(value, "act");
+    case "rest": return objectOf({ act: oneOf(["rest"]), for_others: flag })(value, "act");
     case "change_toolset": return objectOf({ act: oneOf(["change_toolset"]), toolset: toolsetPin, size: oneOf(["small", "large"]), sites: siteList })(value, "act");
     case "restore": return restoring(value, "act");
     case "set_rules": return objectOf({ act: oneOf(["set_rules"]), rules: computerRules })(value, "act");
@@ -69,6 +74,16 @@ interface ComputerRow {
   filled: boolean;
   /** A server was chosen for this generation, so another one needs a new generation. */
   placed: boolean;
+  /** It is to sleep because nobody used it, and not because somebody said so. */
+  resting: boolean;
+  /** Since when somebody waits for it to be awake. */
+  waits_ms: number | null;
+  /** Commands that ran when its server last spoke of it. */
+  commands: number;
+  /** An agent asked for it to stay awake until then. */
+  stay_until_ms: number | null;
+  /** Others waited long enough for its place. */
+  giving_way: boolean;
   /** Its programs hold a lease that ended. They must not go on, whatever is wanted next. */
   must_restart: boolean;
   /** When its server last answered about it. */
@@ -162,6 +177,28 @@ export class RoomComputerStore {
     return this.all<{ body: string }>("SELECT body FROM room_computers_v1 WHERE seen<>'removed' ORDER BY computer_id").map((row) => parseRow(row.body).record);
   }
 
+  /** What the scheduler has to know of every computer. Who owns a room is the caller's to add. */
+  loads(): (Omit<ComputerLoad, "owner"> & { room_id: string })[] {
+    const open = new Map<string, { wakes: boolean; yields: boolean }>();
+    for (const op of this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE ${OPEN}`)) {
+      const before = open.get(op.computer_id);
+      open.set(op.computer_id, { wakes: wakes(op) || (before?.wakes ?? false), yields: isForOthers(op) || (before?.yields ?? false) });
+    }
+    return this.all<{ body: string }>("SELECT body FROM room_computers_v1 WHERE seen<>'removed' ORDER BY computer_id").map(({ body }) => {
+      const row = parseRow(body), { record } = row, ops = open.get(row.computer_id), holds = isUp(record) || (ops?.wakes ?? false);
+      // One that has a server, or that failed, waits only for as long as something is left to do for it.
+      const waits = !holds && record.seen !== "unknown" && (ops !== undefined || (record.server === null && record.seen !== "failed"));
+      return {
+        room_id: record.room_id, computer_id: row.computer_id, size: record.size, server: record.server, wanted: ops?.yields && record.wanted === "awake" ? "asleep" : record.wanted, seen: record.seen, powered: row.powered, holds_memory: holds, waits_ms: waits ? row.waits_ms : null,
+        seen_ms: Date.parse(record.seen_at), last_used_ms: record.last_used_at === null ? null : Date.parse(record.last_used_at), commands_running: row.commands, stay_awake_until_ms: row.stay_until_ms, unsaved: isDirty(row), giving_way: row.giving_way,
+      };
+    });
+  }
+  /** Whether a new command may start. One that gives way finishes what runs, and then it's somebody else's turn. */
+  mayStart(roomId: string): boolean {
+    return !(this.forRoom(roomId)?.giving_way ?? false);
+  }
+
   /* ---------------------------------------------- the room's own events -- */
 
   /** Called in the transaction that creates the room. Calling it again changes nothing. */
@@ -179,7 +216,7 @@ export class RoomComputerStore {
           last_used_at: null, problem: null,
         },
         rules: { sites: given.sites, keys: [] }, powered: given.powered, workspace: { from: "empty", saved_copy: null },
-        opened_lease: null, revision: 0, failures: 0, changed_ms: null, filled: false, placed: false, must_restart: false, heard_ms: this.port.now(), off_ms: given.powered ? null : this.port.now(), lose_unsaved: true, files_since: 1, undo: null, highest: { generation: 1, workspace: { from: "empty", saved_copy: null } },
+        opened_lease: null, revision: 0, failures: 0, changed_ms: null, filled: false, placed: false, must_restart: false, resting: false, waits_ms: null, commands: 0, stay_until_ms: null, giving_way: false, heard_ms: this.port.now(), off_ms: given.powered ? null : this.port.now(), lose_unsaved: true, files_since: 1, undo: null, highest: { generation: 1, workspace: { from: "empty", saved_copy: null } },
       };
       row.record.computer_id = row.computer_id;
       this.port.sql.exec("INSERT INTO room_computers_v1(computer_id,room_id,seen,wanted,server,body) VALUES(?,?,?,?,?,?)",
@@ -250,12 +287,15 @@ export class RoomComputerStore {
 
   private accept(row: ComputerRow, opId: string, asked: string, act: ComputerAct): void {
     const { record } = row, saveFirst = () => (canSave(row) ? this.enqueueSave(row, opId) : null);
+    if (act.act === "rest" && (record.seen !== "awake" || record.wanted !== "awake" || row.commands > 0 || this.openCount(row.computer_id) > 0)) throw new ComputerRefusal("COMPUTER_WAKING", "it isn't awake and idle");
     const losesFiles = act.act === "store" || ((act.act === "restore" || act.act === "remove") && !act.without_saving);
     if (losesFiles && isDirty(row) && !canSave(row)) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", `it is ${record.seen}, so its files can't be read`);
+    if (act.act !== "rest" && act.act !== "save" && act.act !== "set_rules") row.resting = false;
     if (record.server === null && act.act !== "wake" && act.act !== "restart") return this.withoutMachine(row, opId, asked, act);
     switch (act.act) {
       case "wake":
         record.wanted = "awake";
+        if (record.seen === "awake") record.last_used_at = this.iso();
         // Whoever wants it awake now doesn't want it stored any more.
         this.dropStores(row.computer_id);
         this.save(row);
@@ -263,8 +303,9 @@ export class RoomComputerStore {
         // Awake already, with nothing else under way: there is nothing to send.
         if (record.seen === "awake" && row.opened_lease === record.lease_generation && this.openCount(row.computer_id) === 1) this.finish(this.op(opId)!, "done", null);
         return;
-      case "sleep": {
+      case "sleep": case "rest": {
         const after = saveFirst();
+        row.resting = act.act === "rest";
         record.wanted = record.seen === "off" || !row.powered ? "off" : "asleep";
         this.backFromWaiting(row);
         this.save(row);
@@ -396,8 +437,10 @@ export class RoomComputerStore {
 
   /** The operations to send now: the oldest open one of each computer, and
    * never two for one computer. Taking one counts as sending it, so a caller
-   * that dies after this sends the same bytes again later. */
-  take(most = 50): DueOperation[] {
+   * that dies after this sends the same bytes again later. `letIn` is the
+   * scheduler's word on whether a computer may start to use a server's memory
+   * now. One that may not waits, and is asked about again with every call. */
+  take(most = 50, letIn: (computer: string) => boolean = () => true): DueOperation[] {
     return this.port.atomic(() => {
       const taken: DueOperation[] = [];
       for (;;) {
@@ -407,6 +450,7 @@ export class RoomComputerStore {
             AND o.seq=(SELECT min(seq) FROM room_computer_operations_v1 p WHERE p.computer_id=o.computer_id AND p.${OPEN})
           ORDER BY o.due_ms,o.seq LIMIT 1`, now)[0];
         if (!next || taken.length >= most) return taken;
+        if (next.kind === "ensure" && next.wire === null && !letIn(next.computer_id) && this.mustWait(next)) continue;
         let due: DueOperation | null;
         try { due = this.send(next, now); } catch (error) {
           if (!(error instanceof ComputerRefusal)) throw error;
@@ -417,6 +461,23 @@ export class RoomComputerStore {
         if (due) taken.push(due);
       }
     });
+  }
+
+  /** Whether an operation would make a computer use memory that it doesn't use yet. Then it stays where it is, and says why. */
+  private mustWait(op: OpRow): boolean {
+    const row = this.row(op.computer_id)!, { record } = row, { act } = JSON.parse(op.act) as ComputerAct;
+    if (record.wanted !== "awake" || act === "store" || act === "remove" || this.holdsMemory(row)) return false;
+    if (record.seen !== "waiting" && seenCanBecome(record.seen, "waiting")) {
+      record.problem = new ComputerRefusal("COMPUTER_NO_SPACE").toProblem();
+      this.see(row, "waiting", this.port.now());
+      this.save(row);
+    }
+    this.port.sql.exec("UPDATE room_computer_operations_v1 SET due_ms=? WHERE op_id=?", this.port.now() + 1_000, op.op_id);
+    return true;
+  }
+  /** Awake, or on its way there, or perhaps so as far as anybody knows. */
+  private holdsMemory(row: ComputerRow): boolean {
+    return isUp(row.record) || this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE computer_id=? AND ${OPEN}`, row.computer_id).some(wakes);
   }
 
   private send(op: OpRow, now: number): DueOperation | null {
@@ -432,13 +493,15 @@ export class RoomComputerStore {
       const before = this.op(op.after_op);
       // One that nobody can find any more wasn't shown to have worked.
       if (before?.state !== "done") {
-        this.finish(op, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
+        const problem = before?.problem?.includes("COMPUTER_STAYED_AWAKE") ? faultProblem("COMPUTER_STAYED_AWAKE") : new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem();
+        this.finish(op, "failed", problem);
         // It was going to sleep. It stays as it is, and is asked again later.
         if (row.record.wanted === "asleep" && row.record.seen === "awake") row.record.wanted = "awake";
         // It was to be stored, and its room is off: then it is only stopped, with its files on its disk.
         const stops = row.record.wanted === "stored" && !row.powered;
         if (stops) row.record.wanted = "off";
-        row.record.problem = new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem();
+        row.resting = false;
+        row.record.problem = problem.code === "COMPUTER_STAYED_AWAKE" ? null : problem;
         this.save(row);
         if (stops) this.enqueueNeeded(row, `instead:${op.op_id}`, true);
         return null;
@@ -453,8 +516,8 @@ export class RoomComputerStore {
       const copy = savedCopyIdFor(op.op_id);
       if (!wire) {
         // What waits for it takes the machine's programs away or puts them to sleep, so they write nothing more after it.
-        const hold = this.all(`SELECT 1 FROM room_computer_operations_v1 WHERE after_op=? AND ${OPEN}`, op.op_id).length > 0;
-        wire = readSave(makeOperation("save", { op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, expires_at: iso(now + OPERATION_LIFE_MS), input: { saved_copy_id: copy, hold } }));
+        const after = this.all<OpRow>(`SELECT * FROM room_computer_operations_v1 WHERE after_op=? AND ${OPEN}`, op.op_id), hold = after.length > 0;
+        wire = readSave(makeOperation("save", { op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, expires_at: iso(now + OPERATION_LIFE_MS), input: { saved_copy_id: copy, hold, only_idle: hold && (this.forRest(row) || after.some(isForOthers)) } }));
         this.port.sql.exec("INSERT INTO room_computer_copies_v1(saved_copy_id,computer_id,generation) VALUES(?,?,?)", copy, row.computer_id, row.record.generation);
       }
       this.port.sql.exec("UPDATE room_computer_operations_v1 SET state='sent',wire=?,attempts=attempts+1,due_ms=? WHERE op_id=?", JSON.stringify(wire), Math.min(now + retryAfter(op.attempts), until), op.op_id);
@@ -466,7 +529,7 @@ export class RoomComputerStore {
       const { restart } = this.begin(row, act);
       if (before !== null) row.undo ??= { generation: row.record.generation, row: before, sites: null };
       if (row.undo !== null && act.act === "change_toolset") row.undo.sites = act.sites;
-      wire = makeOperation("ensure", { op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, expires_at: iso(now + OPERATION_LIFE_MS), input: this.desired(row, restart) });
+      wire = makeOperation("ensure", { op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, expires_at: iso(now + OPERATION_LIFE_MS), input: this.desired(row, restart, isForOthers(op)) });
       readEnsure(wire);
       this.save(row);
     }
@@ -475,14 +538,15 @@ export class RoomComputerStore {
     return { kind: "ensure", server: row.record.server!, operation: wire as ComputerOperation<DesiredComputer>, copy: input.wanted === "awake" ? input.workspace.saved_copy?.id ?? null : null };
   }
 
-  private desired(row: ComputerRow, restart: boolean): DesiredComputer {
-    const { record } = row;
+  private forRest(row: ComputerRow): boolean { return row.resting && row.record.wanted === "asleep"; }
+  private desired(row: ComputerRow, restart: boolean, forOthers: boolean): DesiredComputer {
+    const { record } = row, yields = forOthers && record.wanted === "awake";
     // A store counts on a copy, so nothing unsaved goes with it. While the files of this generation aren't
     // there yet, it is the machine before that goes, and whether that may lose something was said already.
     const lose = row.lose_unsaved && (record.wanted !== "stored" || !row.filled);
     return {
-      wanted: record.wanted, restart, lease_generation: record.lease_generation, toolset: record.toolset, size: record.size, rules: row.rules,
-      workspace: row.workspace, cloned_from: row.workspace.from === "empty" ? record.cloned_from : null, lose_unsaved: lose,
+      wanted: yields ? "asleep" : record.wanted, restart: restart && !yields, lease_generation: record.lease_generation, toolset: record.toolset, size: record.size, rules: row.rules,
+      workspace: row.workspace, cloned_from: row.workspace.from === "empty" ? record.cloned_from : null, lose_unsaved: lose, only_idle: yields || this.forRest(row),
     };
   }
 
@@ -531,6 +595,7 @@ export class RoomComputerStore {
       const missed = this.see(row, to, Date.parse(report.seen_at));
       row.opened_lease = report.seen === "awake" ? report.lease_generation : null;
       row.filled = report.filled;
+      row.commands = report.commands_running;
       if (report.seen === "off" || to === "stored" || to === "none") row.must_restart = false;
       // There was no space, and nothing of it is there. Any server may take it now.
       const free = to === "waiting" && !row.filled && row.workspace.from !== "keep" && this.openCount(row.computer_id) === 0;
@@ -574,6 +639,8 @@ export class RoomComputerStore {
     row.failures = state === "done" ? 0 : row.failures + 1;
     if (state === "done" && op.kind === "ensure" && op.wire !== null && (JSON.parse(op.wire) as ComputerOperation<DesiredComputer>).input.restart) row.must_restart = false;
     this.finish(op, state, problem);
+    // It turned out to be in use. That is nothing to try again: the scheduler looks for itself.
+    if (state === "failed" && problem?.code === "COMPUTER_STAYED_AWAKE" && this.forRest(row) && row.powered) { row.record.wanted = "awake"; row.resting = false; }
     // Something was written after the copy was taken. The host did nothing, so the computer is what it was.
     if (state === "refused" && problem?.code === "COMPUTER_SAVE_FAILED") this.undo(row, op);
   }
@@ -661,6 +728,24 @@ export class RoomComputerStore {
     });
   }
 
+  /** An agent needs it awake although nothing seems to use it. Asking again counts from then, and 0 ends it. */
+  stayAwake(roomId: string, seconds: number): string | null {
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > COMPUTER_LIMITS.stayAwakeSecondsMost) throw new ComputerRefusal("COMPUTER_LIMIT_REACHED", "too long to stay awake");
+    return this.port.atomic(() => {
+      const row = this.need(roomId);
+      row.stay_until_ms = seconds === 0 ? null : this.port.now() + seconds * 1000;
+      this.save(row);
+      return row.stay_until_ms === null ? null : iso(row.stay_until_ms);
+    });
+  }
+  /** These computers finish the commands that run and take no new ones, until a later call leaves them out. */
+  giveWay(computers: ReadonlySet<string>): void {
+    this.port.atomic(() => {
+      const now = this.all<{ body: string }>("SELECT body FROM room_computers_v1 WHERE seen<>'removed' AND json_extract(body,'$.giving_way')=1").map(({ body }) => parseRow(body));
+      for (const row of now) if (!computers.has(row.computer_id)) { row.giving_way = false; this.save(row); }
+      for (const id of computers) { const row = this.row(id); if (row && !row.giving_way) { row.giving_way = true; this.save(row); } }
+    });
+  }
   touch(roomId: string): void {
     this.port.atomic(() => {
       const row = this.need(roomId);
@@ -751,6 +836,7 @@ export class RoomComputerStore {
   }
   private save(row: ComputerRow): void {
     readComputerRecord(row.record);
+    row.waits_ms = row.record.wanted === "awake" && row.record.seen !== "awake" ? row.waits_ms ?? this.port.now() : null;
     this.port.sql.exec("UPDATE room_computers_v1 SET seen=?,wanted=?,server=?,body=? WHERE computer_id=?", row.record.seen, row.record.wanted, row.record.server, printRow(row), row.computer_id);
   }
   private need(roomId: string): ComputerRow {
@@ -787,6 +873,11 @@ function parseRow(body: string): ComputerRow {
   const row = JSON.parse(body) as ComputerRow;
   row.record = readComputerRecord(row.record);
   // Rows of the first version have none of these.
+  row.resting ??= false;
+  row.waits_ms ??= null;
+  row.commands ??= 0;
+  row.stay_until_ms ??= null;
+  row.giving_way ??= false;
   row.off_ms ??= row.powered ? null : row.heard_ms;
   row.lose_unsaved ??= true;
   row.files_since ??= row.workspace.from === "keep" ? 1 : row.record.generation;
@@ -798,5 +889,10 @@ const fromSaved = (saved: SavedCopyPin | null): ComputerRow["workspace"] =>
   saved ? { from: "saved", saved_copy: { id: saved.id, digest: saved.digest } } : { from: "empty", saved_copy: null };
 const isDirty = (row: ComputerRow) =>
   row.record.server !== null && row.changed_ms !== null && (row.record.saved_copy === null || row.changed_ms > Date.parse(row.record.saved_copy.taken_at));
+/** Awake or on its way there, as far as anybody knows. */
+const isUp = ({ seen, last_known }: ComputerRecord) => ["awake", "preparing"].includes(last_known?.seen ?? seen);
+/** Whether an operation that was sent makes a computer awake. */
+const wakes = (op: OpRow) => op.state === "sent" && op.kind === "ensure" && (JSON.parse(op.wire!) as ComputerOperation<DesiredComputer>).input.wanted === "awake";
+const isForOthers = (op: OpRow) => { const act = JSON.parse(op.act) as ComputerAct; return act.act === "rest" && act.for_others; };
 /** Only an awake machine can be read, so only there can a save be taken. */
 const canSave = (row: ComputerRow) => row.record.seen === "awake" && isDirty(row);

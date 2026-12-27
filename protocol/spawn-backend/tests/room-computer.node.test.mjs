@@ -21,7 +21,7 @@ const record = (over = {}) => ({
 });
 const wanted = (over = {}) => ({
   wanted: "awake", restart: false, lease_generation: 7, toolset: { id: "base", version: 4, digest: sha("1") }, size: "small",
-  rules: { sites: ["github.com"], keys: [] }, workspace: { from: "keep", saved_copy: null }, cloned_from: null, lose_unsaved: false, ...over,
+  rules: { sites: ["github.com"], keys: [] }, workspace: { from: "keep", saved_copy: null }, cloned_from: null, lose_unsaved: false, only_idle: false, ...over,
 });
 const operation = (kind, input) => makeOperation(kind, { op_id: id.op, computer_id: id.computer, generation: 3, expires_at: at, input });
 const report = (over = {}) => ({
@@ -145,7 +145,7 @@ test("commands and files are bounded before a host does anything", () => {
 
 test("bytes only move over one-use https addresses", () => {
   const place = { put_address: "https://store.example/put?once=1", get_address: "https://store.example/get?once=2", key: "k".repeat(43) };
-  const save = (over) => ({ operation: operation("save", { saved_copy_id: id.save, hold: true }), place: { ...place, ...over } });
+  const save = (over) => ({ operation: operation("save", { saved_copy_id: id.save, hold: true, only_idle: false }), place: { ...place, ...over } });
   assert.deepEqual(readPlacedSave(save()), save());
   for (const address of ["http://store.example/x", "https://user:word@store.example/x", "file:///etc/passwd", "https://store.example/#x", "nowhere", null]) assert.throws(() => readPlacedSave(save({ put_address: address })), invalid, address);
   for (const key of ["", "k".repeat(42), "k".repeat(42) + "=", null]) assert.throws(() => readPlacedSave(save({ key })), invalid, String(key));
@@ -153,7 +153,7 @@ test("bytes only move over one-use https addresses", () => {
   const back = { operation: operation("ensure", wanted({ workspace: { from: "saved", saved_copy: { id: id.save, digest: sha("5") } } })), place: { ...place, put_address: null } };
   assert.deepEqual(readPlacedEnsure(back), back);
   assert.equal(readPlacedEnsure({ ...back, place: null }).place, null, "it can come later");
-  assert.throws(() => readSave(operation("save", { saved_copy_id: id.save, hold: true, ...place })), invalid, "a place is no part of an operation");
+  assert.throws(() => readSave(operation("save", { saved_copy_id: id.save, hold: true, only_idle: false, ...place })), invalid, "a place is no part of an operation");
   const copy = (over) => operation("copy_artifact", { direction: "in", path: "a.bin", address: "https://store.example/a", sha256: sha("3"), bytes: 10, ...over });
   assert.deepEqual(readArtifactCopy(copy()), copy());
   readArtifactCopy(copy({ direction: "out", sha256: null, bytes: null }));

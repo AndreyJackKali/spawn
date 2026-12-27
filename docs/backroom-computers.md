@@ -245,7 +245,19 @@ To sleep:
 3. Close the gateway for this machine.
 4. Ask virtax to hibernate and wait. virtax can call it off **[V]**. Then open the gateway again, stay `awake` and try later.
 
-When memory runs short, the scheduler puts the computer to sleep that has been idle longest. It never interrupts a running command to make space.
+Just before step 2 and again before step 4 the host looks whether a command runs after all. If one does, the computer stays `awake` with `COMPUTER_STAYED_AWAKE`. Only a sleep that a person or an agent asked for goes on all the same.
+
+### Who gets the memory
+
+The scheduler makes a plan every few seconds from the records and from what each server says of itself. Without its word nothing that uses more memory is sent to a server. **It never interrupts a running command to make space.** Its starting values, none of them measured, are in `SCHEDULE` (`protocol/spawn-backend/src/core/room-computer-scheduler.ts`).
+
+- **Order.** Whoever has the fewest computers awake goes first, and then whoever has waited longest. So an owner's second computer can wait for long on a full server, and their first one can't be passed by it. Those who wait read `waiting` with `COMPUTER_NO_SPACE`.
+- **Where.** A new computer goes to the server with the most free memory that answers and takes new ones. One that sleeps wakes where its disk is.
+- **Large ones.** The server where the first in line will fit soonest is kept for it, so small computers don't pass a large one for ever.
+- **Making place.** First the computer sleeps that was idle longest, if that is at least 1 minute. If somebody has waited 5 minutes and everything there is busy, a computer that has been awake for 30 minutes gives way, if its owner has more awake than the one who waits. It finishes the commands that run, takes no new ones, and sleeps. If its room wants it awake again right then, it gets in line like everybody else.
+- **An owner's limit.** Over it, their own idle computer makes place for the one they ask for.
+
+A wait therefore ends when somebody's command does, which can take 2 hours. On a server that is too small for its rooms this is common, and the answer to that is a larger server or another one.
 
 ### Wake
 
@@ -508,6 +520,8 @@ The existing limit on Backrooms per owner is unchanged.
 | 70% | Stores the computers that have slept longest |
 | 85% | Makes and wakes no more, and says `waiting` |
 | 95% | Alerts a person |
+
+The part in use counts the memory of the computers that are awake as well, because that is what they write there when they go to sleep. At 85% only the ones that are awake go on, and there is room for all of them to sleep. The alert goes by what is really written.
 
 An asleep computer costs its changed disk plus the memory it used, so a small one is between about 1 and 4 GiB. As an example only: a server with a 100 GB disk leaves about 40 GiB after both reserves and the tool sets, which is 10 to 40 sleeping computers. Storing unused ones is what makes the number of Backrooms independent of the number of servers.
 
