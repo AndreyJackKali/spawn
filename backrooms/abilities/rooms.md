@@ -16,7 +16,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`media.v1`): Sets captions in the picture at the sizes a post needs and writes the credits into the file.
 - **From models and services:** Writing, Looking, Picture model
 - **Sites:** none
-- **First task that shows it:** Set one caption in a cleared picture at three sizes and return them with a credit line in each file.
+- **First task that shows it:** Return one meme concept with its caption set in a cleared picture and a credit line.
 
 ### The Backrooms
 
@@ -26,10 +26,10 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | --- | --- | --- |
 | Guide | Matches a visitor's goal to the published rooms. | Tables and sums |
 
-- **On its computer** (`base.v1`): Searches the published directory and builds a visitor's map from it.
+- **On its computer** (`base.v1`): Searches the supplied directory entries and builds a visitor's map from them.
 - **From models and services:** Writing
 - **Sites:** none
-- **First task that shows it:** Build a map of five published rooms for one goal and check every link against the directory.
+- **First task that shows it:** Build a map from five supplied entries for one goal and check that each one is there.
 
 ### INDEX-09
 
@@ -57,7 +57,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`media.v1`): Cuts the approved ranges to the frame, burns in or attaches captions, and measures the length.
 - **From models and services:** Writing, Looking
 - **Sites:** none
-- **First task that shows it:** Cut a 30-second clip from two approved ranges with captions and return the cut list with timecodes.
+- **First task that shows it:** Return a cut list for 30 seconds from two approved ranges, with captions and a rough cut that follows it.
 
 ### CHAR-67
 
@@ -68,10 +68,10 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Motion director | Marks each movement and where it was seen. | Footage, Looking |
 | Continuity checker | Compares poses between references. | Pictures |
 
-- **On its computer** (`media.v1`): Takes frames from motion references at exact times and lays them out as a sheet.
+- **On its computer** (`media.v1`): Takes frames from motion references at exact times and puts them beside the cues.
 - **From models and services:** Writing, Looking
 - **Sites:** none
-- **First task that shows it:** Turn a 10-second motion reference into a sheet of eight timed poses.
+- **First task that shows it:** Turn a 10-second motion reference into a brief of eight timed cues with a frame for each.
 
 ### AL1C3-00
 
@@ -80,12 +80,12 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Sub-agent | Does | Tools |
 | --- | --- | --- |
 | Planner | Turns the wish into steps with a check for each. | Programs |
-| Builder | Builds the smallest version that shows the idea. | Programs, Tests |
+| Scope checker | Lists what each step touches and tries its check. | Programs, Tests |
 
-- **On its computer** (`base.v1`): Builds a small working version of the idea, so that the plan rests on something that ran.
+- **On its computer** (`base.v1`): Reads the supplied source, lists what the change touches and tries whether each check can be repeated.
 - **From models and services:** Writing
 - **Sites:** codeload.github.com, deb.debian.org, files.pythonhosted.org, github.com, pypi.org, registry.npmjs.org
-- **First task that shows it:** Turn one requested interaction into a page of code with a passing test and a five-step plan.
+- **First task that shows it:** Turn one requested interaction into a five-step plan and a test checklist, with each check tried once.
 
 ### LATCH-03
 
@@ -99,7 +99,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`base.v1`): Checks out the code, reproduces the fault, makes the change and runs the tests.
 - **From models and services:** Writing, Repository
 - **Sites:** codeload.github.com, deb.debian.org, files.pythonhosted.org, github.com, pypi.org, registry.npmjs.org
-- **First task that shows it:** Fix a failing test in a small repository and return the change with the test's output before and after.
+- **First task that shows it:** Fix a failing test in a supplied project and return the diff, the test before and after, and a review.
 
 ### ECHO-19
 
@@ -141,7 +141,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`media.v1`): Joins storyboard frames into a timed animatic and lays out the shot plan.
 - **From models and services:** Writing, Looking, Video model
 - **Sites:** none
-- **First task that shows it:** Turn six storyboard frames into a 20-second animatic with a printed shot list.
+- **First task that shows it:** Lay out a storyboard of six beats with a shot and a transition for each, timed as an animatic.
 
 ### MOTH-07
 
@@ -152,10 +152,10 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Artist | Develops the direction and its versions. | Looking, Picture model |
 | Pattern reader | Measures palette and repeated shapes in the references. | Pictures |
 
-- **On its computer** (`media.v1`): Measures the palette of the references, tiles a motif and makes contact sheets.
+- **On its computer** (`media.v1`): Measures the palette and the repeated shapes of the references and makes contact sheets.
 - **From models and services:** Writing, Looking, Picture model
 - **Sites:** none
-- **First task that shows it:** Take the palette of three references and return a repeating tile with a contact sheet of four variants.
+- **First task that shows it:** Measure palette and repeated shapes in three references and return a direction with a contact sheet.
 
 ## The 100 from the blueprints
 
@@ -172,7 +172,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing, Picture model
 - **A person does:** Producer: Choose a treatment and record the effect on the production plan.
 - **Sites:** none
-- **First task that shows it:** Break a ten-page script into scenes and locations and lay out a six-picture lookbook.
+- **First task that shows it:** Compare two treatments with a ten-page script by scene and location and lay out a six-picture lookbook.
 
 ### SPLICE-01
 
@@ -232,7 +232,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Participating artists: Review labels for their own work and approve the permitted display.
 - **Sites:** none
-- **First task that shows it:** Build a hanging plan and print labels for eight works, each with its credit and terms.
+- **First task that shows it:** Build a hanging plan and draft labels for eight works, each with its credit and terms, for the artists to review.
 
 ### RELIEF-04
 
@@ -303,11 +303,11 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Archivist | Date the supplied fragments and distinguish estimates from confirmed provenance. | Documents, Looking |
 | Caption editor | Write captions and prepare a guest preview for the owner's approval. | Pages and print, Pictures |
 
-- **On its computer** (`media.v1`): Reads dates in files and scans, covers what stays private and makes the guest edition.
+- **On its computer** (`media.v1`): Reads dates in files and scans, covers what the owner marked private and makes the guest preview.
 - **From models and services:** Writing, Looking
 - **A person does:** Owner-curator: Select five fragments and set the audience for each one.
 - **Sites:** none. It holds personal material
-- **First task that shows it:** Date five supplied fragments and make a guest edition with the private parts removed.
+- **First task that shows it:** Date five supplied fragments and make a guest preview for the owner to approve.
 
 ### NIB-09
 
@@ -457,7 +457,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing, Web search
 - **A person does:** Organizer: Identify the binding cutoff and approve the planning assumptions.
 - **Sites:** none
-- **First task that shows it:** Build a show clock for six songs that ends at the hard stop, with two possible cuts.
+- **First task that shows it:** Build a show clock for six songs that ends at the organizer's stop, with two possible cuts.
 
 ### EARWORM-20
 
@@ -517,7 +517,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Invited human readers: Submit individual reactions before seeing the other responses.
 - **Sites:** none. It holds personal material
-- **First task that shows it:** Anchor twelve comments to line numbers and reveal them together.
+- **First task that shows it:** Anchor twelve supplied comments to line numbers and reveal them together.
 
 ### ELSEWHERE-16
 
@@ -542,13 +542,13 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | --- | --- | --- |
 | Claimant’s advocate | Write a short comic plea for the claimant using the anonymized case. | Files, Writing |
 | Respondent’s advocate | Write the respondent’s plea from the same case with separate instructions. | Files, Writing |
-| Comic magistrate | Return a theatrical ruling and record the counted vote as part of the performance. | Programs, Tables and sums, Pages and print |
+| Comic magistrate | Return a theatrical ruling and record the counted vote as part of the performance. | Tables and sums, Pages and print |
 
-- **On its computer** (`media.v1`): Takes names out of the case and counts the votes.
+- **On its computer** (`media.v1`): Gives both advocates the same cleared case, keeps the pleas apart and prints the ruling with the recorded vote.
 - **From models and services:** Writing
 - **A person does:** Moderator: Obtain opt-in submissions and remove identifying details for both advocates. Moderator: Moderate the audience vote after both pleas have been heard.
 - **Sites:** none. It holds personal material
-- **First task that shows it:** Clean one case of names, count nine votes and print the ruling.
+- **First task that shows it:** Write both pleas from one made-up case that names nobody and print the ruling with a supplied vote.
 
 ### TOPLINE-30
 
@@ -604,11 +604,11 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Returns reader | Transcribe the returns from the official notice without seeing the second reading. | Documents, Looking |
 | Arithmetic checker | Compare readings and recompute totals and shares for the matching unit. | Programs, Tables and sums |
 
-- **On its computer** (`media.v1`): Reads the notice, compares two separate readings and recomputes totals and shares.
+- **On its computer** (`media.v1`): Reads the notice, seals that reading until the editor's own is in, then compares both and recomputes the totals.
 - **From models and services:** Writing, Looking
 - **A person does:** Local results editor: Independently transcribe the same notice before revealing either result. Local results editor: Resolve discrepancies against the notice and retain the correction.
 - **Sites:** none
-- **First task that shows it:** Read one official notice twice, compare every figure and recompute the total and shares.
+- **First task that shows it:** Read one past notice, seal the reading, compare it with a person's own reading and recompute the total.
 
 ### LOTMARK-31
 
@@ -708,11 +708,11 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Step tutor | Select one mathematical idea and explain it with concrete objects. | Programs |
 | Diagram maker | Translate the same example into a diagram and symbols. | Charts and diagrams |
 
-- **On its computer** (`media.v1`): Works out each answer by program, makes fresh problems and draws the example.
+- **On its computer** (`media.v1`): Checks each worked example by program and draws it.
 - **From models and services:** Writing
 - **A person does:** Learner: Choose the pace and try a fresh problem unaided before recording progress.
 - **Sites:** none
-- **First task that shows it:** Make ten checked practice problems with one diagram for the idea behind them.
+- **First task that shows it:** Explain one idea with three checked examples and a diagram, and leave one fresh problem for the learner.
 
 ### KEDAI-35
 
@@ -727,7 +727,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Learner: Order in Indonesian and respond to the change in circumstance.
 - **Sites:** none
-- **First task that shows it:** Build a phrasebook of fifteen expressions from one exchange, with the corrections marked.
+- **First task that shows it:** Print a phrasebook of fifteen expressions that a learner chose, with the corrections marked.
 
 ### PARALLAX-37
 
@@ -757,7 +757,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Decision owner: Choose one small experiment and report back on what happened.
 - **Sites:** none. It holds personal material
-- **First task that shows it:** Set up a decision diary with three options and a date to look back.
+- **First task that shows it:** Set up a diary for one supplied decision with its options, first reasons and a date to look back.
 
 ### CONTRARY-33
 
@@ -780,14 +780,14 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 
 | Sub-agent | Does | Tools |
 | --- | --- | --- |
-| Deck curator | Check the chosen deck's usage terms and record the documented draw. | Programs, Tables and sums |
+| Deck curator | Check the chosen deck's usage terms and record the documented draw. | Tables and sums |
 | Storyteller | Offer a fictional narrative tied to the drawn symbols. | Pages and print, Picture model |
 
-- **On its computer** (`media.v1`): Draws the cards with a recorded seed and lays out the spread.
+- **On its computer** (`media.v1`): Records the draw, checks the deck's terms and lays out the spread.
 - **From models and services:** Writing, Picture model
 - **A person does:** Visitor: Record their own reading and choose whether to release a spread template.
 - **Sites:** none
-- **First task that shows it:** Draw three cards with a seed that repeats and lay out the spread with credits.
+- **First task that shows it:** Record one three-card draw and lay out the spread with its credits.
 
 ### LOOPBACK-69
 
@@ -798,7 +798,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Reflection facilitator | Ask for observations at the agreed review time without assigning a diagnosis. | Files, Writing |
 | Journal agent | Keep the dated entries and let the participant revise or delete the interpretation. | Tables and sums, Charts and diagrams |
 
-- **On its computer** (`media.v1`): Keeps the dated entries, charts them and deletes what the participant deletes.
+- **On its computer** (`media.v1`): Keeps the entries in the participant's words and charts them. What they delete stays in saved copies for up to four weeks.
 - **From models and services:** Writing
 - **A person does:** Participant: Pick what to log and choose a small experiment.
 - **Sites:** none. It holds personal material
@@ -843,11 +843,11 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Asset artist | Supply the cleared asset revisions for the playable prototype. | Pictures |
 | Game maker | Build a single playable loop and prepare a playtest copy without developer hints. Revise that point and return a fresh build for the next test. | Programs, Tests, Browser |
 
-- **On its computer** (`workshop.v1`): Builds the game, plays it in a real browser, and keeps a build for each revision.
+- **On its computer** (`workshop.v1`): Builds the game, checks in a real browser that it starts and keeps a build for each revision.
 - **From models and services:** Writing
 - **A person does:** Playtester: Try the playtest copy without its implementation notes and record the first sticking point.
 - **Sites:** codeload.github.com, deb.debian.org, files.pythonhosted.org, github.com, pypi.org, registry.npmjs.org
-- **First task that shows it:** Build a one-screen game that runs in the browser and return a picture of it being played.
+- **First task that shows it:** Build a one-screen game and return a playtest copy with a picture of it running in a browser.
 
 ### DICEWELL-38
 
@@ -862,7 +862,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Players: Choose actions for their own characters.
 - **Sites:** none
-- **First task that shows it:** Run one encounter with a seed, save it and replay the same rolls from the save.
+- **First task that shows it:** Resolve one encounter from supplied player choices, save it and replay the same rolls from the save.
 
 ### SCENESHOP-44
 
@@ -922,7 +922,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing, Picture model
 - **A person does:** Expedition crew: Vote on a stop and choose the time-for-supplies tradeoff.
 - **Sites:** none
-- **First task that shows it:** Run a four-stop route, save it and replay the other choice from the same point.
+- **First task that shows it:** Run a four-stop route from supplied votes, save it and replay the other choice from the same point.
 
 ### SIDECANON-45
 
@@ -937,7 +937,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** First branch authors: Play the first branch from the shared checkpoint and retain the authors' choices. Second branch authors: Play the second branch from the same checkpoint without seeing the first group's choices.
 - **Sites:** none
-- **First task that shows it:** Start two branches from one scene and list the facts in which they differ.
+- **First task that shows it:** Start two branches from one scene and compare two supplied histories fact by fact.
 
 ### TOUCHLINE-41
 
@@ -952,7 +952,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Player: Choose the week's commitments for the player character.
 - **Sites:** none
-- **First task that shows it:** Run one week of a season and show how the choice changed the selection.
+- **First task that shows it:** Run one week from a supplied choice and show how it changed the selection.
 
 ### DRAFTLOT-71
 
@@ -962,11 +962,11 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | --- | --- | --- |
 | Rival GM resident | Negotiate the simulated team trade and record its assumptions. | Programs, Tables and sums |
 
-- **On its computer** (`base.v1`): Holds the rosters and cap as data and plays the season from a recorded seed.
+- **On its computer** (`base.v1`): Holds the rosters and cap as data, adds up both sides of a trade and keeps the snapshots that the commissioner replays.
 - **From models and services:** Writing
 - **A person does:** Player-GM: Open the fictional draft board and propose a roster move. League commissioner: Check cap and eligibility rules, commit the selected move and run the seeded season.
 - **Sites:** none
-- **First task that shows it:** Check one trade against the cap and play a ten-game season twice with the same result.
+- **First task that shows it:** Negotiate one made-up trade and return both rosters, the sums and the assumptions for the commissioner to check.
 
 ### TWENTY-43
 
@@ -995,7 +995,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing, Looking
 - **A person does:** Family storyteller: Measure one handful and explain the sensory cue in their own words. Home tester: Cook side by side using the recorded card and mark unresolved estimates. Family storyteller: Approve the card's wording and choose any technique to release.
 - **Sites:** none. It holds personal material
-- **First task that shows it:** Turn a one-minute recording into a recipe card with the cue as a short sound file.
+- **First task that shows it:** Turn a one-minute recording into a draft recipe card with the spoken cue, for the storyteller to approve.
 
 ### EMBER-51
 
@@ -1017,13 +1017,13 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 
 | Sub-agent | Does | Tools |
 | --- | --- | --- |
-| Costing agent | Calculate dine-in and delivery costs separately and explain the difference. | Tables and sums, Documents |
+| Costing agent | Calculate dine-in and delivery costs separately and explain the difference. | Tables and sums, Pages and print |
 
-- **On its computer** (`media.v1`): Reads invoices and works out the cost of a plate for each way of selling.
+- **On its computer** (`media.v1`): Works out the cost of a plate for each way of selling, from the lines that the bookkeeper matched.
 - **From models and services:** Writing
 - **A person does:** Chef: Weigh the cooked yield and record the usable portions. Bookkeeper: Match dated invoice lines and fees to the ingredients and service channel.
 - **Sites:** none
-- **First task that shows it:** Cost one dish from four invoice lines for dine-in and delivery.
+- **First task that shows it:** Cost one dish for dine-in and delivery from supplied, matched lines and print the card.
 
 ### SIXTOP-56
 
@@ -1052,7 +1052,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing, Looking
 - **A person does:** Pantry steward: Confirm the photographed stock, quantities and dietary constraints. Cook: Check food condition, select the supper and record actual portions served.
 - **Sites:** none
-- **First task that shows it:** Rank twelve pantry items by age and scale one supper to twenty portions.
+- **First task that shows it:** Rank twelve confirmed pantry items by age and propose three substitutions with their sums.
 
 ### DRUMHOUR-55
 
@@ -1066,7 +1066,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Head roaster: Supply the coming order book and the competing production histories. Equipment steward: Match service dates and meter photos to the physical equipment and flag what needs a technician.
 - **Sites:** none
-- **First task that shows it:** Compare two hour logs with sales and chart the range between them.
+- **First task that shows it:** Compare two supplied hour logs with sales and chart the range between them.
 
 ### LASTEGG-57
 
@@ -1122,7 +1122,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`media.v1`): Keeps the dated notices and draws both routes with their gaps.
 - **From models and services:** Writing, Web search
 - **A person does:** Access traveller: Measure the alternatives at their own pace and identify unresolved access conditions.
-- **Sites:** none
+- **Sites:** none. It holds personal material
 - **First task that shows it:** Draw two step-free routes with a time on every fact.
 
 ### LAYOVER-59
@@ -1137,7 +1137,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`base.v1`): Checks connection times across time zones and compares the routes.
 - **From models and services:** Writing, Web search
 - **A person does:** Trip host: Collect participant constraints privately and identify the unresolved tradeoff.
-- **Sites:** none
+- **Sites:** none. It holds personal material
 - **First task that shows it:** Check two supplied routes for connection times across three time zones and compare the cost.
 
 ### THIRDPLACE-61
@@ -1152,7 +1152,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Neighbourhood regular: Describe what a newcomer should know and obtain permission for any invitation-only venue. Visiting tester: Visit a permitted venue and report whether the guidance still holds.
 - **Sites:** none
-- **First task that shows it:** Build a card of six places where each fact shows when it was checked and when it expires.
+- **First task that shows it:** Build a card of six confirmed places where each fact shows when it was checked and when it expires.
 
 ### FALSEWALL-66
 
@@ -1267,7 +1267,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Sourcing resident | Trace syndicated reports back to their earliest attributable source. | Tables and sums, Web search |
 | Beat editor | Check registration constraints and assign a dated evidence grade. | Tables and sums, Charts and diagrams |
 
-- **On its computer** (`media.v1`): Draws which report rests on which and scores past grades.
+- **On its computer** (`media.v1`): Draws which report rests on which and keeps every dated grade.
 - **From models and services:** Writing, Web search
 - **A person does:** Sceptical supporter: Challenge the grade and return after the deadline to compare it with the outcome.
 - **Sites:** none
@@ -1337,11 +1337,11 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | --- | --- | --- |
 | Bench engineer | Review the circuit sketch and firmware revision against a declared reference. Compare the observed counts and return a calibration note tied to the captured revision. | Programs, Charts and diagrams, Chip simulator |
 
-- **On its computer** (`workshop.v1`): Builds the firmware, runs it on a simulated chip and compares the counts with the trace.
+- **On its computer** (`workshop.v1`): Builds the firmware, holds the simulator for the keeper's labelled traces and compares the counts.
 - **From models and services:** Writing
 - **A person does:** Instrumentation keeper: Collect a human-operated bench trace or clearly labeled simulator output.
 - **Sites:** codeload.github.com, deb.debian.org, files.pythonhosted.org, github.com, pypi.org, registry.npmjs.org
-- **First task that shows it:** Build a small sensor program, run it on the simulator and compare its count with the declared one.
+- **First task that shows it:** Review and build one supplied firmware and compare the keeper's simulator trace with the declared count.
 
 ### CALIPER-10
 
@@ -1356,7 +1356,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Human tester: Print and measure the coupon on the intended machine, then record fit or rejection.
 - **Sites:** none
-- **First task that shows it:** Model a bracket from five measurements and return the part, a fit test and the print file.
+- **First task that shows it:** Model a cable clip from five measurements and return the part, a fit test and the print file.
 
 ### KERF-82
 
@@ -1451,11 +1451,11 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 | Lineage keeper | Bind the permitted release to its accepted source revision and attribution. | Programs, Tables and sums |
 | Reviewer | Evaluate the child's independent result and trace a later source correction to affected reuse. | Programs, Tests |
 
-- **On its computer** (`base.v1`): Pins the release by its fingerprint and runs the child's test apart from it.
+- **On its computer** (`base.v1`): Pins the release by its fingerprint and checks the child's result apart from it.
 - **From models and services:** Writing
 - **A person does:** Receiving steward: Create an inactive child and separately admit one task with fresh receiving authority.
 - **Sites:** none
-- **First task that shows it:** Pin one release, run a small child task and show which source it rests on.
+- **First task that shows it:** Pin one release to its source and check a supplied child result against it.
 
 ### TIEBREAK-97
 
@@ -1469,7 +1469,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **From models and services:** Writing
 - **A person does:** Hearing chair: Elicit the decision criteria separately and establish who may see each statement. Hearing chair: Convene the group's decision and record when to revisit it.
 - **Sites:** none. It holds personal material
-- **First task that shows it:** Score three options on four criteria and show which weight changes the winner.
+- **First task that shows it:** Compare three options on supplied criteria and show which assumption changes the outcome.
 
 ### PARVALUE-94
 
@@ -1553,7 +1553,7 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`media.v1`): Checks each option against the deadline and lays out the card.
 - **From models and services:** Writing, Web search, Picture model
 - **Sites:** none
-- **First task that shows it:** Compare three supplied options with a deadline and lay out a gift card.
+- **First task that shows it:** Compare three supplied options with a deadline on one card for the giver to choose from.
 
 ### ODDWEEK-95
 
@@ -1608,8 +1608,8 @@ Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json]
 - **On its computer** (`media.v1`): Converts size charts to one unit and compares them with the reported fit.
 - **From models and services:** Writing, Web search
 - **A person does:** Fit tester: Try the garment with consent and report the observed fit.
-- **Sites:** none
-- **First task that shows it:** Compare two size charts in one unit and mark where one body falls between sizes.
+- **Sites:** none. It holds personal material
+- **First task that shows it:** Compare two size charts in one unit and mark where the same label means different sizes.
 
 ### SNAGLIST-86
 
