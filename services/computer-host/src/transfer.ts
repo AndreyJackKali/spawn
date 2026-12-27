@@ -43,7 +43,10 @@ export class HttpsTransfer implements Transfer {
   async put(address: string, source: AsyncIterable<Uint8Array>, bytes: number, signal: AbortSignal): Promise<void> {
     let settle!: { resolve: (status: number) => void; reject: (error: unknown) => void };
     const answered = new Promise<number>((resolve, reject) => { settle = { resolve, reject }; });
-    answered.catch(() => {});
+    // Looked at in between, and never raced: each race would leave something behind for as long as the transfer lasts.
+    let over: "no" | "answered" | "failed" = "no", go = () => {};
+    answered.then(() => { over = "answered"; go(); }, () => { over = "failed"; go(); });
+    const isOver = () => over;
     const call = request(address, { ...this.more, method: "PUT", signal, timeout: QUIET_MS, agent: false, headers: { "content-length": String(bytes), "content-type": "application/octet-stream" } }, (response) => {
       response.resume();
       response.on("end", () => settle.resolve(response.statusCode ?? 0)).on("error", () => settle.reject(broken("no answer")));
@@ -54,7 +57,8 @@ export class HttpsTransfer implements Transfer {
       for await (const part of source) {
         sent += part.byteLength;
         if (sent > bytes) throw new ProviderError("called_off", "the file grew meanwhile");
-        if (!call.write(part)) await Promise.race([new Promise<void>((resolve) => call.once("drain", resolve)), answered]);
+        if (isOver() === "failed") await answered;
+        if (!call.write(part) && isOver() === "no") await new Promise<void>((resolve) => { go = resolve; call.once("drain", resolve); });
       }
       if (sent !== bytes) throw new ProviderError("called_off", "the file shrank meanwhile");
       call.end();

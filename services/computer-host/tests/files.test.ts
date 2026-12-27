@@ -272,6 +272,45 @@ test("a copy ends with its machine and with its host, and says so", async (t) =>
   assert.deepEqual([b.files.copied(id, one.op_id).problem?.code, b.files.copied(id, three.op_id).state], ["COMPUTER_UNREACHABLE", "failed"]);
 });
 
+test("a file whose write lost its answer counts as changed, also when a copy was taken meanwhile", async (t) => {
+  const b = open(t), id = await awake(b), { files } = b.host.provider;
+  for (const way of ["a call", "an artifact"]) {
+    const real = files.write.bind(files);
+    let go!: () => void, begun!: () => void;
+    const held = new Promise<void>((resolve) => { go = resolve; }), reached = new Promise<void>((resolve) => { begun = resolve; });
+    files.write = async (...given) => { begun(); await held; await real(...given); throw new ProviderError("unclear", "the answer was lost"); };
+    const address = "https://store.example/one", bytes = Buffer.from("one");
+    b.store.held.set(address, bytes);
+    const work = way === "a call" ? b.files.write(write(b, id, "a.txt", "one")).catch(() => {}) : (() => { const copy = operation(b, "copy_artifact", id, { direction: "in", path: "b.txt", address, sha256: sha(bytes), bytes: 3 }); b.files.copy(copy as never); return b.files.wait(copy.op_id, 5_000); })();
+    await reached;
+    b.ms += 1000;
+    const taken = new Date(b.ms).toISOString();
+    b.ms += 1000; go(); await work;
+    files.write = real;
+    assert.ok(b.host.report(id)!.changed_at! > taken, way);
+  }
+});
+
+test("a file with a date that nobody can write down doesn't hide its folder", async (t) => {
+  const b = open(t), id = await awake(b);
+  for (const [name, ms] of [["far", 316516032000000], ["early", -1e15], ["never", NaN], ["part", 1.5]] as const) workspace(b).set(`/workspace/${name}`, { type: "file", bytes: Buffer.from("x"), modified_ms: ms });
+  const { entries } = await b.files.read(id, "") as FolderView;
+  assert.deepEqual(entries.map(({ name, modified_at }) => [name, modified_at.slice(0, 4)]), [["early", "0001"], ["far", "9999"], ["never", "1970"], ["part", "1970"]]);
+  assert.equal(((await b.files.read(id, "far")) as FilePart).modified_at.slice(0, 4), "9999");
+});
+
+test("one id is one operation, of one kind", async (t) => {
+  const b = open(t), id = await awake(b), first = write(b, id, "a.txt", "one"), address = "https://store.example/one";
+  await b.files.write(first);
+  b.store.held.set(address, Buffer.from("one"));
+  const copy = operation(b, "copy_artifact", id, { direction: "in", path: "b.txt", address, sha256: sha("one"), bytes: 3 } as ArtifactCopyInput);
+  assert.throws(() => b.files.copy({ ...copy, op_id: first.op_id }), refuses("COMPUTER_OPERATION_REUSED"));
+  b.files.copy(copy); await b.files.wait(copy.op_id, 5_000);
+  await assert.rejects(b.files.write({ ...write(b, id, "c.txt", "one"), op_id: copy.op_id }), refuses("COMPUTER_OPERATION_REUSED"));
+  const made = b.host.journal.lastOperation(id)!.op_id;
+  await assert.rejects(b.files.write({ ...write(b, id, "c.txt", "one"), op_id: made }), refuses("COMPUTER_OPERATION_REUSED"));
+});
+
 test("old answers are forgotten", async (t) => {
   const b = open(t), id = await awake(b);
   await b.files.write(write(b, id, "a", "one"));

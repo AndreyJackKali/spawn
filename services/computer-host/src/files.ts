@@ -13,6 +13,8 @@ const ROOT = "/workspace";
 const absolute = (path: string) => (path === "" ? ROOT : `${ROOT}/${path}`);
 const within = (path: string) => path === ROOT || path.startsWith(`${ROOT}/`);
 const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+/** A program can give a file any date. One that no four digits hold is shown as the nearest that they do. */
+const when = (ms: number) => new Date(Math.min(Math.max(Math.trunc(ms) || 0, Date.parse("0001-01-01T00:00:00Z")), Date.parse("9999-12-31T23:59:59Z"))).toISOString();
 /** No call for a file takes longer, whatever the machine does. */
 const CALL_MS = 15_000;
 const COPY_MS = 30 * 60_000;
@@ -63,7 +65,7 @@ export class Files {
       this.used(computer, false);
       const next = from + part.byteLength;
       return readFileView({
-        schema: COMPUTER_SCHEMA, path, type: "file", bytes: Math.max(size, next), modified_at: new Date(entry.modified_ms).toISOString(), sha256: digest, untrusted_content: part.toString("base64"), from, next, more: next < size,
+        schema: COMPUTER_SCHEMA, path, type: "file", bytes: Math.max(size, next), modified_at: when(entry.modified_ms), sha256: digest, untrusted_content: part.toString("base64"), from, next, more: next < size,
       });
     });
   }
@@ -74,7 +76,7 @@ export class Files {
     const left = after === null ? usable : usable.filter(({ name }) => name > after), page = left.slice(0, COMPUTER_LIMITS.folderPage);
     this.used(target.computer_id, false);
     return readFileView({
-      schema: COMPUTER_SCHEMA, path, type: "folder", entries: page.map(({ name, type, bytes, modified_ms }) => ({ name, type, bytes, modified_at: new Date(modified_ms).toISOString() })),
+      schema: COMPUTER_SCHEMA, path, type: "folder", entries: page.map(({ name, type, bytes, modified_ms }) => ({ name, type, bytes, modified_at: when(modified_ms) })),
       next: left.length > page.length ? page.at(-1)!.name : null, unusable: all.length - usable.length,
     }) as FolderView;
   }
@@ -109,6 +111,7 @@ export class Files {
     const before = () => {
       const row = journal.all<{ digest: string; answer: string }>("SELECT digest,answer FROM file_changes WHERE op_id=?", op_id)[0];
       if (row && row.digest !== digest) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED");
+      if (!row && this.isTaken(op_id, "file_changes")) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED");
       return row ? readFileChange(JSON.parse(row.answer)) : null;
     };
     const known = before();
@@ -130,7 +133,8 @@ export class Files {
         // All that was looked up took time. From here to the mark that it changed nothing can come between.
         this.host.usable(computer_id, generation);
         this.used(computer_id, true);
-        await this.host.changing(computer_id, async () => { await act(target, real); this.used(computer_id, true); });
+        // Also when it ends badly: the change may be there, and a copy that was taken meanwhile may not have it.
+        await this.host.changing(computer_id, async () => { try { await act(target, real); } finally { this.used(computer_id, true); } });
       }
       this.used(computer_id, true);
       const answer = readFileChange({ schema: COMPUTER_SCHEMA, op_id, path, sha256: becomes });
@@ -149,6 +153,7 @@ export class Files {
       if (known.digest !== digest) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED");
       return this.view(known);
     }
+    if (this.isTaken(op_id, "artifact_copies")) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED");
     if (Date.parse(operation.expires_at) <= this.host.now()) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the operation has run out");
     const target = this.host.usable(computer_id, generation);
     if ([...this.copies.values()].filter((one) => one.computer_id === computer_id).length >= COMPUTER_LIMITS.copiesAtOnce) throw new ComputerRefusal("COMPUTER_LIMIT_REACHED", "copies at once");
@@ -198,8 +203,9 @@ export class Files {
     const { bytes, result } = measured(this.transfer.get(input.address, input.bytes!, signal));
     const right = () => { const got = result(); return got.sha256 === input.sha256 && got.bytes === input.bytes; };
     // Checked before its last byte is handed on, so a wrong one never takes the place of the file.
-    await files.write(target, real, (async function* () { for await (const part of bytes) { signal.throwIfAborted(); yield part; } if (!right()) throw new ProviderError("called_off", "it isn't what it was to be"); })());
-    this.used(target.computer_id, true);
+    try {
+      await files.write(target, real, (async function* () { for await (const part of bytes) { signal.throwIfAborted(); yield part; } if (!right()) throw new ProviderError("called_off", "it isn't what it was to be"); })());
+    } finally { this.used(target.computer_id, true); }
     // And read back, since that is what a program will find.
     const back = measured(until(signal, files.stream(target, real)));
     for await (const _ of back.bytes) signal.throwIfAborted();
@@ -219,6 +225,11 @@ export class Files {
     return sent;
   }
 
+  /** Whether an operation of another kind has this id. */
+  private isTaken(opId: string, here: "file_changes" | "artifact_copies"): boolean {
+    const other = here === "file_changes" ? "artifact_copies" : "file_changes";
+    return this.host.journal.operation(opId) !== null || this.host.journal.all(`SELECT 1 FROM ${other} WHERE op_id=?`, opId).length > 0;
+  }
   private row(opId: string): CopyRow | null { return this.host.journal.all<CopyRow>("SELECT * FROM artifact_copies WHERE op_id=?", opId)[0] ?? null; }
   private end(opId: string, end: { sha256: string; bytes: number } | { problem: ComputerRefusalCode }): void {
     const problem: ComputerProblem | null = "problem" in end ? new ComputerRefusal(end.problem).toProblem() : null;
