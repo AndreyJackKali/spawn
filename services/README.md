@@ -3,6 +3,7 @@
 | Folder | What it is |
 | --- | --- |
 | [`clipper-modal`](clipper-modal) | The GPU worker behind CLIPS: finds the moments worth clipping in a long video, reframes and captions them, and imports videos from a link. Runs on [Modal](https://modal.com), built on [OpenShorts](https://github.com/mutonby/openshorts) (MIT). |
+| [`computer-host`](computer-host) | The service that will run a computer for every Backroom, beside [virtax](https://github.com/boxd-sh/virtax). Being built: see [its README](computer-host/README.md) for what works. |
 
 SPAWN's Backroom agent runtime is in [`../agents/backroom-runtime`](../agents/backroom-runtime).
 
