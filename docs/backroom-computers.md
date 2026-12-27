@@ -607,16 +607,22 @@ boxd is the maker's hosted service and the likely second one:
 
 | Need | virtax | boxd hosted |
 | --- | --- | --- |
-| Start from a template | Point | Snapshot |
+| Start from a template | Point | Snapshot, which can be saved as a version that isn't used until it was tested |
 | Sleep and wake | Hibernate, when asked | Hibernate, also by itself after 4 hours without traffic, unless set to 0 |
 | Private network | One for each machine | `isolated` machines |
 | Sites by name | Our gateway | Its own list. **A machine from a snapshot can reach everything unless a list is given** |
 | Keys outside the machine | Our gateway | Secrets tied to a site |
 | Smallest size | Ours to choose | 1 processor, 4 GiB |
-| Finding a machine after an unclear answer | Labels | Unique names |
+| Finding a machine after an unclear answer | Labels | Labels, up to 64 |
 | Number of machines | Our servers | 50 for each organization by default |
 
-A computer moves between providers through its tool set, saved copy and recipe. Memory never moves. A provider is ready only when it passes the same conformance suite as virtax. boxd's figures come from its documentation on December 26, 2026.
+**Three things don't fit yet,** by its documentation. The ticket (C26) starts with them, on a real account:
+
+1. **Files that outlive their machine.** A separate disk stays on one of boxd's servers. A machine from a snapshot can't be made with one, and gets it afterwards only if both happen to be on the same server. So a computer that keeps its files has to start from the image, or its files have to come back from the saved copy each time.
+2. **Commands that go on alone.** A command ends when the call that started it breaks off, there is no way to join it again, and none to say which user runs it. The host would need a small program of its own inside the machine for all three.
+3. **Nothing from outside.** Every machine gets a public address. How to be without one isn't described, and a computer must not have one.
+
+A computer moves between providers through its tool set, saved copy and recipe. Memory never moves. A provider is ready only when it passes the same conformance suite as virtax. What this says of boxd comes from its documentation, read on December 26 and 27, 2026. Nothing was tried.
 
 ## Tests
 
@@ -744,7 +750,7 @@ Read on December 26 and 27, 2026: the [virtax documentation](https://docs.virtax
 | Speeds | [Performance](https://docs.virtax.dev/internals/performance) |
 | License, roadmap (sandbox, roles, graphics cards) | [README](https://github.com/boxd-sh/virtax/blob/5e2917f3/README.md) |
 | Hourly report | [Licenses](https://docs.virtax.dev/setup/licenses) |
-| boxd hosted | [Resources](https://docs.boxd.sh/guides/resources), [Sleep](https://docs.boxd.sh/guides/suspend-resume), [Outgoing traffic](https://docs.boxd.sh/guides/egress), [Agentic SaaS](https://docs.boxd.sh/use-cases/agentic-saas) |
+| boxd hosted | [Resources](https://docs.boxd.sh/guides/resources), [Sleep](https://docs.boxd.sh/guides/suspend-resume), [Outgoing traffic](https://docs.boxd.sh/guides/egress), [Agentic SaaS](https://docs.boxd.sh/use-cases/agentic-saas), [Disks](https://docs.boxd.sh/guides/disks), [Snapshots](https://docs.boxd.sh/guides/snapshots), [Proxies](https://docs.boxd.sh/guides/proxies), [Proto](https://docs.boxd.sh/reference/grpc-proto) |
 
 **Assumed, and who tests it**
 
