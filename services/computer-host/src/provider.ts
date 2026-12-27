@@ -133,7 +133,7 @@ export interface CommandStream {
   missed(): number;
   /** Asks the command and what it started to end, and ends them soon after. */
   stop(): Promise<void>;
-  /** Stops reading. The command runs on. */
+  /** Stops reading. The command runs on, and `ended` answers `taken`. */
   leave(): Promise<void>;
 }
 

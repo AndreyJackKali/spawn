@@ -355,6 +355,7 @@ export const CONFORMANCE: Case[] = [
       assert.equal(await says(provider, spec, ["cat", "/workspace/count"]), "ran");
       const long = { ...once, command_id: `cmd_${randomBytes(12).toString("hex")}`, words: ["sh", "-c", "echo start; sleep 0.2; echo finish"] };
       const first = await provider.startCommand(spec, long), had = await until(first, "start");
+      assert.deepEqual(await first.ended, { taken: true }, "whoever left waits for ever");
       assert.equal(had, 6);
       const rest = await readAll(await (await bench.again()).joinCommand(spec, long.command_id, had));
       assert.deepEqual(rest, { text: "finish\n", end: { code: 0 } }, "it didn't go on when nobody read it");

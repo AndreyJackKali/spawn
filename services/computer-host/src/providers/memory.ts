@@ -333,10 +333,12 @@ function streamOf(program: TinyProgram, had: number): Omit<CommandStream, "stop"
       await new Promise<void>((resolve) => { wake = resolve; program.onChange(resolve); });
     }
   }
+  let give = (_end: CommandEnd) => {};
   const ended = new Promise<CommandEnd>((resolve) => {
+    give = resolve;
     const look = () => { if (program.end) resolve(program.end); else if (left) resolve({ taken: true }); else program.onChange(look); };
     look();
     turn.lost(() => resolve({ taken: true }));
   });
-  return { output: read(), ended, missed: () => missed, leave: async () => { left = true; wake(); } };
+  return { output: read(), ended, missed: () => missed, leave: async () => { left = true; wake(); give({ taken: true }); } };
 }
