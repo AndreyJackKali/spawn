@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ComputerRefusal } from "../src/core/room-computer.ts";
-import { HIDDEN_LINE, LONG_LINE, SCREEN_LIMITS, SCREEN_SCHEMA, cutLine, ownerView, plainLines, readScreenFrame, shownWords, withoutKeys } from "../src/core/room-computer-screen.ts";
+import { HIDDEN_LINE, LONG_LINE, SCREEN_LIMITS, SCREEN_SCHEMA, commandLine, cutLine, ownerView, plainLines, readScreenFrame, shownWords, withoutKeys } from "../src/core/room-computer-screen.ts";
 import { ScreenRelay, screenStream } from "../src/core/room-computer-screen-relay.ts";
 
 const at = "2027-01-04T18:20:11.000Z", computer = "cmp_" + "a".repeat(20);
@@ -47,7 +47,7 @@ test("the keys that people here have are taken out: wallets, seed phrases and pa
   for (let turn = 0; turn < 50; turn++) for (const [what, text] of Object.entries({
     "a Solana key file": JSON.stringify(bytes()), "one with a number on each line": JSON.stringify(bytes(), null, 2), "a bare Solana key": base58(88), "a bare Ethereum key": "0x" + randomBytes(32).toString("hex"), "a Bitcoin key": "K" + base58(51),
     "a phrase": words.join(" "), "a named phrase": `mnemonic: ${words.join(" ")}`, "a phrase as JSON": JSON.stringify(words), "a phrase with numbers": words.map((word, at) => `${at + 1}. ${word}`).join("\n"), "a phrase in columns": down,
-    "a live payment key": "STRIPE=sk_" + "live_" + base58(24), "a password": "DB_PASS=correcthorsebattery", "one in JSON": '"pass": "correcthorse"', "a seed": `seed: ${base58(44)}`, "a key in an address": "https://rpc.example/?api-key=3f1c2b4a-1111-4222-8333-9a8b7c6d5e4f",
+    "a live payment key": "STRIPE=sk_" + "live_" + base58(24), "a password": "DB_PASS=correcthorsebattery", "one in JSON": '"pass": "correcthorse"', "a seed": `seed: ${base58(44)}`, "a named key with a space": `private key: a${randomBytes(32).toString("hex").slice(1)}`, "a key in an address": "https://rpc.example/?api-key=3f1c2b4a-1111-4222-8333-9a8b7c6d5e4f",
   })) {
     const got = withoutKeys(plainLines(`before\n${text}\nafter`));
     // Brackets on lines of their own may stay.
@@ -62,7 +62,7 @@ test("the keys that people here have are taken out: wallets, seed phrases and pa
 
 test("output that is made to be slow holds nobody up", () => {
   const most = SCREEN_LIMITS.tailBytes * 8, fill = (text) => text.repeat(Math.ceil(most / text.length));
-  for (const [what, text] of Object.entries({ backspaces: "a".repeat(most / 2) + "\b".repeat(most / 2), titles: fill("\u001b]"), colours: fill("\u001b[1 "), "empty lines": fill("\n"), numbers: fill("123,\n"), words: fill("1 abc\n") })) {
+  for (const [what, text] of Object.entries({ "carriage returns": "\r".repeat(most) + "x", "carriage returns at the end": "x" + "\r".repeat(most), "both": fill("\r\r\rx"), backspaces: "a".repeat(most / 2) + "\b".repeat(most / 2), titles: fill("\u001b]"), colours: fill("\u001b[1 "), "empty lines": fill("\n"), numbers: fill("123,\n"), words: fill("1 abc\n") })) {
     const start = Date.now(); withoutKeys(plainLines(text)); assert.ok(Date.now() - start < 1000, `${what}: ${Date.now() - start} ms`);
   }
 });
@@ -71,6 +71,17 @@ test("the words of a command are written as a shell takes them, and nothing in t
   assert.equal(shownWords(["sh", "-c", "a; b 'c'", "", "x=1"]), "sh -c 'a; b '\\''c'\\''' '' x=1");
   assert.equal(shownWords(["\b\becho", "\u001b[2K", "a\r\nb\\'", "\u{e0041}", "a\u00a0b"]), "$'\\x08\\x08echo' $'\\x1b[2K' $'a\\x0d\\nb\\\\\\'' $'\\U000e0041' $'a\\u00a0b'");
   assert.deepEqual(readScreenFrame(frame({ commands: [command({ untrusted_words: shownWords(["\b", "\u202e"]) })] })).commands[0].untrusted_words, "$'\\x08' $'\\u202e'");
+});
+
+test("a command's words are looked through for keys however long they are, or not shown", () => {
+  const far = "x".repeat(4200);
+  for (const words of [["echo", key], ["echo", key, "short"], ["sh", "-c", `echo ${key}\n${"# a comment\n".repeat(900)}`], ["echo", `${key.slice(0, 9)}\u200b${key.slice(9)}`], ["echo", `${key}\rnothing to see`], ["echo", `${key}\b\b\b`], ["echo", `\u3164${key}`]]) assert.equal(commandLine(words), HIDDEN_LINE, words.join(" ").slice(0, 60));
+  for (const words of [["echo", key, far], ["echo", far, key], ["echo", key + far]]) assert.ok([HIDDEN_LINE, LONG_LINE].includes(commandLine(words)));
+  assert.equal(commandLine(["echo", far]), LONG_LINE);
+  // A long script with lines of its own is still read.
+  assert.match(commandLine(["python3", "-c", "print(1)\n".repeat(1500)]), /^python3 -c \$'print\(1\)\\nprint.*…$/);
+  assert.equal(commandLine(["cat"], true), "cat …");
+  assert.equal(commandLine(["cat", "a\u3164\ufe0f\u2800b"]), "cat $'a\\u3164\\ufe0f\\u2800b'");
 });
 
 test("the owner's view has the names that SPAWN knows, and no id that something could be asked with", () => {

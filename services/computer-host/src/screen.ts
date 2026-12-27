@@ -6,7 +6,7 @@ import type { ComputerEntry } from "./journal.ts";
 import type { FileEntry, ProviderFiles, Target } from "./provider.ts";
 import type { Route } from "./server.ts";
 import {
-  HIDDEN_LINE, SCREEN_LIMITS, SCREEN_SCHEMA, cutLine, plainLines, readScreenFrame, screenMark, shownWords, withoutKeys,
+  SCREEN_LIMITS, SCREEN_SCHEMA, commandLine, cutLine, plainLines, readScreenFrame, screenMark, withoutKeys,
   type ScreenCommand, type ScreenFile, type ScreenFrame, type ScreenPicture,
 } from "../../../protocol/spawn-backend/src/core/room-computer-screen.ts";
 
@@ -46,6 +46,7 @@ export const PICTURES = ["/run/spawn-screen/picture.png", "/run/spawn-screen/pic
 const DEEP = 3, MOST_FILES = 500, MOST_FOLDERS = 40, LOOKS_AT_ONCE = 2, LOOKS_ALL = 100;
 /** Nobody watched for so long that what changed since isn't news any more. */
 const FORGET_MS = 60_000;
+const MADE = 200;
 const MACHINE_MS = 10_000;
 const NOT_LOOKED_AT = /^(?:node_modules|__pycache__|target|venv)$/;
 const FOR_KEYS = /(?:^|[._-])(?:id_(?:rsa|dsa|ecdsa|ed25519)|secrets?|credentials?|passwords?|tokens?)(?:$|[._-])|\.(?:pem|key|p12|pfx|jks|keystore|kdbx)$/i;
@@ -64,6 +65,8 @@ export class Screen {
   private standIn: boolean;
   private watched = new Map<string, Watched>();
   private closing = false;
+  /** The lines that were made last, so that a look at the same output costs nothing. */
+  private made = new Map<string, { wrote: number; lines: string[] }>();
 
   constructor(host: ComputerHost, commands: ShownCommands, options: ScreenOptions = {}) {
     this.host = host; this.commands = commands;
@@ -127,17 +130,24 @@ export class Screen {
     return open.length > 0 ? open : journal.all<Row>(`${pick} AND ended_ms IS NOT NULL ORDER BY ended_ms DESC,rowid DESC LIMIT 1`, computer);
   }
   private command(row: Row): ScreenCommand {
-    const tail = this.tail(row), all = this.commands.wordsOf(row.command_id), words = all ? shownWords(all) : `${shownWords([row.first_word])} …`;
-    // A key that hidden letters take apart is looked for as well.
-    const keys = withoutKeys([words]).hidden || withoutKeys(plainLines((all ?? [row.first_word]).join(" "))).hidden;
+    const all = this.commands.wordsOf(row.command_id);
+    return {
+      command_id: row.command_id, untrusted_words: all ? commandLine(all) : commandLine([row.first_word], true), asked_by: row.asked_by, state: row.state, exit_code: row.exit_code, started_at: iso(row.started_ms), ended_at: iso(row.ended_ms),
+      untrusted_lines: this.lines(row),
+    };
+  }
+  private lines(row: Row): string[] {
+    const last = this.made.get(row.command_id);
+    if (last?.wrote === row.wrote) return last.lines;
+    const tail = this.tail(row);
     let lines = plainLines(tail.text);
     // What is before the first line break may be the rest of a line, or half a key.
     if (tail.from > 0) lines = lines.slice(1);
     if (lines.at(-1) === "") lines.pop();
-    return {
-      command_id: row.command_id, untrusted_words: keys ? HIDDEN_LINE : cutLine(words), asked_by: row.asked_by, state: row.state, exit_code: row.exit_code, started_at: iso(row.started_ms), ended_at: iso(row.ended_ms),
-      untrusted_lines: withoutKeys(lines).lines.slice(-SCREEN_LIMITS.lines).map(cutLine),
-    };
+    lines = withoutKeys(lines).lines.slice(-SCREEN_LIMITS.lines).map(cutLine);
+    this.made.delete(row.command_id); this.made.set(row.command_id, { wrote: row.wrote, lines });
+    for (const id of this.made.keys()) { if (this.made.size <= MADE) break; this.made.delete(id); }
+    return lines;
   }
   private tail(row: Row): { text: string; from: number } {
     const from = Math.max(0, row.wrote - SCREEN_LIMITS.tailBytes);

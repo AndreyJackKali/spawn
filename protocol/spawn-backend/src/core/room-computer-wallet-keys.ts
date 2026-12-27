@@ -11,7 +11,7 @@ const WIF = /(?<![A-Za-z0-9+/_-])(?:5[HJK][1-9A-HJ-NP-Za-km-z]{49}|[KL][1-9A-HJ-
 const PAYMENTS = /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/;
 /** `DB_PASS=…`, `"pass": "…"`. Not `PASS: a test`, and not a folder in `PWD=/…`. */
 const PASS = /(?:[A-Za-z0-9]_(?:pass|pw|pwd|pass_?phrase)["']?\s{0,4}[:=]|["']pass["']\s{0,4}:|(?<![A-Za-z0-9])(?:pass|pwd)=)\s{0,4}["']?(?![/\s"'])[^\s"']{6,}/i;
-const SEED = /(?<![A-Za-z0-9])(?:seed|keypair|priv(?:ate)?|private_?key|secret_?key)["']?\s{0,4}[:=]\s{0,4}["']?(?=[^\s"']{0,120}[A-Za-z])[A-Za-z0-9+/]{32,}/i;
+const SEED = /(?<![A-Za-z0-9])(?:seed|keypair|priv(?:ate)?(?:[ _-]?key)?|secret[ _-]?key)["']?\s{0,4}[:=]\s{0,4}["']?(?=[^\s"']{0,120}[A-Za-z])[A-Za-z0-9+/]{32,}/i;
 
 /** Twelve words or more in a row, all small letters. The words that sentences
  * are made of and that no wallet uses end a row, so that prose seldom is one. */

@@ -47,8 +47,11 @@ const ESCAPES = new RegExp([
  * letters. A line that was written over is what it was last. */
 export function plainLines(raw: string): string[] {
   return raw.replace(ESCAPES, "").replaceAll("\r\n", "\n").split("\n").map((line) => {
-    const last = line.replace(/\r+$/, "");
-    return backspaced(last.slice(last.lastIndexOf("\r") + 1).replaceAll("\t", "    ")).replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu, "");
+    // Counted by hand: a pattern for the ones at the end looks at each of them again and again.
+    let end = line.length;
+    while (end > 0 && line[end - 1] === "\r") end -= 1;
+    const last = line.slice(0, end);
+    return backspaced(last.slice(last.lastIndexOf("\r") + 1).replaceAll("\t", "    ")).replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, "");
   });
 }
 
@@ -69,7 +72,8 @@ export function shownWords(words: readonly string[]): string {
     return /^[^\s"'\\$`|&;<>()*?#~]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
   }).join(" ");
 }
-const HIDES = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]|(?! )\p{Zs}/u;
+/** Letters that move or hide something, and those that show nothing themselves. */
+const HIDES = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/u;
 const written = (letter: string): string => {
   const code = letter.codePointAt(0)!, hex = code.toString(16);
   return letter === "\n" ? "\\n" : letter === "\t" ? "\\t" : code < 0x80 ? `\\x${hex.padStart(2, "0")}` : code < 0x10000 ? `\\u${hex.padStart(4, "0")}` : `\\U${hex.padStart(8, "0")}`;
@@ -114,6 +118,17 @@ export const cutLine = (line: string): string => {
   const letters = [...line];
   return letters.length > SCREEN_LIMITS.columns ? letters.slice(0, SCREEN_LIMITS.columns - 1).join("") + "…" : line;
 };
+
+/** What a screen says as a command: its words, or that there may be a key in
+ * them, or that they are too long to look through. `more` says that there were others. */
+export function commandLine(words: readonly string[], more = false): string {
+  const raw = words.join(" ").split(/[\r\n]/), shown = shownWords(words) + (more ? " …" : "");
+  // A letter that shows nothing may stand in the middle of a key, or at its end.
+  const looked = withoutKeys([...raw, ...raw.map((line) => line.replace(HIDDEN, "")), ...raw.map((line) => line.replace(HIDDEN, " "))]);
+  if (looked.hidden) return HIDDEN_LINE;
+  return looked.lines.includes(LONG_LINE) ? LONG_LINE : cutLine(shown);
+}
+const HIDDEN = new RegExp(HIDES.source, "gu");
 
 /* -------------------------------------------------------------- a frame -- */
 

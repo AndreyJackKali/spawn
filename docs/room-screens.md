@@ -51,7 +51,7 @@ An owner may film the screen or show it to somebody. So keys are kept off it for
 1. **A computer has no keys.** They are added on the way out by the [gateway](backroom-computers.md#isolation-keys-and-identity) and are never in the machine. Nobody types into a computer either: a command takes its words when it starts and nothing after that.
 2. **A net.** Lines that look like a key are taken out on the server, before anything leaves it. It knows the forms of many services, wallet keys, key files and seed phrases. A transaction's hash or signature looks the same as a wallet's key, so it is hidden with them. Files that are there to hold keys, and all whose names begin with a dot, aren't named.
 
-**The net has holes.** A key in a form that nobody thought of goes through, such as one in pieces or a phrase with one word on each line. No pattern knows a private sentence.
+**The net has holes.** A key in a form that nobody thought of goes through, such as one in pieces. A seed phrase is found in one row or with its words numbered. One word on each line, rows of four or six words, capitals and JSON on several lines go through. No pattern knows a private sentence.
 
 **A command can't pass for another one.** A letter in its words that could move, colour or hide what is around it is written out, such as `\x08`, and never carried out.
 

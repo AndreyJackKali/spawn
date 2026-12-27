@@ -5,7 +5,7 @@ import { ComputerRefusal, makeOperation, type CommandInput } from "../src/contra
 import { ProviderError } from "../src/provider.ts";
 import { PICTURES, Screen, ShownCommands, measure, screenRoutes } from "../src/screen.ts";
 import { HostBench, newId } from "../src/testing/host-bench.ts";
-import { HIDDEN_LINE, SCREEN_LIMITS } from "../../../protocol/spawn-backend/src/core/room-computer-screen.ts";
+import { HIDDEN_LINE, LONG_LINE, SCREEN_LIMITS } from "../../../protocol/spawn-backend/src/core/room-computer-screen.ts";
 
 type Bench = HostBench & { commands: ShownCommands; screen: Screen };
 function open(t: TestContext, make?: ConstructorParameters<typeof HostBench>[0]): Bench {
@@ -118,6 +118,16 @@ test("only the end of much output is shown, and never half a line of it", async 
   assert.ok(!JSON.stringify(cut).includes(key.slice(-8)));
 });
 
+test("output that is made to be slow is worked through once, and holds the host up only for a moment", async (t) => {
+  const b = open(t), id = await awake(b);
+  disk(b).set("/workspace/slow", file("\r".repeat(SCREEN_LIMITS.tailBytes - 2) + "x"));
+  await run(b, id, ["cat", "slow"]);
+  await until(async () => (await b.screen.look(id)).commands[0]?.ended_at);
+  const start = performance.now();
+  for (let look = 0; look < 20; look++) assert.deepEqual((await b.screen.look(id)).commands[0]!.untrusted_lines, ["x"]);
+  assert.ok(performance.now() - start < 1000, `${performance.now() - start} ms`);
+});
+
 const png = (width: number, height: number, end = true) => { const head = Buffer.alloc(33); head.write("89504e470d0a1a0a", 0, "hex"); head.writeUInt32BE(13, 8); head.write("IHDR", 12, "latin1"); head.writeUInt32BE(width, 16); head.writeUInt32BE(height, 20); return Buffer.concat([head, Buffer.alloc(20), end ? Buffer.from("0000000049454e44ae426082", "hex") : Buffer.alloc(12)]); };
 test("a program's picture is passed on by its digest, and only when it is a whole one of a usable size", async (t) => {
   const b = open(t), id = await awake(b);
@@ -151,6 +161,7 @@ test("a command is shown as it is, and can't pass for another one", async (t) =>
   assert.equal(await shown(["sh", "-c", "cat diary.txt", "\b".repeat(3) + "echo", "hi"]), "sh -c 'cat diary.txt' $'\\x08\\x08\\x08echo' hi");
   assert.equal(await shown(["echo", "\u202eab", "a\nb"]), "echo $'\\u202eab' $'a\\nb'");
   assert.equal(await shown(["echo", `${key.slice(0, 9)}\u200b${key.slice(9)}`]), HIDDEN_LINE, "a key that a hidden letter takes apart");
+  assert.equal(await shown(["echo", key, "x".repeat(4200)]), LONG_LINE, "too long to look through");
 });
 
 test("its two calls only read, and refuse what isn't asked in the agreed form", async (t) => {
