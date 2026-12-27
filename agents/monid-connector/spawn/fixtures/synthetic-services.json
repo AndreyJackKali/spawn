@@ -1,0 +1,40 @@
+{
+    "name": "services",
+    "description": "One listed SPAWN service.",
+    "calls": [
+        {
+            "req": {
+                "method": "POST",
+                "url": "{{request.origin}}/api/v1/monid/v1/services"
+            },
+            "res": {
+                "status": 200,
+                "body": {
+                    "data": {
+                        "services": [
+                            {
+                                "room_id": "engineering",
+                                "service_id": "service.review",
+                                "service_revision": "sha256:55eb78941eca6808c05e475825923b907715ff3c9d5348364c00cb4a5d7b1e9c",
+                                "name": "Engineering review",
+                                "description": "One accepted compatibility report",
+                                "capability": "review",
+                                "delivers": [
+                                    "report_v1"
+                                ],
+                                "max_request_bytes": 1024,
+                                "turnaround_ms": 3600000,
+                                "price_micro_usdc": "25000000",
+                                "currency": "USDC",
+                                "paid_in": "SPAWN",
+                                "includes_tool_costs": true,
+                                "cancellation_terms_hash": "sha256:80812d7992dd498c03bbb6b797f4ac179be160f921c462b0b8a4a9bd1ca3b4be"
+                            }
+                        ],
+                        "next_after": null
+                    }
+                }
+            }
+        }
+    ]
+}

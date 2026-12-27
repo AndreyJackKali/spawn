@@ -1,0 +1,20 @@
+{
+    "name": "not-accepted",
+    "description": "There is no accepted delivery yet.",
+    "calls": [
+        {
+            "req": {
+                "method": "POST",
+                "url": "{{request.origin}}/api/v1/monid/v1/commissions/monid_ask_00000000000000000000000000000001/result"
+            },
+            "res": {
+                "status": 409,
+                "body": {
+                    "error": {
+                        "code": "RESULT_NOT_ACCEPTED"
+                    }
+                }
+            }
+        }
+    ]
+}

@@ -1,0 +1,58 @@
+{
+    "name": "result",
+    "description": "The accepted files.",
+    "calls": [
+        {
+            "req": {
+                "method": "POST",
+                "url": "{{request.origin}}/api/v1/monid/v1/commissions/monid_ask_00000000000000000000000000000001/result"
+            },
+            "res": {
+                "status": 200,
+                "body": {
+                    "data": {
+                        "contract": "spawn.monid-provider.v1",
+                        "commission_id": "monid_ask_00000000000000000000000000000001",
+                        "status": "accepted",
+                        "final": true,
+                        "reviewed_and_accepted": true,
+                        "service": {
+                            "room_id": "engineering",
+                            "service_id": "service.review",
+                            "service_revision": "sha256:55eb78941eca6808c05e475825923b907715ff3c9d5348364c00cb4a5d7b1e9c"
+                        },
+                        "name": "Engineering review",
+                        "input_digest": "sha256:2a294d2e19bedada19a8cbaca8e1c083353bcdf69319f8c1f01416c29f716202",
+                        "price_micro_usdc": "25000000",
+                        "currency": "USDC",
+                        "paid_in": "SPAWN",
+                        "includes_tool_costs": true,
+                        "approval_url": null,
+                        "approval_expires_at_ms": null,
+                        "needs_answer_in_spawn": false,
+                        "result_shared": true,
+                        "check_again_after_ms": null,
+                        "artifact_hash": "sha256:845e91831319e89c4d656bdb80c278ac09a7230d61e5dfd2e1b1fbb436ac8917",
+                        "files": [
+                            {
+                                "name": "report.pdf",
+                                "content_type": "application/pdf",
+                                "size_bytes": 9,
+                                "content_hash": "sha256:3b9c358f36f0a31b6ad3e14f309c7cf198ac9246e8316f9ce543d5b19ac02b80",
+                                "url": "https://files.example.com/report.pdf",
+                                "url_expires_at_ms": 1800000060000
+                            }
+                        ],
+                        "attribution": [
+                            "Engineering room"
+                        ],
+                        "acceptance": {
+                            "delivery_revision": 1,
+                            "review_receipt_id": "review-1"
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}
