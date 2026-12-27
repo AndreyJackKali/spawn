@@ -147,12 +147,14 @@ export class ComputerHost {
     if (entry && newer && desired.workspace.from === "keep" && entry.filling_generation > entry.filled_generation) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "its workspace is only half put back");
     const base: ComputerEntry = entry ?? {
       computer_id: operation.computer_id, generation: operation.generation, revision: 0, desired, seen: "none", seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: null,
-      filled_generation: 0, filling_generation: 0, made: false, machine: null, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, held_ms: null, problem: null,
+      filled_generation: 0, filling_generation: 0, made: false, machine: null, boot: null, saved_copy: null, last_used_ms: null, changed_ms: null, ran_boot: null, held_ms: null, problem: null,
     };
     this.journal.putComputer({
       ...base, desired, generation: operation.generation, newest_lease: Math.max(base.newest_lease, desired.lease_generation),
       // A new generation is a new machine. What was said of the old one doesn't hold for it.
-      ...(newer ? { made: false, boot: null, open_lease: 0, held_ms: null, ...this.before(entry, desired), // Files that come from elsewhere have nothing to do with the copies of these.
+      ...(newer ? { made: false, boot: null, open_lease: 0, held_ms: null, ...this.before(entry, desired),
+        // What was held never goes on. Whatever else runs can write until the new machine takes its place.
+        ran_boot: base.held_ms === null ? base.ran_boot : null, // Files that come from elsewhere have nothing to do with the copies of these.
         ...(desired.workspace.from === "keep" ? {} : { changed_ms: null, saved_copy: null }) } : {}),
     }, this.now());
   }
@@ -171,7 +173,7 @@ export class ComputerHost {
     const named = about ? this.journal.operation(about) : this.journal.lastOperation(computer), operation = named?.computer_id === computer ? named : null;
     return readReport({
       schema: COMPUTER_SCHEMA, computer_id: entry.computer_id, generation: entry.generation, revision: entry.revision, lease_generation: entry.open_lease, seen: entry.seen,
-      seen_at: iso(entry.seen_ms), server: this.server, saved_copy: entry.saved_copy, last_used_at: isoOrNull(entry.last_used_ms), changed_at: isoOrNull(entry.changed_ms),
+      seen_at: iso(entry.seen_ms), server: this.server, saved_copy: entry.saved_copy, last_used_at: isoOrNull(entry.last_used_ms), changed_at: isoOrNull(changedAt(entry, this.now())),
       commands_running: this.commandsRunning(computer), filled: entry.filled_generation === entry.generation, operation: operation && { op_id: operation.op_id, state: operation.state, problem: operation.problem }, problem: entry.problem,
     });
   }
@@ -237,7 +239,7 @@ export class ComputerHost {
         this.log("found_without_record", { computer: view.computer_id, generation: view.generation });
         this.journal.putComputer({
           computer_id: view.computer_id, generation: view.generation, revision: 0, desired: null, seen: seenOf(view), seen_ms: this.now(), open_lease: 0, newest_lease: 0, identity_machine: null, programs_boot: null, setup_machine: view.machine,
-          filled_generation: view.generation, filling_generation: 0, made: true, machine: view.machine, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), held_ms: null, problem: null,
+          filled_generation: view.generation, filling_generation: 0, made: true, machine: view.machine, boot: view.boot, saved_copy: null, last_used_ms: null, changed_ms: this.now(), ran_boot: view.boot, held_ms: null, problem: null,
         }, this.now());
       });
     }
@@ -303,7 +305,8 @@ export class ComputerHost {
   /** Once for each new machine, right after it was first opened. What fails is tried again when the host looks around. */
   private async setUp(computer: string): Promise<void> {
     const entry = this.journal.computer(computer)!;
-    if (entry.seen !== "awake" || entry.setup_machine === entry.identity_machine || this.journal.openOperation(computer)) return;
+    // A command can't begin while the programs are held, and this one is asked for from in here.
+    if (entry.seen !== "awake" || entry.held_ms !== null || entry.setup_machine === entry.identity_machine || this.journal.openOperation(computer)) return;
     try {
       await this.firstOpened(entry);
       this.set(computer, { setup_machine: entry.identity_machine });
@@ -428,6 +431,9 @@ export class ComputerHost {
     const entry = this.journal.computer(computer)!, now = this.now(), ended = change.seen !== undefined && ["off", "none", "stored", "removed"].includes(change.seen);
     // Two things can happen in one thousandth of a second. A change after a copy began isn't in it, and has to look that way.
     const copied = this.copying.get(computer) ?? (entry.saved_copy ? Date.parse(entry.saved_copy.taken_at) : null);
+    if (change.boot !== undefined && change.ran_boot === undefined && change.boot !== entry.ran_boot) change = { ...change, ran_boot: null };
+    // From here on nothing that was left running writes any more. Until now it could.
+    if (change.changed_ms === undefined && mayWrite(entry) && !mayWrite({ ...entry, ...change })) change = { ...change, changed_ms: now };
     if (change.changed_ms && copied !== null) change = { ...change, changed_ms: Math.max(change.changed_ms, copied + 1) };
     // Another start isn't enough: they may have been held in that one, before anybody noticed it. Letting go what isn't held does no harm.
     if (ended) change = { ...change, held_ms: null };
@@ -629,12 +635,29 @@ export class ComputerHost {
   /** Lets programs go on that were held for a copy, unless what it was for is still to come. */
   private async loosen(computer: string): Promise<void> {
     const entry = this.journal.computer(computer), last = this.journal.lastOperation(computer);
-    if (!entry || entry.held_ms === null || entry.seen !== "awake" || this.journal.openOperation(computer)) return;
+    if (!entry || entry.held_ms === null || entry.seen !== "awake") return;
+    // A copy that broke off holds them anew when it is tried again, and nobody knows when that is.
+    const open = this.journal.openOperation(computer);
+    if (open && open.kind !== "save") return;
     if (last?.kind === "save" && last.state === "done" && (last.input as SaveInput).hold && this.now() < entry.held_ms + COMPUTER_LIMITS.holdSeconds * 1000) return;
-    try { await this.goOn(entry); } catch (error) { this.log("programs_still_held", { computer, error: error instanceof ProviderError ? error.fault : error instanceof Error ? error.name : "unknown" }); }
+    try { await this.letGo(entry); } catch (error) { this.log("programs_still_held", { computer, error: error instanceof ProviderError ? error.fault : error instanceof Error ? error.name : "unknown" }); }
   }
-  /** The same at once, for a command that may need what stands still. */
+  /** The same at once, for a command that may need what stands still. Never while a change is under way: a copy that
+   * began meanwhile holds them for itself. One that comes later waits until this is over. */
   async goOn(target: Target): Promise<void> {
+    const { computer_id: computer, generation } = target;
+    for (;;) {
+      this.usable(computer, generation);
+      if (this.journal.computer(computer)!.held_ms === null) return;
+      const busy = this.working.get(computer);
+      if (!busy) break;
+      await busy;
+    }
+    let failed: { error: unknown } | null = null;
+    await this.hold(computer, async () => { try { await this.letGo(target); } catch (error) { failed = { error }; } });
+    if (failed !== null) throw (failed as { error: unknown }).error;
+  }
+  private async letGo(target: Target): Promise<void> {
     if (this.journal.computer(target.computer_id)?.held_ms == null) return;
     await this.ports.copies.release(target);
     this.set(target.computer_id, { held_ms: null });
@@ -647,7 +670,8 @@ export class ComputerHost {
   }
   /** Whether there may be changes that no saved copy has. What runs can change something at any moment. */
   private unsaved(entry: ComputerEntry): boolean {
-    return entry.seen !== "none" && ((entry.changed_ms !== null && (entry.saved_copy === null || entry.changed_ms > Date.parse(entry.saved_copy.taken_at))) || this.commandsRunning(entry.computer_id) > 0 || this.changes.has(entry.computer_id));
+    const changed = changedAt(entry, this.now());
+    return entry.seen !== "none" && ((changed !== null && (entry.saved_copy === null || changed > Date.parse(entry.saved_copy.taken_at))) || this.commandsRunning(entry.computer_id) > 0 || this.changes.has(entry.computer_id));
   }
   private async toGone(operation: OperationEntry, entry: ComputerEntry, as: SeenState): Promise<void> {
     const target: Target = entry;
@@ -658,6 +682,8 @@ export class ComputerHost {
     this.note(operation, "taking", true);
     await this.provider.remove(target, operation.op_id);
     if (await this.provider.observe(entry.computer_id)) throw new ProviderError("unclear", "it is still there");
+    // What takes its place now can be another generation, with nothing of this one.
+    this.go(operation);
     this.set(entry.computer_id, { seen: as, made: false, boot: null, filled_generation: 0, filling_generation: 0 });
   }
 
@@ -678,6 +704,10 @@ export class ComputerHost {
 const iso = (ms: number) => new Date(ms).toISOString();
 const isoOrNull = (ms: number | null) => (ms === null ? null : iso(ms));
 const seenOf = (view: MachineView): SeenState => (view.state === "running" ? "awake" : view.state === "asleep" ? "asleep" : view.state === "stopped" ? "off" : "preparing");
+/** Whether a program that a command left running may write at this moment. */
+const mayWrite = (entry: ComputerEntry) => entry.ran_boot != null && entry.held_ms === null && entry.seen !== "asleep";
+/** When its files changed last, as far as anybody can tell from outside. */
+const changedAt = (entry: ComputerEntry, now: number): number | null => (mayWrite(entry) ? Math.max(now, entry.changed_ms ?? 0, entry.saved_copy ? Date.parse(entry.saved_copy.taken_at) + 1 : 0) : entry.changed_ms);
 /** Whether everything of it was taken off this server on purpose. */
 const putAway = (entry: ComputerEntry) => entry.seen === "removed" || entry.seen === "stored" || (entry.seen === "none" && entry.desired?.wanted === "stored");
 /** Whether the provider really has what was asked for. */

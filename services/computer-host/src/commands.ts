@@ -146,7 +146,7 @@ export class Commands {
         command_id: input.command_id, computer_id, generation, digest, state: "accepted", boot, ending: null, exit_code: null, signal: null, made_ms: now, started_ms: null, ended_ms: null,
         deadline_ms: now + input.time_limit_seconds * 1000, wrote: 0, first_word: input.words[0]!.slice(0, 80), asked_by: input.asked_by,
       };
-      this.put(next); this.used(computer_id);
+      this.put(next); this.used(computer_id); host.set(computer_id, { ran_boot: boot });
       return { row: next, made: true };
     });
     if (made) this.follow(row.command_id, () => this.begin(row, target, input.words, folder));

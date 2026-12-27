@@ -42,6 +42,8 @@ export class World {
   /** Machines whose programs stand still. */
   private held = new Set<string>();
   private boots = new Map<string, number>();
+  /** Machines in which a program goes on after its command, and the start in which that was. */
+  private left = new Map<string, number>();
   /** What the room wrote last, and what happened since that may take it away. */
   private last: string | null = null;
   private since = { wiped: false, restored: false, unsaved_restore: false, told_lost: false };
@@ -133,11 +135,33 @@ export class World {
 
   /* -------------------------------------------------------- what happens -- */
 
+  /** SPAWN and the host speak of the same machine. In one that SPAWN has replaced on paper nobody works any more. */
+  private sameMachine(): boolean { const generation = this.bench.host.journal.computer(this.id)?.generation; return this.record.generation === generation && this.machine?.label.generation === generation; }
   write(): void {
-    if (!this.usable()) return;
-    const { host, server } = this.bench, machine = this.machine!;
+    if (!this.usable() || !this.sameMachine()) return;
+    const { host } = this.bench;
     // It is written down first, as the host does it. Should it die there, nothing was written.
     try { host.set(this.id, { changed_ms: host.now(), last_used_ms: host.now() }); } catch (error) { if (error instanceof Killed || (error as Error).message === "the disk is full") return; throw error; }
+    this.put();
+  }
+  /** A command that leaves a program running when it ends. */
+  leave(): void {
+    if (!this.usable() || !this.sameMachine()) return;
+    const { host } = this.bench, now = host.now();
+    try { host.set(this.id, { changed_ms: now, last_used_ms: now, ran_boot: host.journal.computer(this.id)!.boot }); } catch (error) { if (error instanceof Killed || (error as Error).message === "the disk is full") return; throw error; }
+    const name = this.nameNow();
+    this.left.set(name, this.machine!.boots);
+    this.say("left a program running");
+  }
+  /** That program writes. Nobody is told, and it can come at any moment that its machine runs. */
+  writeUnseen(): void {
+    const { machine } = this, name = this.nameNow();
+    if (this.bench.died || machine?.state !== "running" || this.left.get(name) !== machine.boots || (this.held.has(name) && this.boots.get(name) === machine.boots) || !this.sameMachine()) return;
+    this.put();
+  }
+  private nameNow(): string { return [...this.bench.server.machines].find(([, one]) => one === this.machine)?.[0] ?? "none"; }
+  private put(): void {
+    const { host, server } = this.bench, machine = this.machine!;
     this.last = `w${++this.serial}`;
     server.disks.get(machine.workspace!)!.files.set(FILE, { type: "file", bytes: Buffer.from(this.last), modified_ms: 0 });
     // A restore that is still on its way takes this too, if it may. Whether one that has to save first did so is checked at rest.
@@ -283,7 +307,7 @@ export class World {
   async live(events: number, more: (() => void | Promise<void>)[] = []): Promise<void> {
     this.faults = this.roll() < 0.3 ? 0 : 0.12;
     const acts: [number, () => void | Promise<void>][] = [
-      [12, () => this.write()], [10, () => this.ask("wake")], [6, () => this.ask("sleep")], [4, () => this.ask("restart")], [6, () => this.ask("store")], [5, () => this.ask("save")], [4, () => this.ask("reset")], [4, () => this.ask("restore")],
+      [12, () => this.write()], [3, () => this.leave()], [8, () => this.writeUnseen()], [10, () => this.ask("wake")], [6, () => this.ask("sleep")], [4, () => this.ask("restart")], [6, () => this.ask("store")], [5, () => this.ask("save")], [4, () => this.ask("reset")], [4, () => this.ask("restore")],
       [5, () => this.power(false)], [8, () => this.power(true)], [2, () => this.lose("power")], [2, () => this.lose("machine")], [1, () => this.lose("all")], [3, () => this.crash()], [3, () => this.doom()],
       [6, () => this.deliverLate()], [6, () => this.pass(Math.floor(this.roll() * 20_000))], [1, () => this.pass(SWEEP_MS)], [3, async () => { if (!this.bench.died) await this.bench.host.look().catch(() => {}); }], [2, async () => { if (!this.bench.died) await this.bench.host.sweep().catch(() => {}); }],
       ...more.map((act): [number, () => void | Promise<void>] => [8, act]),

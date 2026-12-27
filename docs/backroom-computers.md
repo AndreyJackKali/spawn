@@ -396,7 +396,8 @@ A saved copy is a tar archive of `/workspace` without `.spawn/cache`, compressed
 
 **Each copy has a key of its own.** SPAWN derives it from the key that belongs to the room, and gives a server only the one for the copy at hand. The server holds it in memory until the copy is taken or put back.
 
-- **When:** before sleep if something changed, every hour while awake, and before a stop, reset, tool change, upgrade, move or removal.
+- **When:** before sleep if something changed, every hour while awake if something changed, and before a stop, reset, tool change, upgrade, move or removal.
+- **What counts as changed:** a command or a file call, and from the first command on every moment that the machine runs, because a command can leave a program running that writes when nobody looks. Only a copy during which the programs were held, and after which they didn't go on, holds everything.
 - **So a lost server costs at most about an hour of work**, and nothing for a sleeping computer.
 - **How:** the host streams it out of the machine and into object storage through a one-use address from SPAWN. The machine never sees that address.
 - **It is checked.** The program that wrote the archive has to end well, and the archive has to have its end. Then the host reads the stored copy back and compares its size and digest before it reports it as taken. A copy counts from the moment that it began, so what changed after that is still unsaved.

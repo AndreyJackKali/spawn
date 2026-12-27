@@ -36,6 +36,9 @@ export interface ComputerEntry {
   saved_copy: SavedCopyPin | null;
   last_used_ms: number | null;
   changed_ms: number | null;
+  /** The machine's mark of the start in which a command was begun last. A program that it left running can write at any moment
+   * until that start is over. Null when there can be none. */
+  ran_boot: string | null;
   /** Since when its room's programs were held still for a saved copy. They go on once it is awake for its room again. */
   held_ms: number | null;
   problem: ComputerProblem | null;
