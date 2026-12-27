@@ -124,14 +124,14 @@ export class Commands {
     const known = this.known(input.command_id, computer_id, digest);
     if (known) return this.view(known);
     if (Date.parse(operation.expires_at) <= host.now()) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the operation has run out");
-    this.usable(computer_id, generation);
+    this.host.usable(computer_id, generation);
 
     const target: Target = { computer_id, generation }, folder = input.folder === "" ? "/workspace" : `/workspace/${input.folder}`;
     const boot = await this.look(target, folder);
     const { row, made } = host.journal.atomic(() => {
       const other = this.known(input.command_id, computer_id, digest);
       if (other) return { row: other, made: false };
-      this.usable(computer_id, generation);
+      this.host.usable(computer_id, generation);
       if (this.open(computer_id).length >= COMPUTER_LIMITS.commandsAtOnce) throw new ComputerRefusal("COMPUTER_LIMIT_REACHED", "commands at once");
       const now = host.now();
       const next: Row = {
@@ -149,11 +149,6 @@ export class Commands {
     const row = this.row(id);
     if (row && (row.computer_id !== computer || row.digest !== digest)) throw new ComputerRefusal("COMPUTER_OPERATION_REUSED");
     return row;
-  }
-  private usable(computer: string, generation: number): void {
-    const entry = this.host.journal.computer(computer);
-    if (!entry || entry.generation !== generation) throw new ComputerRefusal("COMPUTER_GENERATION_STALE");
-    if (entry.seen !== "awake" || entry.open_lease === 0 || this.host.journal.openOperation(computer)) throw new ComputerRefusal("COMPUTER_WAKING");
   }
   /** Whether the folder is one, and the mark of the machine's last start. */
   private async look(target: Target, folder: string): Promise<string> {

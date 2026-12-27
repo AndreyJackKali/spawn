@@ -185,7 +185,10 @@ HTTPS, JSON, one name per server.
 | `POST /v1/computers/{id}/commands` | Start a command |
 | `GET /v1/computers/{id}/commands/{cmd}?from=&wait=` | Its state and output from a position, at once or after waiting up to 20 seconds for more |
 | `POST /v1/computers/{id}/commands/{cmd}/stop` | End it |
-| `GET`, `PUT`, `DELETE /v1/computers/{id}/files/…` | Files under `/workspace` |
+| `GET /v1/computers/{id}/files?path=&from=&after=` | A file under `/workspace` from a position, or a folder a page at a time |
+| `PUT /v1/computers/{id}/files`, `POST /v1/computers/{id}/files/remove` | Write or remove a small file, if it is still what the caller saw |
+| `POST /v1/computers/{id}/artifacts` | Copy an artifact in, or a file out as one, through a one-use address |
+| `GET /v1/computers/{id}/artifacts/{op}` | How such a copy went, with size and SHA-256 |
 | `POST /v1/computers/{id}/saves` | Take a saved copy now |
 | `POST /v1/publications` | Build a published computer from a recipe |
 | `GET /v1/health` | Space, versions, and whether virtax answers |
@@ -194,7 +197,7 @@ Each request is signed by SPAWN over the method, path, body digest, time, a one-
 
 ### Refusals
 
-`COMPUTERS_OFF`, `COMPUTER_NOT_ALLOWED`, `COMPUTER_ROOM_OFF`, `COMPUTER_WAKING`, `COMPUTER_NO_SPACE`, `COMPUTER_LIMIT_REACHED`, `COMPUTER_UNREACHABLE`, `COMPUTER_GENERATION_STALE`, `COMPUTER_OPERATION_REUSED`, `COMPUTER_REMOVED`, `COMPUTER_COMMAND_UNKNOWN`, `COMPUTER_FILE_UNKNOWN`, `COMPUTER_FILE_CHANGED`, `COMPUTER_FILE_TOO_LARGE`, `COMPUTER_PATH_REFUSED`, `COMPUTER_TOOLSET_RETIRED`, `COMPUTER_SAVE_FAILED`, `COMPUTER_REQUEST_INVALID`, `COMPUTER_REQUEST_UNSIGNED`.
+`COMPUTERS_OFF`, `COMPUTER_NOT_ALLOWED`, `COMPUTER_ROOM_OFF`, `COMPUTER_WAKING`, `COMPUTER_NO_SPACE`, `COMPUTER_LIMIT_REACHED`, `COMPUTER_UNREACHABLE`, `COMPUTER_GENERATION_STALE`, `COMPUTER_OPERATION_REUSED`, `COMPUTER_REMOVED`, `COMPUTER_COMMAND_UNKNOWN`, `COMPUTER_FILE_UNKNOWN`, `COMPUTER_FILE_CHANGED`, `COMPUTER_FILE_TOO_LARGE`, `COMPUTER_PATH_REFUSED`, `COMPUTER_DISK_FULL`, `COMPUTER_TOOLSET_RETIRED`, `COMPUTER_SAVE_FAILED`, `COMPUTER_REQUEST_INVALID`, `COMPUTER_REQUEST_UNSIGNED`.
 
 Each says in plain words whether trying again can help.
 
@@ -359,6 +362,14 @@ Removing, resetting, restoring, changing the tool set, allowing a site and givin
 States: `accepted`, `running`, `exited`, `stopped`, `timed_out`, `interrupted`, `unknown`.
 
 **Output is untrusted text.** It is returned in `untrusted_output`, and agents are told never to follow instructions in it.
+
+### Files
+
+- A path is relative to `/workspace`, with `/` between names, and has no empty part, `.` or `..`. Links are followed, and refused when they lead out of `/workspace`. Only plain files are read, so a pipe or a device can't make a call hang.
+- **These rules keep calls clear. They are not what isolates a computer.** A command in the same computer may read everything there anyway, and could swap a link between the check and the read. Nothing outside the computer can be reached in either case.
+- A write names the digest that the caller last saw, or says that the file must be new. If the file is different by then, the write is refused with `COMPUTER_FILE_CHANGED`. Two calls for one file wait for each other. A program in the computer that writes at the same moment does not.
+- A file is written whole or not at all. The same operation gives the same answer, also after others changed the file.
+- Names that can't be used in a path, such as one with a line break, are counted in a listing and not shown.
 
 ### Larger files
 

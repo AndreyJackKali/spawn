@@ -14,6 +14,7 @@ The service that will run beside virtax and give every Backroom a computer. [The
 | The host: takes operations, carries them out, picks them up after a crash | [`src/host.ts`](src/host.ts), [`src/journal.ts`](src/journal.ts) | Passes with the in-memory provider |
 | Templates: prepare one machine, compare two copies, keep it ready | [`src/templates.ts`](src/templates.ts), [`src/toolsets.ts`](src/toolsets.ts) | Passes with machines that answer from a script |
 | Commands: start once, read on from any byte, stop, time out | [`src/commands.ts`](src/commands.ts) | Passes with the in-memory provider |
+| Files under `/workspace`, and artifacts in and out | [`src/files.ts`](src/files.ts), [`src/transfer.ts`](src/transfer.ts) | Passes with the in-memory provider, and over real TLS to a stand-in for the object store |
 | The signed API | [`src/server.ts`](src/server.ts) | Passes over real HTTP and TLS |
 | What the host needs beside it: gateway, room agent, restore, tool sets | [`src/ports.ts`](src/ports.ts) | Interfaces. Stand-ins in the tests |
 
