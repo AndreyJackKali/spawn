@@ -39,7 +39,7 @@ export function realpathAt(files: TinyFiles, path: string): string | null {
     const next = posix.join(at, left.shift()!), file = files.get(next);
     if (file?.type === "link") { left.unshift(...file.to.split("/").filter(Boolean)); if (file.to.startsWith("/")) at = "/"; continue; }
     // A folder that nobody made by itself is there when something is in it.
-    if (!file && next !== WORKSPACE && ![...files.keys()].some((name) => name.startsWith(`${next}/`))) return null;
+    if (!file && next !== "/" && next !== WORKSPACE && ![...files.keys()].some((name) => name.startsWith(`${next}/`))) return null;
     at = next;
   }
   return at;

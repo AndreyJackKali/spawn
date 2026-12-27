@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   COMMAND_CHANGES, COMMAND_STATES, COMPUTER_FAULTS, COMPUTER_LIMITS, COMPUTER_REFUSALS, COMPUTER_SCHEMA, ComputerRefusal, SEEN_CHANGES, SEEN_STATES, WANTED_STATES,
-  canonical, commandIdFor, faultProblem, inputDigest, isSettled, makeOperation, readArtifactCopy, readCommandStart, readCommandView, readComputerRecord,
-  readEnsure, readFileRemove, readFileWrite, readHealth, readReport, readReportPage, readSave, seenCanBecome, siteName, wantedCanBecome, workspacePath,
+  canonical, commandIdFor, faultProblem, inputDigest, isSettled, makeOperation, readArtifactCopy, readArtifactView, readCommandStart, readCommandView, readComputerRecord,
+  readEnsure, readFileChange, readFileRemove, readFileView, readFileWrite, readHealth, readReport, readReportPage, readSave, seenCanBecome, siteName, wantedCanBecome, workspacePath,
 } from "../src/core/room-computer.ts";
 
 const sha = (letter) => "sha256:" + letter.repeat(64);
@@ -185,4 +185,18 @@ test("one request key is one command, for one agent on one computer", () => {
 test("one value has one spelling", () => {
   assert.equal(canonical({ b: 1, a: [null, true, "é"] }), canonical({ a: [null, true, "é"], b: 1 }));
   for (const wrong of [1.5, Number.NaN, 2 ** 60, undefined, "\ud800", new Date(), new Map(), { a: undefined }, () => 1]) assert.throws(() => canonical(wrong), invalid, String(wrong));
+});
+
+test("what a host says of a file follows from itself, and names are ones that the calls can use", () => {
+  const part = (over) => ({ schema: COMPUTER_SCHEMA, path: "a/b.txt", type: "file", bytes: 8, modified_at: "2027-01-04T18:00:00.000Z", sha256: sha("a"), untrusted_content: "aGVsbG8=", from: 0, next: 5, more: true, ...over });
+  assert.deepEqual(readFileView(part()), part());
+  for (const over of [{ next: 6 }, { more: false }, { sha256: "x" }, { user: "room" }, { bytes: 5 }]) assert.throws(() => readFileView(part(over)), invalid, JSON.stringify(over));
+  const folder = (name) => ({ schema: COMPUTER_SCHEMA, path: "", type: "folder", entries: [{ name, type: "file", bytes: 1, modified_at: "2027-01-04T18:00:00.000Z" }], next: null, unusable: 0 });
+  assert.deepEqual(readFileView(folder("b.txt")), folder("b.txt"));
+  for (const name of ["", "a/b"]) assert.throws(() => readFileView(folder(name)), invalid);
+  for (const name of ["..", "a\nb"]) assert.throws(() => readFileView(folder(name)), refusal("COMPUTER_PATH_REFUSED"));
+  assert.equal(readFileChange({ schema: COMPUTER_SCHEMA, op_id: id.op, path: "a", sha256: null }).sha256, null);
+  const copy = (over) => ({ schema: COMPUTER_SCHEMA, op_id: id.op, state: "done", sha256: sha("a"), bytes: 1, problem: null, ...over });
+  assert.deepEqual(readArtifactView(copy()), copy());
+  for (const over of [{ sha256: null }, { state: "running" }, { state: "failed", sha256: null, bytes: null }]) assert.throws(() => readArtifactView(copy(over)), invalid);
 });

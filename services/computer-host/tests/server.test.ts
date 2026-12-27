@@ -5,8 +5,9 @@ import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { readSigningKeys, signRequest, type SignedHeaders } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 import { Commands } from "../src/commands.ts";
-import { makeOperation, readCommandView, readHealth, readReport, readReportPage } from "../src/contract.ts";
-import { commandRoutes, computerRoutes, serveHost } from "../src/server.ts";
+import { makeOperation, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
+import { Files } from "../src/files.ts";
+import { commandRoutes, computerRoutes, fileRoutes, serveHost } from "../src/server.ts";
 import { HostBench, newId } from "../src/testing/host-bench.ts";
 
 async function pair(id: string) {
@@ -17,9 +18,11 @@ async function pair(id: string) {
 type Answer = { status: number; body: { error?: { code: string; message: string } } & Record<string, unknown>; text: string };
 
 async function open(t: TestContext) {
-  let commands!: Commands;
-  const bench = new HostBench(undefined, (host) => { commands = new Commands(host, { gatherMs: 1, againMs: [1], restMs: 50 }); }), one = await pair("spawn-1"), two = await pair("spawn-2"), stranger = await pair("spawn-1");
-  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: [...computerRoutes(bench.host), ...commandRoutes(commands)] });
+  let commands!: Commands, files!: Files;
+  // What is behind every one-use address here.
+  const transfer = { async *get() { yield Buffer.from("artifact"); }, async put(_address: string, source: AsyncIterable<Uint8Array>) { for await (const _ of source); } };
+  const bench = new HostBench(undefined, (host) => { commands = new Commands(host, { gatherMs: 1, againMs: [1], restMs: 50 }); files = new Files(host, transfer); }), one = await pair("spawn-1"), two = await pair("spawn-2"), stranger = await pair("spawn-1");
+  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: [...computerRoutes(bench.host), ...commandRoutes(commands), ...fileRoutes(files)] });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await bench.close(); });
   const { port } = server.address() as AddressInfo;
@@ -125,4 +128,29 @@ test("commands: start and wait, read on, stop, and nothing by another path", asy
   refused(await call("POST", `${path}/${view.command_id}/stop`, stop), 400, "COMPUTER_REQUEST_INVALID");
   assert.equal((await call("POST", `${path}/${begun.command_id}/stop`, stop)).status, 200);
   assert.equal(readCommandView((await call("GET", `${path}/${begun.command_id}?wait=5&from=0`)).body).state, "stopped");
+});
+
+test("files and artifacts: write, read, list, remove and copy", async (t) => {
+  const { bench, call } = await open(t), id = newId("cmp"), other = newId("cmp"), path = `/v1/computers/${id}/files`;
+  for (const one of [id, other]) { await call("PUT", `/v1/computers/${one}`, bench.ensure(one, 1)); await bench.settle(); }
+  const operation = (kind: "write_file" | "remove_file" | "copy_artifact", input: object) => makeOperation(kind, { op_id: newId("op"), computer_id: id, generation: 1, expires_at: new Date(bench.ms + 60_000).toISOString(), input: input as never });
+  const write = operation("write_file", { path: "my notes/ä&b.txt", content_base64: Buffer.from("hello").toString("base64"), if_digest: null });
+  const digest = readFileChange((await call("PUT", path, write)).body).sha256!;
+  const query = `?path=${encodeURIComponent("my notes/ä&b.txt")}`, seen = readFileView((await call("GET", path + query)).body);
+  assert.ok(seen.type === "file" && seen.sha256 === digest && seen.untrusted_content === "aGVsbG8=");
+  const list = readFileView((await call("GET", `${path}?path=${encodeURIComponent("my notes")}`)).body);
+  assert.deepEqual(list.type === "folder" && list.entries.map((one) => one.name), ["ä&b.txt"]);
+  assert.equal(readFileView((await call("GET", path)).body).type, "folder");
+  for (const wrong of ["?path=../etc", "?path=/etc", "?path=a&path=b", "?from=-1", "?after=a/b/../c", "?user=root"]) assert.equal((await call("GET", path + wrong)).status, 400, wrong);
+  refused(await call("PUT", `/v1/computers/${other}/files`, write), 400, "COMPUTER_REQUEST_INVALID");
+  refused(await call("PUT", path, operation("write_file", { path: "", content_base64: "", if_digest: null })), 400, "COMPUTER_PATH_REFUSED");
+  refused(await call("PUT", path, operation("remove_file", { path: "a", if_digest: digest })), 400, "COMPUTER_REQUEST_INVALID");
+  assert.equal(readFileChange((await call("POST", `${path}/remove`, operation("remove_file", { path: "my notes/ä&b.txt", if_digest: digest }))).body).sha256, null);
+
+  const { createHash } = await import("node:crypto");
+  const copy = operation("copy_artifact", { direction: "in", path: "in.bin", address: "https://store.example/a?once=1", sha256: `sha256:${createHash("sha256").update("artifact").digest("hex")}`, bytes: 8 });
+  const done = readArtifactView((await call("POST", `/v1/computers/${id}/artifacts?wait=5`, copy)).body);
+  assert.deepEqual([done.state, done.bytes], ["done", 8]);
+  assert.equal(readArtifactView((await call("GET", `/v1/computers/${id}/artifacts/${copy.op_id}`)).body).state, "done");
+  refused(await call("GET", `/v1/computers/${other}/artifacts/${copy.op_id}`), 404, "COMPUTER_FILE_UNKNOWN");
 });

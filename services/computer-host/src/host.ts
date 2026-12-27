@@ -154,6 +154,13 @@ export class ComputerHost {
       commands_running: this.commandsRunning(computer), filled: entry.filled_generation === entry.generation, operation: operation && { op_id: operation.op_id, state: operation.state, problem: operation.problem }, problem: entry.problem,
     });
   }
+  /** For commands and files: the machine, if it is open and nothing about it is changing. */
+  usable(computer: string, generation: number | null): Target {
+    const entry = this.journal.computer(computer);
+    if (!entry || (generation !== null && entry.generation !== generation)) throw new ComputerRefusal("COMPUTER_GENERATION_STALE");
+    if (entry.seen !== "awake" || entry.open_lease === 0 || this.journal.openOperation(computer)) throw new ComputerRefusal("COMPUTER_WAKING");
+    return { computer_id: computer, generation: entry.generation };
+  }
   /** Replaced by the part that runs commands. */
   commandsRunning: (computer: string) => number = () => 0;
   /** Told whenever only programs of this start of the machine can still run, or none at all. */

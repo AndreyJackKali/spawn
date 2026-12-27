@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, readCommandStart, readCommandStop, readEnsure } from "./contract.ts";
+import { COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, computerId, operationId, readArtifactCopy, readCommandStart, readCommandStop, readEnsure, readFileRemove, readFileWrite, workspacePath } from "./contract.ts";
+import type { Files } from "./files.ts";
 import type { Commands } from "./commands.ts";
 import type { ComputerHost } from "./host.ts";
 import { verifyRequest, type SigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
@@ -97,6 +98,45 @@ export function commandRoutes(commands: Commands): Route[] {
         const operation = readCommandStop(body);
         if (operation.computer_id !== parts[0] || operation.input.command_id !== parts[1]) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the path names another command");
         return commands.stop(parts[0]!, parts[1]!);
+      },
+    },
+  ];
+}
+
+export function fileRoutes(files: Files): Route[] {
+  const own = <T extends { computer_id: string }>(operation: T, computer: string): T => {
+    if (operation.computer_id !== computer) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "the path names another computer");
+    return operation;
+  };
+  return [
+    {
+      method: "GET", path: new RegExp(`^/v1/computers/${ID}/files$`),
+      handle({ parts, query }) {
+        only(query, "path", "from", "after");
+        const after = query.get("after");
+        return files.read(parts[0]!, workspacePath(query.get("path") ?? "", "path"), { from: count(query, "from", Number.MAX_SAFE_INTEGER), after: after === null ? null : workspacePath(after, "after") });
+      },
+    },
+    { method: "PUT", path: new RegExp(`^/v1/computers/${ID}/files$`), handle: ({ parts, query, body }) => (only(query), files.write(own(readFileWrite(body), parts[0]!))) },
+    { method: "POST", path: new RegExp(`^/v1/computers/${ID}/files/remove$`), handle: ({ parts, query, body }) => (only(query), files.remove(own(readFileRemove(body), parts[0]!))) },
+    {
+      method: "POST", path: new RegExp(`^/v1/computers/${ID}/artifacts$`),
+      async handle({ parts, query, body }) {
+        only(query, "wait");
+        const operation = own(readArtifactCopy(body), parts[0]!), ms = count(query, "wait", COMPUTER_LIMITS.callWaitSeconds) * 1000;
+        files.copy(operation);
+        await files.wait(operation.op_id, ms);
+        return files.copied(parts[0]!, operation.op_id);
+      },
+    },
+    {
+      method: "GET", path: new RegExp(`^/v1/computers/${ID}/artifacts/(op_[A-Za-z0-9]{1,80})$`),
+      async handle({ parts, query }) {
+        only(query, "wait");
+        const op = operationId(parts[1]!, "operation"), ms = count(query, "wait", COMPUTER_LIMITS.callWaitSeconds) * 1000;
+        files.copied(parts[0]!, op);
+        await files.wait(op, ms);
+        return files.copied(parts[0]!, op);
       },
     },
   ];
