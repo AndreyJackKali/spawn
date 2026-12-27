@@ -2,6 +2,7 @@
 
 | Folder | What it is |
 | --- | --- |
+| [`xwib`](xwib) | Add a guest portal to any project. Includes the [partner kit](xwib/partner), an independent visit broker and a runnable two-world example. |
 | [`clipper-modal`](clipper-modal) | The GPU worker behind CLIPS: finds the moments worth clipping in a long video, reframes and captions them, and imports videos from a link. Runs on [Modal](https://modal.com), built on [OpenShorts](https://github.com/mutonby/openshorts) (MIT). |
 
 SPAWN's Backroom agent runtime is in [`../agents/backroom-runtime`](../agents/backroom-runtime).

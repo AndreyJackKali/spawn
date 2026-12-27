@@ -1,0 +1,27 @@
+{
+  "name": "@xwib/guest-portal",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test partner/*.test.mjs test/*.test.mjs",
+    "check:types": "tsc --noEmit --strict --skipLibCheck --module esnext --moduleResolution bundler --jsx react-jsx --target es2022 client/entry.tsx partner/*.d.ts",
+    "build": "esbuild client/entry.tsx --bundle --jsx=automatic --outfile=dist/app.js --minify && esbuild client/style.css --outfile=dist/app.css --minify && node -e \"require('node:fs').copyFileSync('client/index.html', 'dist/index.html')\"",
+    "test:browser": "npm run build && node test/browser.mjs",
+    "demo": "npm run build && node test/browser.mjs --interactive",
+    "load": "node test/load.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}
