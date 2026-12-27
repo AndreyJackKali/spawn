@@ -339,6 +339,8 @@ const desired = objectOf({
   rules: computerRules,
   workspace: workspaceFrom,
   cloned_from: orNull(publicationPin),
+  /** Whether changes may go that no saved copy has, when this takes a workspace away. Otherwise the host refuses it. */
+  lose_unsaved: flag,
 });
 export type DesiredComputer = ReturnType<typeof desired>;
 
@@ -514,6 +516,8 @@ const report = objectOf({
   last_used_at: orNull(time),
   changed_at: orNull(time),
   commands_running: whole(0, 1000),
+  /** Whether this generation's workspace is whole. Until then the next one can't go on with it. */
+  filled: flag,
   operation: orNull(operationView),
   problem: orNull(problem),
 });
