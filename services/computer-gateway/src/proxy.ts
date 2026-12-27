@@ -45,6 +45,8 @@ const SAYS: Record<Refusal, [number, string]> = {
 const HELLO_MS = 10_000;
 const IDLE_MS = 600_000;
 const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "expect", "http2-settings"]);
+/** A few sites take the path from one of these instead, and then it isn't the one that was checked. */
+const OTHER_PATHS = ["x-original-url", "x-rewrite-url", "x-original-uri", "x-forwarded-uri", "x-forwarded-path", "x-forwarded-prefix"];
 /** A program that knows the usual proxy variables can use this name without any look-up. */
 const OWN_NAME = "gateway";
 
@@ -79,6 +81,8 @@ export function gatewayServer(options: GatewayOptions): Server {
   async function tunnel(request: IncomingMessage, client: Socket, head: Buffer): Promise<void> {
     client.on("error", () => client.destroy());
     const caller = await callerOf(client);
+    // Whoever left while virtax was asked gets no place: nothing would ever give it back.
+    if (client.destroyed) return;
     const no = (code: Refusal, site?: string) => {
       refused(caller, code, site);
       const [status, text] = SAYS[code], body = `${code}: ${text}\n`;
@@ -112,6 +116,7 @@ export function gatewayServer(options: GatewayOptions): Server {
 
   async function plain(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const caller = await callerOf(request.socket), raw = request.url ?? "";
+    if (request.socket.destroyed || response.destroyed) return;
     if (!caller) return refuse(response, null, "NOT_OPEN");
     const absolute = /^http:\/\/([^/?#@]{1,300})([/?].*)?$/i.exec(raw), host = absolute?.[1]!.toLowerCase().replace(/:80$/, "");
     const path = absolute ? (absolute[2] ?? "/").replace(/^\?/, "/?") : raw;
@@ -148,7 +153,7 @@ export function gatewayServer(options: GatewayOptions): Server {
     if (response.destroyed) return void raw.destroy();
     raw.setTimeout(options.idleMs ?? IDLE_MS, cut);
     const { secret } = to, forms = secret ? formsOf(secret.value) : null;
-    const headers = headersOf(request.rawHeaders, secret ? ["accept-encoding", "range", "if-range", secret.header] : []);
+    const headers = headersOf(request.rawHeaders, secret ? ["accept-encoding", "range", "if-range", ...OTHER_PATHS, secret.header] : []);
     headers["host"] = to.site;
     headers["connection"] = "close";
     if (secret) { headers[secret.header] = secret.value; headers["accept-encoding"] = "identity"; }

@@ -235,11 +235,11 @@ test("a key goes on the way out, only where it may, and never comes back", async
     response.write(`you sent ${body} with sk-very-`);
     setTimeout(() => response.end(`secret-0123456789 and ${Buffer.from(SECRET).toString("base64")}.`), 10);
   };
-  const said = await call(b, "/keys/model/v1/chat?x=1", { method: "POST", body: "question", headers: { authorization: "Bearer mine", "accept-encoding": "gzip", range: "bytes=0-1" } });
+  const said = await call(b, "/keys/model/v1/chat?x=1", { method: "POST", body: "question", headers: { authorization: "Bearer mine", "accept-encoding": "gzip", range: "bytes=0-1", "x-original-url": "/admin" } });
   const got = b.seen.at(-1)!;
-  assert.deepEqual([got.method, got.url, got.headers["host"], got.headers["authorization"], got.headers["accept-encoding"], got.headers["range"]], ["POST", "/v1/chat?x=1", "api.example", `Bearer ${SECRET}`, "identity", undefined]);
+  assert.deepEqual([got.method, got.url, got.headers["host"], got.headers["authorization"], got.headers["accept-encoding"], got.headers["range"], got.headers["x-original-url"]], ["POST", "/v1/chat?x=1", "api.example", `Bearer ${SECRET}`, "identity", undefined, undefined]);
   assert.equal(said.status, 201);
-  assert.match(said.text, /^you sent question with \*{25} and \*{34,36}=*\.$/);
+  assert.match(said.text, /^you sent question with \*{25} and \*{33,36}[A-Za-z0-9+/]?=*\.$/);
   assert.deepEqual(said.headers["set-cookie"], ["a=1", `b=${"*".repeat(25)}`]);
   assert.equal(JSON.stringify(said).includes(SECRET), false);
   // The name works through the proxy variables too.
@@ -281,6 +281,23 @@ test("a request body keeps its frame, so nothing after it counts as another requ
   });
   assert.match(raw, /^HTTP\/1\.1 400/);
   assert.equal(b.seen.length, 2);
+});
+
+test("whoever hangs up while virtax is asked who calls takes no place", async (t) => {
+  for (const [name, text] of [["a tunnel", "CONNECT site.example:443 HTTP/1.1\r\nhost: site.example\r\n\r\n"], ["a plain call", "GET http://site.example/ HTTP/1.1\r\nhost: site.example\r\n\r\n"], ["a key", "GET /keys/model/v1/x HTTP/1.1\r\nhost: gateway\r\n\r\n"]] as const) for (const how of ["reset", "close"] as const) {
+    let asked = 0, answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; }), b = await bench(t, { who: async () => { asked++; await held; return ME; }, whoMs: 5_000, perComputer: 3 });
+    if (!b) return;
+    const callers = await Promise.all([1, 2, 3].map(() => new Promise<Socket>((resolve) => { const socket = dialTcp(b.port, "127.0.0.1", () => socket.write(text, () => resolve(socket))); socket.on("error", () => {}); })));
+    while (asked < 3) await new Promise((resolve) => setTimeout(resolve, 5));
+    for (const socket of callers) if (how === "reset") socket.resetAndDestroy(); else socket.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    answer();
+    // One that only stopped sending is given its place, and loses it as soon as it is spoken to.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await none(b);
+    assert.equal((await call(b, "http://site.example/")).status, 200, `${name}, ${how}`);
+  }
 });
 
 test("one computer can't take all connections, and a slow virtax keeps it shut", async (t) => {

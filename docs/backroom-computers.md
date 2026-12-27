@@ -195,7 +195,7 @@ HTTPS, JSON, one name per server.
 | `GET /v1/computers/{id}/activity` | How full its memory and disks are, and which programs run. Good to show, and nothing is decided by it. Asking doesn't count as use |
 | `GET /v1/health` | Space, versions, and whether virtax answers |
 
-Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id, with Ed25519. The host holds only SPAWN's public keys, so a stolen server can't sign as SPAWN. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
+Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id, with Ed25519. The digest is also a header, so the host knows who asks before it reads a body, and a stranger's is never read. The host holds only SPAWN's public keys, so a stolen server can't sign as SPAWN. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
 
 ### Refusals
 
@@ -445,7 +445,7 @@ So each machine is given **no way out at all**, and one exception that virtax ma
 
 **It adds keys.** virtax tells a host service which machine is calling from its address **[V]**. A program calls `http://gateway/keys/<name>/…`. The gateway checks that this machine and generation has a lease for that key, that the destination and path are the ones the owner allowed, and then sends the request on over HTTPS with the key added.
 
-- A key is never in the machine's variables, files or memory, so no snapshot or saved copy can hold it. If a site's answer repeats the key, plain, escaped, in hex, Base64 or percent-encoded, the gateway cuts it out.
+- A key is never in the machine's variables, files or memory, so no snapshot or saved copy can hold it. If a site's answer repeats the key, plain, in hex, in Base64 or written out as in an address, JSON or a web page, the gateway puts stars in its place. A site that means to give it away still can, so a key belongs only to a site that is trusted with it.
 - virtax's own secret stores are not used for room keys, because they place the value inside the machine **[V]**.
 - Model calls go to SPAWN's own model gateway under the room's budget, never to a provider directly.
 - The gateway asks virtax who is calling for every connection and remembers no answers, because an address can be given to another machine later.

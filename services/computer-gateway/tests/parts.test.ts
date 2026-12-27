@@ -11,7 +11,7 @@ import { whoOnVirtax } from "../src/who.ts";
 test("only addresses of the public internet are outside", () => {
   for (const address of ["1.1.1.1", "8.8.8.8", "172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "2606:4700::1111", "2a00:1450:4001::1", "::ffff:1.1.1.1"]) assert.equal(isPublic(address), true, address);
   for (const address of [
-    "0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1", "127.9.9.9", "169.254.169.254", "172.16.0.1", "172.31.255.255", "192.168.1.1", "198.18.0.1", "224.0.0.1", "255.255.255.255", "192.0.0.1",
+    "0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1", "127.9.9.9", "169.254.169.254", "172.16.0.1", "172.31.255.255", "192.168.1.1", "198.18.0.1", "224.0.0.1", "255.255.255.255", "192.0.0.1", "168.63.129.16",
     "::", "::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:7f00:1", "::127.0.0.1", "fe80::1", "fc00::1", "fd12::1", "ff02::1", "64:ff9b::a00:1", "2002:a00:1::", "2001::1", "2001:db8::1", "3fff::1", "fec0::1", "", "localhost", "1.1.1", "0x7f.1",
   ]) assert.equal(isPublic(address), false, address);
 });
@@ -46,6 +46,45 @@ test("a key is hidden in every form that a site may repeat, cut anywhere", async
   }
   const basic = formsOf(`Basic ${Buffer.from("room:very secret").toString("base64")}`);
   assert.equal(hide(Buffer.from("it was very secret"), basic).toString(), "it was ***********");
+});
+
+test("a key is hidden however its letters are written out, and wherever it lies in Base64", async () => {
+  const key = 'sk+very/secret=0123456789&x"\\', value = `Bearer ${key}`, forms = formsOf(value);
+  const every = (write: (code: number) => string) => [...value].map((letter) => write(letter.charCodeAt(0))).join(""), hex = (code: number, length = 2) => code.toString(16).padStart(length, "0");
+  const page = (text: string) => text.replaceAll("&", "&amp;").replaceAll("+", "&#43;").replaceAll("=", "&#x3D;").replaceAll("/", "&sol;").replaceAll('"', "&quot;"), json = (text: string) => JSON.stringify(text).slice(1, -1);
+  const ways: Record<string, string> = {
+    page: page(value), "page, twice": page(page(value)), "json, unicode": every((code) => `\\u${hex(code, 4)}`), "json, some": json(value).replaceAll("&", "\\u0026").replaceAll("=", "\\u003D").replaceAll("+", "\\u002b"), "json, twice": json(json(value)),
+    "percent, twice": encodeURIComponent(encodeURIComponent(value)), "percent, three times": encodeURIComponent(encodeURIComponent(encodeURIComponent(value))), "a form": new URLSearchParams({ value }).toString(), hex: every((code) => `\\x${hex(code)}`), "page in json": json(page(value)),
+  };
+  for (const [name, text] of Object.entries(ways)) {
+    const out = hide(Buffer.from(`<${text}>`, "latin1"), forms).toString("latin1");
+    assert.match(out, /^<(?:value=)?\*+>$/, `${name}: ${out}`);
+  }
+  for (const around of ["", "a", "ab", "abc", "authorization: "]) for (const encoding of ["base64", "base64url"] as const) {
+    const out = hide(Buffer.from(Buffer.from(`${around}${value}${around}`, "latin1").toString(encoding), "latin1"), forms).toString("latin1"), left = Buffer.from(out.replaceAll("*", "A"), "base64").toString("latin1");
+    assert.ok(out.includes("*".repeat(40)) && !left.includes(key.slice(0, 4)) && !left.includes(key.slice(-4)), `${encoding} after ${around}: ${out}`);
+  }
+  // Cut anywhere, it is the same.
+  const text = Buffer.from(Object.values(ways).join("\n"), "latin1"), whole = hide(text, forms);
+  for (const size of [1, 3, 17]) {
+    const stream = new Hide(forms), parts: Buffer[] = [];
+    stream.on("data", (part: Buffer) => parts.push(part));
+    for (let at = 0; at < text.byteLength; at += size) stream.write(text.subarray(at, at + size));
+    await new Promise<void>((resolve) => { stream.on("end", resolve); stream.end(); });
+    assert.ok(Buffer.concat(parts).equals(whole), `parts of ${size}`);
+  }
+  const other = "100% sure &amp; done \\n C:\\users &nbsp; 5 + 5 = 10 %zz &#; \\u00";
+  assert.equal(hide(Buffer.from(other), forms).toString(), other);
+});
+
+test("looking for a key takes twice as long for twice as much, whatever a site sends", () => {
+  const forms = formsOf("Bearer sk-very-secret-0123456789");
+  const time = (fill: string, bytes: number) => { const all = Buffer.from(fill.repeat(Math.ceil(bytes / fill.length)).slice(0, bytes), "latin1"); let least = Infinity; for (let turn = 0; turn < 8; turn++) { const begun = performance.now(); hide(all, forms); least = Math.min(least, performance.now() - begun); } return least; };
+  time("%", 65_536);
+  for (const fill of ["%", "%25", "\\", "&", "&amp;", "B", "s", "Bearer sk-very-secret-012345678x", "plain text "]) {
+    const little = time(fill, 16_384), much = time(fill, 262_144);
+    assert.ok(much < Math.max(little, 0.05) * 16 * 5, `${fill}: ${little.toFixed(2)} ms, and ${much.toFixed(2)} ms for 16 times as much`);
+  }
 });
 
 test("an answer that comes word by word isn't held back", () => {
