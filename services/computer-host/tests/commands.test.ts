@@ -10,7 +10,7 @@ import { ComputerRefusal, makeOperation, setupCommandId, type CommandInput, type
 import type { CommandSpec, CommandStream, Target } from "../src/provider.ts";
 import { ProviderError } from "../src/provider.ts";
 import { MemoryProvider, type MemoryServer } from "../src/providers/memory.ts";
-import { HostBench, newId } from "../src/testing/host-bench.ts";
+import { HostBench, PLACE, newId } from "../src/testing/host-bench.ts";
 
 type Bench = HostBench & { commands: Commands };
 function open(t: TestContext | null, make?: (server: MemoryServer) => MemoryProvider, options: CommandsOptions = {}): Bench {
@@ -346,6 +346,26 @@ test("only an open computer takes commands, and only so many", async (t) => {
   await assert.rejects(b.commands.start(late), refuses("COMPUTER_WAKING"), "a change is under way");
   await b.settle();
   await assert.rejects(b.commands.start(late), refuses("COMPUTER_WAKING"), "it is asleep");
+});
+
+test("nobody is put to sleep for being idle while a command runs, however it came to be asked", async (t) => {
+  const b = open(t), id = await awake(b), operation = command(b, id, ["sleep", "600"]), ask = async (kind: "ensure" | "save", over: object) => {
+    const made = kind === "ensure" ? b.ensure(id, 1, over) : b.save(id, 1, over);
+    b.host.accept(kind, made, kind === "save" ? PLACE : null); await b.settle();
+    return b.host.report(id, made.op_id)!;
+  };
+  await b.commands.start(operation);
+  for (const [kind, over] of [["save", { hold: true, only_idle: true }], ["ensure", { wanted: "asleep", only_idle: true }]] as const) {
+    const report = await ask(kind, over);
+    assert.deepEqual([report.operation?.state, report.operation?.problem?.code, report.seen, report.commands_running, report.saved_copy], ["failed", "COMPUTER_STAYED_AWAKE", "awake", 1, null], kind);
+  }
+  assert.equal(b.ports.said.filter((said) => said.startsWith("hold")).length, 0, "it wasn't held still either");
+  assert.equal(b.commands.read(id, operation.input.command_id).state, "running");
+  await b.commands.start(command(b, id, ["true"]));
+  b.commands.stop(id, operation.input.command_id); await finished(b, id, operation.input.command_id);
+  for (let tries = 0; tries < 100 && b.host.commandsRunning(id) > 0; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal((await ask("save", { hold: true, only_idle: true })).operation?.state, "done");
+  assert.equal((await ask("ensure", { wanted: "asleep", only_idle: true })).seen, "asleep");
 });
 
 test("a computer isn't stored under a running command", async (t) => {

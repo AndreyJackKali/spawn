@@ -392,7 +392,7 @@ export class ComputerHost {
       operation.attempts -= 1; operation.note["placeless"] = true; operation.due_ms = this.now() + RETRY_MS[2]!;
       return this.journal.putOperation(operation);
     }
-    if (operation.kind === "save" && !(error instanceof ComputerRefusal)) {
+    if (operation.kind === "save" && !(error instanceof ComputerRefusal || error instanceof Ended)) {
       if (!(error instanceof ProviderError || error instanceof Placeless)) this.log("fault", { computer: operation.computer_id, error: error instanceof Error ? error.name : "unknown" });
       // The computer is as it was, whatever went wrong.
       if (late || operation.attempts >= TRIES || isFault(error, "refused") || isFault(error, "stale") || isFault(error, "wrong_state") || isFault(error, "missing")) return this.end(operation, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
@@ -448,7 +448,9 @@ export class ComputerHost {
     const entry = this.journal.computer(operation.computer_id)!, desired = operation.input as DesiredComputer;
     switch (desired.wanted) {
       case "awake": return this.toAwake(operation, entry, desired);
-      case "asleep": return this.toAsleep(operation, entry);
+      case "asleep":
+        if (desired.only_idle) this.mustBeIdle(entry);
+        return this.toAsleep(operation, entry);
       case "off": return this.toOff(operation, entry);
       case "stored": return this.toStored(operation, entry);
       case "removed": return this.toGone(operation, entry, "removed");
@@ -560,6 +562,11 @@ export class ComputerHost {
     for (const call of this.beforeRest) await call(target);
   }
 
+  /** The scheduler saw nobody use it. Since then a command may have come. While an
+   * operation is under way no other can begin, so this stays true until it ends. */
+  private mustBeIdle(entry: ComputerEntry): void {
+    if (entry.seen === "awake" && this.commandsRunning(entry.computer_id) > 0) throw new Ended("failed", faultProblem("COMPUTER_STAYED_AWAKE"));
+  }
   private async toAsleep(operation: OperationEntry, entry: ComputerEntry): Promise<void> {
     const target: Target = entry, view = await this.provider.observe(entry.computer_id);
     // Only an older machine is left, or none. Neither has anything worth keeping in its memory.
@@ -615,9 +622,10 @@ export class ComputerHost {
   /* ----------------------------------------------------- saved copies -- */
 
   private async save(operation: OperationEntry): Promise<void> {
-    const { saved_copy_id: id, hold } = operation.input as SaveInput, computer = operation.computer_id, entry = this.journal.computer(computer)!;
+    const { saved_copy_id: id, hold, only_idle } = operation.input as SaveInput, computer = operation.computer_id, entry = this.journal.computer(computer)!;
     if (entry.saved_copy?.id === id) return;
     if (entry.seen !== "awake") throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "it doesn't run");
+    if (only_idle) this.mustBeIdle(entry);
     const place = this.placeOf(operation);
     let begun = 0;
     // On paper first, so that whoever comes after a crash lets them go on.

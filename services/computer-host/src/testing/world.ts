@@ -29,6 +29,8 @@ export class World {
   told: string[] = [];
   /** How often an answer inside the server, or on the wire, gets lost. */
   faults = 0;
+  /** How often there is no space for it just now. */
+  full = 0;
   private db = new DatabaseSync(":memory:");
   private serial = 0;
   private lease = 1;
@@ -176,7 +178,7 @@ export class World {
       if (!copy) return;
       whole = { act, saved_copy: copy, without_saving: this.roll() < 0.3 };
     } else if (act === "remove" || act === "change_toolset" || act === "set_rules") return;
-    else whole = { act };
+    else whole = act === "rest" ? { act, for_others: this.roll() < 0.5 } : { act };
     try { this.store.ask(ROOM, `ask-${++this.serial}`, whole, this.record.lease_generation); } catch (error) {
       if (!(error instanceof ComputerRefusal)) throw error;
       return this.say(`${act} refused: ${error.code}`);
@@ -221,7 +223,7 @@ export class World {
   /** One round of what SPAWN's own side does every few seconds. */
   pump(): void {
     if (this.record.server === null && this.record.wanted === "awake" && ["none", "stored", "waiting", "failed"].includes(this.record.seen)) { this.store.place(ROOM, SERVER); this.say("placed"); }
-    for (const due of this.store.take()) {
+    for (const due of this.store.take(50, () => this.roll() >= this.full)) {
       const { operation } = due;
       this.say(`sends ${due.kind} ${"wanted" in operation.input ? operation.input.wanted : ""} g${operation.generation} ${operation.op_id.slice(-4)}`);
       this.send(() => this.arrive(due.kind, operation, due.copy === null ? null : PLACE));
@@ -262,7 +264,7 @@ export class World {
     await this.checkHeld();
   }
   private async settle(): Promise<void> {
-    this.faults = 0; this.late = []; this.bench.dieAt = Infinity;
+    this.faults = this.full = 0; this.late = []; this.bench.dieAt = Infinity;
     if (this.bench.died) await this.crash();
     for (let round = 0; round < 400; round++) {
       this.pump(); await this.breathe(4);
@@ -306,8 +308,9 @@ export class World {
   /** A number of random events, and a rest. */
   async live(events: number, more: (() => void | Promise<void>)[] = []): Promise<void> {
     this.faults = this.roll() < 0.3 ? 0 : 0.12;
+    this.full = this.roll() < 0.5 ? 0 : 0.5;
     const acts: [number, () => void | Promise<void>][] = [
-      [12, () => this.write()], [3, () => this.leave()], [8, () => this.writeUnseen()], [10, () => this.ask("wake")], [6, () => this.ask("sleep")], [4, () => this.ask("restart")], [6, () => this.ask("store")], [5, () => this.ask("save")], [4, () => this.ask("reset")], [4, () => this.ask("restore")],
+      [12, () => this.write()], [3, () => this.leave()], [8, () => this.writeUnseen()], [10, () => this.ask("wake")], [6, () => this.ask("sleep")], [6, () => this.ask("rest")], [4, () => this.ask("restart")], [6, () => this.ask("store")], [5, () => this.ask("save")], [4, () => this.ask("reset")], [4, () => this.ask("restore")],
       [5, () => this.power(false)], [8, () => this.power(true)], [2, () => this.lose("power")], [2, () => this.lose("machine")], [1, () => this.lose("all")], [3, () => this.crash()], [3, () => this.doom()],
       [6, () => this.deliverLate()], [6, () => this.pass(Math.floor(this.roll() * 20_000))], [1, () => this.pass(SWEEP_MS)], [3, async () => { if (!this.bench.died) await this.bench.host.look().catch(() => {}); }], [2, async () => { if (!this.bench.died) await this.bench.host.sweep().catch(() => {}); }],
       ...more.map((act): [number, () => void | Promise<void>] => [8, act]),
