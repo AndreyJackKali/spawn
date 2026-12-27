@@ -532,7 +532,7 @@ virtax sends its maker an hourly report with counts and sizes, no names or conte
 
 ## A second provider
 
-Every provider implements one interface: `ensure`, `observe`, `sleep`, `wake`, `stop`, `start`, `remove`, `startCommand`, `joinCommand`, `stopCommand`, file calls, `buildTemplate` and `list`. It also says what it can do, so the controller never assumes.
+Every provider implements one interface: `ensure`, `observe`, `sleep`, `wake`, `stop`, `start`, `discard`, `remove`, `startCommand`, `joinCommand`, file calls, `buildTemplate`, `list` and `sweep`. It also says what it can do, so the controller never assumes.
 
 boxd is the maker's hosted service and the likely second one:
 
