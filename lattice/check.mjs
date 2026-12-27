@@ -453,15 +453,13 @@ export async function validateProposalDir(dirPath) {
     if (!Array.isArray(asset.tags) || asset.tags.length === 0 || !asset.tags.every((t) => typeof t === "string" && t.length > 0)) {
       errors.push(`${at}.tags must be a non-empty array of strings`);
     }
-    if (
-      !Array.isArray(asset.size_m) ||
-      asset.size_m.length !== 3 ||
-      !asset.size_m.every((n) => isFiniteNumber(n) && n > 0)
-    ) {
+    const validSize =
+      Array.isArray(asset.size_m) &&
+      asset.size_m.length === 3 &&
+      asset.size_m.every((n) => isFiniteNumber(n) && n > 0);
+    if (!validSize) {
       errors.push(`${at}.size_m must be [x, y, z] positive finite numbers`);
-      continue;
-    }
-    if (asset.role === "part" && asset.size_m.some((n) => n > ENVELOPE.max_dimension)) {
+    } else if (asset.role === "part" && asset.size_m.some((n) => n > ENVELOPE.max_dimension)) {
       errors.push(`${at}.size_m exceeds max part dimension ${ENVELOPE.max_dimension}m`);
     }
 
@@ -482,11 +480,13 @@ export async function validateProposalDir(dirPath) {
         if (info.tris <= 0) errors.push(`${at}: GLB has no triangles`);
         if (info.tris > budget) errors.push(`${at}: GLB has ${info.tris} tris, exceeding ${asset.role} budget ${budget}`);
         if (info.tris !== asset.tris) errors.push(`${at}.tris (${asset.tris}) does not match GLB (${info.tris})`);
-        for (let axis = 0; axis < 3; axis++) {
-          const tol = Math.max(0.05, asset.size_m[axis] * 0.05);
-          if (Math.abs(info.size_m[axis] - asset.size_m[axis]) > tol) {
-            const axisName = ["x", "y", "z"][axis];
-            errors.push(`${at}.size_m[${axisName}] (${asset.size_m[axis]}) does not match GLB bbox (${info.size_m[axis].toFixed(3)})`);
+        if (validSize) {
+          for (let axis = 0; axis < 3; axis++) {
+            const tol = Math.max(0.05, asset.size_m[axis] * 0.05);
+            if (Math.abs(info.size_m[axis] - asset.size_m[axis]) > tol) {
+              const axisName = ["x", "y", "z"][axis];
+              errors.push(`${at}.size_m[${axisName}] (${asset.size_m[axis]}) does not match GLB bbox (${info.size_m[axis].toFixed(3)})`);
+            }
           }
         }
       } catch (err) {
@@ -495,7 +495,7 @@ export async function validateProposalDir(dirPath) {
     }
 
     if (asset.placement !== undefined) {
-      if (asset.role === "part" && (target?.kind === "community_room" || target?.kind === "shared_catalog")) {
+      if (validSize && asset.role === "part" && (target?.kind === "community_room" || target?.kind === "shared_catalog")) {
         checkPlacementEnvelope(asset.placement, asset.size_m, at, errors);
       } else if (!Array.isArray(asset.placement) || asset.placement.length !== 4 || !asset.placement.every(isFiniteNumber)) {
         errors.push(`${at}.placement must be [x, y, z, yaw] finite numbers`);

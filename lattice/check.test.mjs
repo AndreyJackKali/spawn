@@ -290,6 +290,23 @@ test("rejects triangle budget exceeded and external URIs", async (t) => {
   assert.ok((await validateProposalDir(draco.dir)).some((e) => /KHR_draco_mesh_compression/.test(e)));
 });
 
+test("invalid size does not hide independent asset errors", async (t) => {
+  const missing = await createTempProposal(t, {
+    asset: { size_m: [0, 0, 0], file: "missing.glb", placement: [0] },
+    skip3q: true,
+  });
+  const errors = await validateProposalDir(missing.dir);
+  for (const pattern of [/\.size_m must/, /missing\.glb/, /\.placement must/, /preview_3q\.png/]) {
+    assert.ok(errors.some((e) => pattern.test(e)), String(pattern));
+  }
+
+  const badHash = await createTempProposal(t, { asset: { size_m: null, sha256: "0".repeat(64) } });
+  const diagnostics = await validateProposalDir(badHash.dir);
+  assert.equal(diagnostics.length, 2);
+  assert.ok(diagnostics.some((e) => /\.size_m must/.test(e)));
+  assert.ok(diagnostics.some((e) => /\.sha256 does not match/.test(e)));
+});
+
 test("rejects bounding box mismatch and C12 envelope / entrance lane violations", async (t) => {
   const badBbox = await createTempProposal(t, { asset: { size_m: [4, 0.5, 0.6] } });
   assert.ok((await validateProposalDir(badBbox.dir)).some((e) => /size_m\[x\]/.test(e)));
