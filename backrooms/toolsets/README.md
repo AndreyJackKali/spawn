@@ -2,11 +2,13 @@
 
 A tool set is what a Backroom's computer starts with: an image, and a promise about it. [The specification](../../docs/backroom-computers.md#tool-sets) says how a computer uses one.
 
-**None is published.** `base` is a proposal. Its image is built and tested in this repository's checks and then thrown away.
+**None is published.** All three are proposals. Their images are built and tested in this repository's checks and then thrown away.
 
 | Folder | Holds | State |
 | --- | --- | --- |
 | [`base.v1`](base.v1) | Shell, Git, Python, Node.js, a C compiler | Proposed |
+| [`media.v1`](media.v1) | `base`, and FFmpeg, SoX, aubio, ImageMagick, ExifTool, Tesseract, Poppler, WeasyPrint, Pandoc, Graphviz, Matplotlib, fonts | Proposed |
+| [`workshop.v1`](workshop.v1) | `media`, and Chromium, OpenSCAD, PrusaSlicer, GDAL, a compiler and simulator for small chips | Proposed |
 
 | File in a folder | Says |
 | --- | --- |

@@ -1,0 +1,37 @@
+{
+  "schema": "spawn.toolset.v1",
+  "id": "media",
+  "version": 1,
+  "title": "Documents, pictures, sound and video",
+  "image": null,
+  "size": "small",
+  "boot_disk_gib": 10,
+  "user": "room",
+  "provides": [
+    { "name": "Git", "check": ["git", "--version"], "license": "GPL-2.0-only" },
+    { "name": "Python", "check": ["python3", "--version"], "license": "PSF-2.0" },
+    { "name": "Node.js", "check": ["node", "--version"], "license": "MIT" },
+    { "name": "GCC", "check": ["cc", "--version"], "license": "GPL-3.0-or-later WITH GCC-exception-3.1" },
+    { "name": "FFmpeg", "check": ["ffmpeg", "-version"], "license": "GPL-3.0-or-later" },
+    { "name": "SoX", "check": ["sox", "--version"], "license": "GPL-2.0-or-later" },
+    { "name": "aubio", "check": ["aubioonset", "--help"], "license": "GPL-3.0-or-later" },
+    { "name": "ImageMagick", "check": ["magick", "-version"], "license": "ImageMagick" },
+    { "name": "ExifTool", "check": ["exiftool", "-ver"], "license": "Artistic-1.0-Perl OR GPL-1.0-or-later" },
+    { "name": "Tesseract", "check": ["tesseract", "--version"], "license": "Apache-2.0" },
+    { "name": "Poppler", "check": ["pdftotext", "-v"], "license": "GPL-2.0-only OR GPL-3.0-only" },
+    { "name": "WeasyPrint", "check": ["weasyprint", "--version"], "license": "BSD-3-Clause" },
+    { "name": "Pandoc", "check": ["pandoc", "--version"], "license": "GPL-2.0-or-later" },
+    { "name": "Graphviz", "check": ["dot", "-V"], "license": "EPL-1.0" },
+    { "name": "librsvg", "check": ["rsvg-convert", "--version"], "license": "LGPL-2.1-or-later" },
+    { "name": "Matplotlib", "check": ["python3", "-c", "import matplotlib;print(matplotlib.__version__)"], "license": "PSF-2.0" }
+  ],
+  "sites": ["deb.debian.org", "files.pythonhosted.org", "pypi.org", "registry.npmjs.org"],
+  "smoke_test": "smoke.sh",
+  "restart": [],
+  "files": {
+    "Dockerfile": "sha256:5c879fdd2eda450d8a78a88e581900e49361e0f3b4e8fe488d7bda5417c135c8",
+    "packages.txt": "sha256:fd7a42b1f35d48cbdd7d3350e07280e9f694431ac2fe80e2edd45d5155448807",
+    "smoke.sh": "sha256:c5bcf3cc598b3ae9d0909f89dc093ba8058ec12bf577221970c4b4cdb0b9f82c"
+  },
+  "review": { "state": "proposed", "reviewed_by": null }
+}

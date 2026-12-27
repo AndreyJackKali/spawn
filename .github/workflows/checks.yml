@@ -35,7 +35,7 @@ jobs:
 
   toolset-images:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,12 +45,18 @@ jobs:
         with:
           node-version: 24
       # Builds each image twice, compares them and runs the smoke test. Nothing is published.
-      # It takes minutes and depends on Debian's archive, so only a change to the tool sets does it.
+      # It takes minutes and depends on Debian's archive, so only the tool sets that changed are built,
+      # or all of them when the way to build changed. Each is built even if another failed.
       - run: |
-          if git diff --quiet HEAD^1 HEAD -- backrooms/toolsets .github/workflows/checks.yml; then echo "The tool sets are as they were."; exit 0; fi
+          failed=0
           for folder in backrooms/toolsets/*.v*/; do
-            backrooms/toolsets/build.sh "$(basename "$folder")" "$RUNNER_TEMP/$(basename "$folder")"
+            name=$(basename "$folder")
+            if git diff --quiet HEAD^1 HEAD -- "$folder" backrooms/toolsets/build.sh .github/workflows/checks.yml; then echo "$name is as it was."; continue; fi
+            echo "== $name"
+            backrooms/toolsets/build.sh "$name" "$RUNNER_TEMP/$name" || { echo "::error::$name failed"; failed=1; }
+            rm -rf "${RUNNER_TEMP:?}/$name"
           done
+          exit "$failed"
 
   workbench-export:
     runs-on: ubuntu-latest

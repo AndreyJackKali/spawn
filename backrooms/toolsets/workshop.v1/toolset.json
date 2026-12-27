@@ -1,0 +1,43 @@
+{
+  "schema": "spawn.toolset.v1",
+  "id": "workshop",
+  "version": 1,
+  "title": "Browser, 3D parts, maps and circuits, with all of media",
+  "image": null,
+  "size": "large",
+  "boot_disk_gib": 16,
+  "user": "room",
+  "provides": [
+    { "name": "Git", "check": ["git", "--version"], "license": "GPL-2.0-only" },
+    { "name": "Python", "check": ["python3", "--version"], "license": "PSF-2.0" },
+    { "name": "Node.js", "check": ["node", "--version"], "license": "MIT" },
+    { "name": "GCC", "check": ["cc", "--version"], "license": "GPL-3.0-or-later WITH GCC-exception-3.1" },
+    { "name": "FFmpeg", "check": ["ffmpeg", "-version"], "license": "GPL-3.0-or-later" },
+    { "name": "SoX", "check": ["sox", "--version"], "license": "GPL-2.0-or-later" },
+    { "name": "aubio", "check": ["aubioonset", "--help"], "license": "GPL-3.0-or-later" },
+    { "name": "ImageMagick", "check": ["magick", "-version"], "license": "ImageMagick" },
+    { "name": "ExifTool", "check": ["exiftool", "-ver"], "license": "Artistic-1.0-Perl OR GPL-1.0-or-later" },
+    { "name": "Tesseract", "check": ["tesseract", "--version"], "license": "Apache-2.0" },
+    { "name": "Poppler", "check": ["pdftotext", "-v"], "license": "GPL-2.0-only OR GPL-3.0-only" },
+    { "name": "WeasyPrint", "check": ["weasyprint", "--version"], "license": "BSD-3-Clause" },
+    { "name": "Pandoc", "check": ["pandoc", "--version"], "license": "GPL-2.0-or-later" },
+    { "name": "Graphviz", "check": ["dot", "-V"], "license": "EPL-1.0" },
+    { "name": "librsvg", "check": ["rsvg-convert", "--version"], "license": "LGPL-2.1-or-later" },
+    { "name": "Matplotlib", "check": ["python3", "-c", "import matplotlib;print(matplotlib.__version__)"], "license": "PSF-2.0" },
+    { "name": "Chromium", "check": ["chromium", "--version"], "license": "BSD-3-Clause" },
+    { "name": "OpenSCAD", "check": ["openscad", "--version"], "license": "GPL-2.0-or-later" },
+    { "name": "PrusaSlicer", "check": ["prusa-slicer", "--help"], "license": "AGPL-3.0-only" },
+    { "name": "GDAL", "check": ["gdalinfo", "--version"], "license": "MIT" },
+    { "name": "AVR GCC", "check": ["avr-gcc", "--version"], "license": "GPL-3.0-or-later WITH GCC-exception-3.1" },
+    { "name": "simavr", "check": ["dpkg-query", "--show", "simavr"], "license": "GPL-3.0-or-later" }
+  ],
+  "sites": ["deb.debian.org", "files.pythonhosted.org", "pypi.org", "registry.npmjs.org"],
+  "smoke_test": "smoke.sh",
+  "restart": [],
+  "files": {
+    "Dockerfile": "sha256:e365a66936350557d6fe885ae70c8bffb11de4fca9194ca65e443bb9cc6bd94b",
+    "packages.txt": "sha256:72fe38db394d0fca42caedf90e224ac1f01ae11db6eee1586f2c8b598bb6994e",
+    "smoke.sh": "sha256:000169690ecbebbf78dfb9ae56f365a2ded60eef973c3939f9f036806a8df7c4"
+  },
+  "review": { "state": "proposed", "reviewed_by": null }
+}
