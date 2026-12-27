@@ -258,6 +258,7 @@ export class FakeVirtax {
       },
       point: {
         list: async (given?: object) => [...fake.points.values()].filter((one) => matches(one, given)).map((one) => fake.out(one)),
+        update: (ref: string | Point, given: Described) => fake.change("point.update", () => Object.assign(fake.need(fake.points, ref, "point"), given.labels ? { labels: { ...given.labels } } : {})),
         remove: (ref: string) => fake.change("point.remove", () => { const point = fake.need(fake.points, ref, "point"); for (const disk of Object.values(point.disks)) fake.disks.delete(disk); fake.points.delete(point.id); }),
       },
       node: { list: async () => [{ kind: "worker", name: "worker-1", at: "10.0.0.11", memoryTotal: fake.memory, memoryInUse: [...fake.machines.values()].filter((one) => one.phase === "running").reduce((sum, one) => sum + one.memory, 0) }] },

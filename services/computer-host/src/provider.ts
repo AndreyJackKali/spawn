@@ -47,8 +47,9 @@ export interface ComputerProvider {
 
   readonly files: ProviderFiles;
 
-  /** Builds what new machines start from, on a clean machine. `check` runs in it before it counts. */
-  buildTemplate(spec: TemplateSpec, op: string, check: (target: Target) => Promise<void>): Promise<TemplateView>;
+  /** Builds what new machines start from, on a clean machine. It counts, and
+   * `ensure` uses it, only when both of the trial's checks passed. */
+  buildTemplate(spec: TemplateSpec, op: string, trial: TemplateTrial): Promise<TemplateView>;
   template(toolset: ToolsetPin): Promise<TemplateView | null>;
   removeTemplate(toolset: ToolsetPin, op: string): Promise<void>;
 
@@ -113,10 +114,23 @@ export interface TemplateSpec {
   size: ComputerSize;
   boot_disk_bytes: number;
 }
+export interface TemplateTrial {
+  /** Runs in the clean machine, before the template is taken from it. */
+  prepare(target: Target): Promise<void>;
+  /** Runs with two machines that were started from the template. */
+  compare(one: Target, other: Target): Promise<void>;
+}
 export interface TemplateView {
   toolset: ToolsetPin;
   ready: boolean;
   provider_version: string;
+}
+
+/** The three machines that a template is built with: a clean one, and two copies.
+ * Their names follow from the tool set, so that a later try finds what an earlier one left. */
+export function templateMachines(toolset: ToolsetPin): [Target, Target, Target] {
+  const name = toolset.digest.slice(7, 31);
+  return ["template", "copyone", "copytwo"].map((kind) => ({ computer_id: `cmp_${kind}${name}`, generation: 1 })) as [Target, Target, Target];
 }
 
 export interface CommandSpec {

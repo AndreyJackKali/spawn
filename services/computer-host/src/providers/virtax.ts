@@ -2,13 +2,13 @@ import type { Arrival, Client, Described, Device, Disk, Network, OciMachine, Oci
 import { COMPUTER_SIZES, type ComputerSize, type ToolsetPin } from "../contract.ts";
 import {
   ProviderError, isFault, type CommandEnd, type CommandSpec, type CommandStream, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFault, type ProviderFiles,
-  type Target, type TemplateSpec, type TemplateView,
+  type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines,
 } from "../provider.ts";
 import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
 
 /** Runs computers on virtax. This is the only file that knows virtax.
  *
- * It keeps nothing in memory between calls. Everything it makes carries SPAWN's
+ * It keeps nothing in memory that a restart would miss. Everything it makes carries SPAWN's
  * labels, and it finds its things again by them, because virtax takes no
  * idempotency key, its names needn't be unique, and an answer can be lost.
  *
@@ -20,7 +20,7 @@ export type VirtaxClient = {
   machine: Pick<Client["machine"], "device" | "create" | "list" | "get" | "remove" | "start" | "stop" | "hibernate" | "wake" | "until" | "capture" | "addDevice" | "resize" | "exec" | "spawn" | "join"> & {
     fs: Pick<Client["machine"]["fs"], "stat" | "list" | "read" | "readStream" | "write" | "mkdir" | "remove" | "realpath">;
   };
-  point: Pick<Client["point"], "list" | "remove">;
+  point: Pick<Client["point"], "list" | "update" | "remove">;
   node: Pick<Client["node"], "list">;
   cluster: Pick<Client["cluster"], "version" | "pool">;
   waitForReady: Client["waitForReady"];
@@ -43,7 +43,8 @@ const L = {
   used: "spawn.used",
   toolset: "spawn.toolset", toolsetId: "spawn.toolset-id", toolsetVersion: "spawn.toolset-version", size: "spawn.size", build: "spawn.virtax",
 } as const;
-type Part = "machine" | "network" | "boot" | "workspace" | "point" | "template-boot";
+/** A point that nobody compared yet is a candidate. No computer starts from one. */
+type Part = "machine" | "network" | "boot" | "workspace" | "point" | "candidate";
 type Labels = Record<string, string>;
 type Labelled = { readonly id: string; readonly labels?: Readonly<Record<string, string>> | undefined };
 const labelOf = (thing: Labelled, name: string) => thing.labels?.[name] ?? "";
@@ -76,6 +77,8 @@ export class VirtaxProvider implements ComputerProvider {
   private now: () => number;
   private waitMs: number;
   private turns = new Turns();
+  /** A template can take longer to build than a stray gets. */
+  private building = new Set<string>();
 
   constructor(client: VirtaxClient, options: VirtaxOptions = {}) {
     this.client = client;
@@ -180,14 +183,14 @@ export class VirtaxProvider implements ComputerProvider {
 
   ensure(spec: MachineSpec, op: string): Promise<MachineView> {
     return this.turns.take(spec.computer_id, async () => {
-      const machine = await this.make(spec, op, true);
+      const machine = await this.make(spec, op);
       await this.clean(spec, (generation) => generation < spec.generation);
       return this.view(machine);
     });
   }
 
-  private async make(spec: MachineSpec, op: string, withWorkspace: boolean): Promise<OciMachine> {
-    if (withWorkspace && spec.workspace === "keep" && !await this.hasWorkspace(spec.computer_id)) throw new ProviderError("gone", "there is no workspace to keep");
+  private async make(spec: MachineSpec, op: string, from?: OciPoint): Promise<OciMachine> {
+    if (spec.workspace === "keep" && !await this.hasWorkspace(spec.computer_id)) throw new ProviderError("gone", "there is no workspace to keep");
     const [first, ...others] = await this.machines(spec.computer_id);
     if (first && generationOf(first) > spec.generation) throw new ProviderError("stale");
     let machine: OciMachine | undefined = first && generationOf(first) === spec.generation ? first : undefined;
@@ -198,13 +201,13 @@ export class VirtaxProvider implements ComputerProvider {
       await this.clean(spec, (generation) => generation === spec.generation, ["boot"]);
       machine = undefined;
     }
-    machine ??= await this.create(spec, op);
+    machine ??= await this.create(spec, op, from);
     machine = await this.toPhase(machine, "running");
     const wanted = COMPUTER_SIZES[spec.size];
-    if (withWorkspace && (machine.cpus !== wanted.cpus || machine.memory !== wanted.memory)) {
+    if (machine.cpus !== wanted.cpus || machine.memory !== wanted.memory) {
       machine = await say(this.client.machine.resize(machine.id, { cpus: wanted.cpus, memory: wanted.memory })) as OciMachine;
     }
-    return withWorkspace ? this.attach(machine, spec, op) : machine;
+    return this.attach(machine, spec, op);
   }
 
   /** Without a disk it was made with, it can never start again. Its workspace isn't one of those: that can go to another machine. */
@@ -213,14 +216,14 @@ export class VirtaxProvider implements ComputerProvider {
     return machine.devices.some((device) => device.kind === "block" && device.name !== "workspace" && (disks.get(device.disk)?.lost !== undefined || !disks.has(device.disk)));
   }
 
-  private async create(spec: MachineSpec, op: string): Promise<OciMachine> {
+  private async create(spec: MachineSpec, op: string, from?: OciPoint): Promise<OciMachine> {
     const { client } = this, toolset = { [L.toolset]: spec.toolset.digest, [L.toolsetId]: spec.toolset.id, [L.toolsetVersion]: String(spec.toolset.version), [L.size]: spec.size };
     try {
       const mine = (thing: Labelled) => generationOf(thing) === spec.generation;
       const network = (await this.networks(spec.computer_id)).find(mine) ?? await say(client.network.create({ name: spec.computer_id, labels: this.labels(spec, op, "network") }));
       const devices: Device[] = [client.machine.device.net({ name: "main", network, egress: false })];
       const described: Described = { name: spec.computer_id, labels: this.labels(spec, op, "machine", toolset) };
-      const point = await this.point(spec.toolset);
+      const point = from ?? await this.point(spec.toolset);
       let boot = (await this.disks(spec.computer_id, "boot")).find(mine);
       const label = { name: `${spec.computer_id}-boot`, labels: this.labels(spec, op, "boot") };
       if (point) {
@@ -343,7 +346,7 @@ export class VirtaxProvider implements ComputerProvider {
   /* --------------------------------------------------------- templates -- */
 
   private async point(toolset: ToolsetPin): Promise<OciPoint | null> {
-    const points = await say(this.client.point.list({ labels: { [L.part]: "point", [L.toolset]: toolset.digest } }));
+    const points = await this.points(toolset, "point");
     const { version } = await this.version();
     // One from another version may hold memory that this one can't wake.
     return (points.filter((point) => point.ready && !point.failed && !point.doubtful && labelOf(point, L.build) === version).sort(byAge).at(-1) as OciPoint | undefined) ?? null;
@@ -352,35 +355,43 @@ export class VirtaxProvider implements ComputerProvider {
     const point = await this.point(toolset);
     return point && { toolset, ready: true, provider_version: labelOf(point, L.build) };
   }
-  async buildTemplate(spec: TemplateSpec, op: string, check: (target: Target) => Promise<void>): Promise<TemplateView> {
+  async buildTemplate(spec: TemplateSpec, op: string, trial: TemplateTrial): Promise<TemplateView> {
     const kept = await this.template(spec.toolset);
-    const target: Target = { computer_id: `cmp_template${spec.toolset.digest.slice(7, 31)}`, generation: 1 };
-    // What an earlier try left could be half built. An answer can also have been lost after the point was ready.
-    await this.remove(target, op);
-    if (kept) return kept;
-    await this.dropUnready(spec.toolset);
+    const [target, ...twins] = templateMachines(spec.toolset), all = [target, ...twins];
+    const machine = (one: Target): MachineSpec => ({ ...one, ...spec, workspace: "empty", workspace_bytes: 1024 ** 3 });
+    // An answer can have been lost after the point was compared and before its machines were gone.
+    if (kept) { await this.clear(spec.toolset, all, op); return kept; }
+    all.forEach((one) => this.building.add(one.computer_id));
     try {
-      const machine = await this.makeTemplateMachine({ ...target, ...spec, workspace: "empty", workspace_bytes: 0 }, op);
-      await check(target);
+      // What an earlier try left could be half built.
+      await this.clear(spec.toolset, all, op);
+      const clean = await this.makeTemplateMachine(machine(target), op);
+      await trial.prepare(target);
       const { version } = await this.version();
-      const labels = this.labels(target, op, "point", { [L.toolset]: spec.toolset.digest, [L.toolsetId]: spec.toolset.id, [L.toolsetVersion]: String(spec.toolset.version), [L.build]: version });
-      const point: Point = await say(this.client.machine.capture(machine, { name: `${spec.toolset.id}-${spec.toolset.version}`, labels }));
+      const labels = this.labels(target, op, "candidate", { [L.toolset]: spec.toolset.digest, [L.toolsetId]: spec.toolset.id, [L.toolsetVersion]: String(spec.toolset.version), [L.build]: version });
+      const taken = await say(this.client.machine.capture(clean, { name: `${spec.toolset.id}-${spec.toolset.version}`, labels }));
       // The machine has to run until all of the point is kept.
-      await say(this.client.waitForReady(point, { signal: this.signal() }));
-      return { toolset: spec.toolset, ready: true, provider_version: version };
-    } catch (error) {
-      // Looked up and not remembered, since the answer that would have named it can be what was lost.
-      await this.dropUnready(spec.toolset).catch(() => {});
-      throw error;
-    } finally {
+      const point = await say(this.client.waitForReady(taken, { signal: this.signal() }));
       await this.remove(target, op);
+      for (const twin of twins) await this.make(machine(twin), op, point);
+      await trial.compare(twins[0]!, twins[1]!);
+      // From here on it is the template.
+      await say(this.client.point.update(point, { labels: { ...labels, [L.part]: "point" } }));
+      return { toolset: spec.toolset, ready: true, provider_version: version };
+    } finally {
+      // Points are looked up and not remembered, since the answer that would have named one can be what was lost.
+      // Whatever doesn't go now is a stray from here on, and a sweep takes it.
+      try { await this.clear(spec.toolset, all, op); } finally { all.forEach((one) => this.building.delete(one.computer_id)); }
     }
   }
-  /** Takes away points that can't become a template any more: whoever built them is gone or gave up. */
-  private async dropUnready(toolset: ToolsetPin): Promise<void> {
-    const { version } = await this.version();
-    const points = await say(this.client.point.list({ labels: { [L.part]: "point", [L.toolset]: toolset.digest, [L.build]: version } }));
-    for (const point of points) if (!point.ready || point.failed || point.doubtful) await gone(this.client.point.remove(point.id));
+  /** Machines, points that nobody compared, and those of this version that can't be started from any more. */
+  private async clear(toolset: ToolsetPin, machines: Target[], op: string): Promise<void> {
+    for (const one of machines) await this.remove(one, op);
+    const { version } = await this.version(), spoilt = (point: Point) => labelOf(point, L.build) === version && (!point.ready || point.failed || point.doubtful);
+    for (const point of [...await this.points(toolset, "candidate"), ...(await this.points(toolset, "point")).filter(spoilt)]) await gone(this.client.point.remove(point.id));
+  }
+  private points(toolset: ToolsetPin, part: Part): Promise<Point[]> {
+    return say(this.client.point.list({ labels: { [L.part]: part, [L.toolset]: toolset.digest } }));
   }
   private async makeTemplateMachine(spec: MachineSpec, op: string): Promise<OciMachine> {
     const { client } = this;
@@ -393,7 +404,7 @@ export class VirtaxProvider implements ComputerProvider {
     return this.toPhase(machine, "running");
   }
   async removeTemplate(toolset: ToolsetPin, _op: string): Promise<void> {
-    for (const point of await say(this.client.point.list({ labels: { [L.part]: "point", [L.toolset]: toolset.digest } }))) await gone(this.client.point.remove(point.id));
+    for (const point of [...await this.points(toolset, "point"), ...await this.points(toolset, "candidate")]) await gone(this.client.point.remove(point.id));
   }
 
   /* ---------------------------------------------------------- all of it -- */
@@ -409,7 +420,8 @@ export class VirtaxProvider implements ComputerProvider {
     return views.sort((a, b) => (a.computer_id < b.computer_id ? -1 : 1));
   }
 
-  async sweep(keep: SweepRule, olderThanMs: number): Promise<number> {
+  async sweep(rule: SweepRule, olderThanMs: number): Promise<number> {
+    const keep: SweepRule = (computer) => (this.building.has(computer) ? "all" : rule(computer));
     const { client } = this, machines = (await say(client.machine.list())) as OciMachine[], disks = await say(client.disk.list({ frozen: false })), networks = await say(client.network.list());
     // Without all of these labels it isn't ours, or nobody can say how old it is. It stays, and so does what it uses.
     const thing = (one: Labelled, kind: Thing["kind"]): Thing | null => (labelOf(one, L.computer) !== "" && generationOf(one) > 0 && Number(labelOf(one, L.made)) > 0
@@ -431,6 +443,10 @@ export class VirtaxProvider implements ComputerProvider {
       else if (kind === "network") await gone(client.network.remove(find(networks, id)));
       else await gone(letGo(() => client.disk.remove(find(disks, id))));
       count++;
+    }
+    // A point that nobody compared goes with the machine it was taken of.
+    for (const point of await say(client.point.list({ labels: { [L.part]: "candidate" } }))) {
+      if (Number(labelOf(point, L.made)) < this.now() - olderThanMs && keep(labelOf(point, L.computer)) === null) { await gone(client.point.remove(point.id)); count++; }
     }
     return count;
   }

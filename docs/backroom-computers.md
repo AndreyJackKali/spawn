@@ -316,9 +316,9 @@ A tool set is a reviewed image plus what we promise about it. Each version has a
 
 virtax has no graphics cards for machines yet. Its roadmap lists them **[V]**. So Blender and ComfyUI work that needs one keeps using a separate service.
 
-**Building one.** On a clean machine that never held a room: make a disk from the image, start it, add the room agent, run the smoke test, clear caches and first-start files, take a point, wait until virtax says it is ready, then record it. A point fails if its machine stops before it is ready **[V]**.
+**Building one.** On a clean machine that never held a room: make a disk from the image, start it, add the room agent, run the smoke test, clear caches and first-start files, take a point, wait until virtax says it is ready, start two machines from it and compare them. Only then does it count, and no computer starts from it before. A point fails if its machine stops before it is ready **[V]**.
 
-- **A point is a cache.** It can be rebuilt from the image at any time, and it is rebuilt after each virtax upgrade.
+- **A point is a cache.** Until there is one, computers boot from the image, so a failed build never stops a room. It can be rebuilt from the image at any time, and it is rebuilt after each virtax upgrade.
 - **A machine from a point gets the point's size** **[V]**. The builder starts it at the smallest size with a higher ceiling, and the host grows the machine after it starts. virtax allows growing up to a ceiling set at the start **[V]**.
 - **A version never changes.** A fix is a new version. Existing computers stay on theirs until the owner changes, unless it is retired for a security reason.
 - **The image builds the same twice.** Its base is named by digest and its packages come from Debian's archive as it stood on one day, so anyone can build it again and compare.
@@ -441,7 +441,7 @@ Machines started from one point begin with the same memory. virtax gives each a 
 
 virtax tells a program inside the machine when it was started from a point or woken. It waits at most 10 seconds and then goes on without an answer **[V]**. **So the hook is a help and not a guarantee.** The gateway is the guarantee: it stays closed until the room agent has replaced the machine id, thrown away tokens and seeds, restarted the programs that the tool set lists, and answered with the number that the host sent for this generation. Until then nothing in the machine can reach anything.
 
-Tool sets are built so that no long-running program holds an identity. The builder starts two machines from each point and compares them.
+Tool sets are built so that no long-running program holds an identity. The builder starts two machines from each point, gives each its own identity and compares them. It refuses the point if anything that identifies a machine is the same in both, or if a program runs that the tool set doesn't name for a restart.
 
 A program in the machine could lie to the host about its identity. That harms only itself, because the host and gateway go by the machine that virtax names, never by what the machine says.
 
