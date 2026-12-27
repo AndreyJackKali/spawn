@@ -304,6 +304,20 @@ test("an error nobody thought of never leaves a command alone", async (t) => {
   }
 });
 
+test("a host that closes waits for no command, whatever it was doing with it", async (t) => {
+  for (const when of ["starting", "looking for it again"]) {
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => { go = resolve; });
+    const b = open(t, starting(async (start) => { const stream = await start(); if (when === "starting") { await gate; return stream; } await stream.leave(); throw new ProviderError("unclear"); }), { againMs: [60_000] });
+    const id = await awake(b), operation = command(b, id, ["sh", "-c", "echo start; sleep 0.1; echo finish"]);
+    await b.commands.start(operation); await nap(10);
+    const from = performance.now(), again = b.restart();
+    await nap(5); go(); await again;
+    assert.ok(performance.now() - from < 90, when);
+    assert.equal(text(await finished(b, id, operation.input.command_id)), "start\nfinish\n", when);
+  }
+});
+
 test("it is said to have ended when its machine has, and not before", async (t) => {
   const b = open(t, starting(async (start) => ({ ...await start(), stop: async () => {} })), { restMs: 5 }), id = await awake(b), operation = command(b, id, ["sleep", "600"]);
   await b.commands.start(operation); await nap(5);

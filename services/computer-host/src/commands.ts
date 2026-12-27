@@ -236,6 +236,7 @@ export class Commands {
     for (let tries = 0; !this.closing; tries++) {
       try {
         mine.stream = await find();
+        if (this.closing) return void await mine.stream?.leave();
         if (mine.stream) {
           const before = this.row(id)!.wrote, end = await this.listen(id, mine, mine.stream);
           if (end && "taken" in end) return;
@@ -450,7 +451,7 @@ export class Commands {
   async close(): Promise<void> {
     this.closing = true;
     for (const calls of this.waiting.values()) for (const call of calls) call();
-    await Promise.allSettled([...this.following.values()].map(async ({ stream, done }) => { await stream?.leave(); await done; }));
+    await Promise.allSettled([...this.following.values()].map(async (follower) => { follower.wake(); await follower.stream?.leave(); await follower.done; }));
   }
 }
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
