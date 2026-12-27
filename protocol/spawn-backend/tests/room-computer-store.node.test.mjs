@@ -734,3 +734,59 @@ test("whoever wanted it awake last gets that, also when the machine went before 
   assert.equal(bench.store.get("room_1").wanted, "awake");
   bench.store.place("room_1", host.server);
 });
+
+test("a room that is off gets its computer stopped, also when it was to be stored and its files can't be saved any more", (t) => {
+  for (const spoken of ["reports the change", "refuses"]) {
+    const bench = new Bench(t), host = new Host(bench);
+    const { computer_id: id } = bench.room();
+    awake(bench, host); bench.ms += MINUTE;
+    bench.store.setPower("room_1", false, 2);
+    bench.store.ask("room_1", "store", { act: "store" }, 2);
+    // Its server doesn't answer. A program writes something meanwhile.
+    for (let minute = 0; minute < 20; minute++) { bench.ms += MINUTE; bench.store.take(); }
+    host.machines.get(id).changed = bench.ms;
+    if (spoken === "reports the change") bench.store.observe("srv_one", host.report(id));
+    const refused = { state: "refused", problem: new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem() };
+    for (let minute = 0; minute < 10; minute++) {
+      bench.ms += MINUTE; bench.store.reconcile("room_1");
+      for (const due of bench.store.take()) bench.store.observe("srv_one", due.kind === "ensure" && due.operation.input.wanted === "stored" ? host.report(id, null, { operation: { op_id: due.operation.op_id, ...refused } }) : host.carryOut(due));
+    }
+    const { wanted, seen, problem } = bench.store.get("room_1");
+    assert.deepEqual([wanted, seen, problem?.code, bench.store.unsaved("room_1")], ["off", "off", "COMPUTER_SAVE_FAILED", true], spoken);
+    assert.deepEqual(bench.store.take(), [], "it is at rest");
+  }
+});
+
+test("a computer is stopped five minutes after its room was turned off, whenever its save was sent", (t) => {
+  for (const before of [0, 1, 29, 61]) {
+    const bench = new Bench(t), host = new Host(bench);
+    const { computer_id: id } = bench.room();
+    awake(bench, host); bench.ms += MINUTE;
+    host.change(id);
+    bench.store.ask("room_1", "save", { act: "save" }, 1);
+    for (let second = 0; second < before; second++) { bench.store.take(); bench.ms += 1000; }
+    const off = bench.ms;
+    bench.store.setPower("room_1", false, 2);
+    let stopped = null;
+    for (; stopped === null && bench.ms <= off + 10 * MINUTE; bench.ms += 1000) for (const due of bench.store.take()) if (due.kind === "ensure") { assert.equal(due.operation.input.wanted, "off"); stopped = bench.ms - off; }
+    assert.equal(stopped, 5 * MINUTE, `its save was asked for ${before} seconds before`);
+  }
+});
+
+test("a row that was written before these fields were there can be used", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  for (const room of ["room_1", "room_2"]) bench.room(room);
+  awake(bench, host, "room_2");
+  for (const { computer_id, body } of bench.db.prepare("SELECT computer_id,body FROM room_computers_v1").all()) {
+    const row = JSON.parse(body);
+    for (const field of ["off_ms", "lose_unsaved", "files_since", "undo", "highest"]) delete row[field];
+    bench.db.prepare("UPDATE room_computers_v1 SET body=? WHERE computer_id=?").run(JSON.stringify(row), computer_id);
+  }
+  bench.open();
+  for (const room of ["room_1", "room_2"]) {
+    const before = bench.store.get(room).generation;
+    bench.store.ask(room, "reset", { act: "reset" }, 1);
+    settle(bench, host);
+    assert.equal(bench.store.get(room).generation, before + 1);
+  }
+});

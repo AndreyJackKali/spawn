@@ -208,6 +208,8 @@ export class RoomComputerStore {
         row.must_restart = row.record.server !== null;
         // Nobody waits for space for a room that is off.
         this.backFromWaiting(row);
+        // A save that was sent is asked about again when its time is over, and not only when it is next due.
+        this.port.sql.exec(`UPDATE room_computer_operations_v1 SET due_ms=min(due_ms,?) WHERE computer_id=? AND kind='save' AND ${OPEN}`, saveUntil(row.off_ms!), row.computer_id);
       } else if (row.record.seen === "off" || (row.record.wanted === "off" && row.record.server !== null)) {
         // Also when the machine wasn't seen to stop yet. It is started anew then, and doesn't just go on.
         row.record.wanted = "awake";
@@ -431,17 +433,22 @@ export class RoomComputerStore {
         this.finish(op, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
         // It was going to sleep. It stays as it is, and is asked again later.
         if (row.record.wanted === "asleep" && row.record.seen === "awake") row.record.wanted = "awake";
+        // It was to be stored, and its room is off: then it is only stopped, with its files on its disk.
+        const stops = row.record.wanted === "stored" && !row.powered;
+        if (stops) row.record.wanted = "off";
         row.record.problem = new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem();
         this.save(row);
+        if (stops) this.enqueueNeeded(row, `instead:${op.op_id}`, true);
         return null;
       }
     }
     if (op.kind === "save") {
-      if (row.off_ms !== null && now >= row.off_ms + COMPUTER_LIMITS.leaseSeconds * 1000 && !this.waitedForByRemoval(op)) {
+      const until = row.off_ms === null || this.waitedForByRemoval(op) ? Infinity : saveUntil(row.off_ms);
+      if (now >= until) {
         this.finish(op, "failed", new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem());
         return null;
       }
-      this.port.sql.exec("UPDATE room_computer_operations_v1 SET attempts=attempts+1,due_ms=? WHERE op_id=?", now + retryAfter(op.attempts), op.op_id);
+      this.port.sql.exec("UPDATE room_computer_operations_v1 SET attempts=attempts+1,due_ms=? WHERE op_id=?", Math.min(now + retryAfter(op.attempts), until), op.op_id);
       return { kind: "save", server: row.record.server!, op_id: op.op_id, computer_id: row.computer_id, generation: row.record.generation, operation: wire as ComputerOperation<SaveInput> | null };
     }
     if (!wire) {
@@ -779,10 +786,18 @@ export class RoomComputerStore {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const retryAfter = (attempts: number) => RETRY_MS[Math.min(attempts, RETRY_MS.length - 1)]!;
+/** After this, no lease of a room that was turned off still lets anything out of its machine. */
+const saveUntil = (offMs: number) => offMs + COMPUTER_LIMITS.leaseSeconds * 1000;
 const printRow = (row: ComputerRow) => JSON.stringify(row);
 function parseRow(body: string): ComputerRow {
   const row = JSON.parse(body) as ComputerRow;
   row.record = readComputerRecord(row.record);
+  // Rows of the first version have none of these.
+  row.off_ms ??= row.powered ? null : row.heard_ms;
+  row.lose_unsaved ??= true;
+  row.files_since ??= row.workspace.from === "keep" ? 1 : row.record.generation;
+  row.undo ??= null;
+  row.highest ??= { generation: row.record.generation, workspace: row.workspace };
   return row;
 }
 const fromSaved = (saved: SavedCopyPin | null): ComputerRow["workspace"] =>
