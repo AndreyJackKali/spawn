@@ -24,6 +24,11 @@ assert.equal(fled.phase,DEAD,'stepping off spikes as they rise during the step s
 let clear=step({...s,x:8,y:2,time:2.4,moveAt:0},'left',.5);
 assert.equal(clear.phase,PLAYING,'stepping off lowered spikes before they rise is safe');
 assert.deepEqual([clear.x,clear.y],[7,2]);
+let escapedLate=step({...s,x:8,y:2,time:2.4,moveAt:0},'left',4.2);
+assert.equal(escapedLate.phase,DEAD,'leaving spikes after they rose and lowered again during the step still kills');
+let escapedInTime=step({...s,x:8,y:2,time:2.4,moveAt:0},'left',.5);
+assert.equal(escapedInTime.phase,PLAYING,'leaving lowered spikes before they rise is safe');
+assert.equal(escapedInTime.x,7);
 s=safe(s);assert.equal(active(s.time),false);s=walk(s,repeat('right',8));assert.equal(s.phase,PLAYING);
 s=walk(s,repeat('down',3));s=safe(s);s=walk(s,[...repeat('down',5),...repeat('right',2),...repeat('up',4),'right']);assert.equal(s.room,2,'both timed crossings lead to puzzle chamber');
 const puzzleEntry=structuredClone(s);
@@ -55,4 +60,28 @@ for(const badDt of [-0.1,Number.NaN,Number.POSITIVE_INFINITY,Number.NEGATIVE_INF
 }
 assert.equal(active(-0.5),false,'negative timestamps normalize modulo 4 instead of keeping spikes permanently raised');
 assert.equal(active(Number.NaN),false,'non-finite timestamps are rejected cleanly');
-console.log(JSON.stringify({status:'pass',checks:['wall collision','movement cadence','unavoidable spikes','death/retry','locked exit','two-axis block puzzle','key collection','key persists after plate release','complete retry reset','complete walking route','action and clock bounds'],optimal_replay_seconds:Number(s.time.toFixed(3)),notice:'Deterministic elapsed-time replay, not a rendered browser playthrough or first-time-player duration.'}));
+
+// Advancing time before a movement must agree with the runtime tick order.
+{
+  const origin = {...start(), room:1, x:8, y:2, time:11.96, moveAt:12.005};
+  const combined = step(origin, 'left', .05);
+  const split = step(step(origin, 'wait', .05), 'left', 0);
+  assert.deepEqual(combined, split);
+  assert.equal(combined.phase, DEAD);
+  assert.equal(combined.x, origin.x);
+  assert.equal(combined.moveAt, origin.moveAt);
+}
+
+// Compare the compact interval predicate with cycle-boundary reasoning,
+// including negative timestamps, exact transitions and many elapsed cycles.
+for (const time of [-8.01,-4,-1.75,-.01,0,2.249,2.25,2.26,3.999,4,6.25,11.96]) {
+  for (const elapsed of [0,.001,.05,.5,1.74,1.75,1.76,4,4.2,8,2**35]) {
+    const origin={...start(),room:1,x:8,y:2,time,moveAt:time};
+    const result=step(origin,'left',elapsed);
+    const dies=active(time)||Math.floor((time+elapsed)/4)>Math.floor(time/4);
+    assert.equal(result.phase===DEAD,dies,`origin time ${time}, elapsed ${elapsed}`);
+    if(dies){assert.equal(result.x,origin.x);assert.equal(result.moveAt,origin.moveAt);}
+  }
+}
+
+console.log(JSON.stringify({status:'pass',checks:['wall collision','movement cadence','unavoidable spikes','death/retry','locked exit','two-axis block puzzle','key collection','key persists after plate release','complete retry reset','complete walking route','action and clock bounds','origin spike interval and movement order'],optimal_replay_seconds:Number(s.time.toFixed(3)),notice:'Deterministic elapsed-time replay, not a rendered browser playthrough or first-time-player duration.'}));

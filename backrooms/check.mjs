@@ -260,8 +260,22 @@ function checkIdentifierOperators(errors, where, value) {
 // two rooms would pass the uniqueness rule under one rendered name. Same
 // set mods/check.mjs refuses in mod names.
 // (U+200C/U+200D stay allowed: real scripts and emoji sequences need them.)
+// Mongolian free variation selectors (U+180B-U+180D and U+180F, FVS4) are
+// non-spacing marks, not format characters, so the check below misses
+// them. After a Mongolian letter they pick a glyph variant; anywhere
+// else a stray one renders nothing yet keeps a name distinct.
+function hasStrayMongolianSelector(value) {
+  const chars = [...value];
+  const letter = (char) => typeof char === "string" && /\p{L}/u.test(char) && /\p{Script=Mongolian}/u.test(char);
+  return chars.some((char, index) => /[\u180b-\u180d\u180f]/u.test(char)
+    && !letter(chars[index - 1])
+    // Unicode also documents legacy base + ZWJ + FVS shaping. Preserve
+    // those stored names without treating punctuation or another FVS as a base.
+    && !(chars[index - 1] === "\u200d" && letter(chars[index - 2])));
+}
 function checkInvisibleFormatCharacters(errors, where, value) {
   if (typeof value !== "string") return;
+  check(errors, where, !hasStrayMongolianSelector(value), "must not contain stray Mongolian free variation selectors");
   check(errors, where, !/[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{13430}-\u{1343F}\u{e0001}\u{e0020}-\u{e007f}]/u.test(value), "must not contain invisible format characters");
   // Only when nothing above already explains what is wrong with the value.
   const disguise = errors.some((error) => error.startsWith(`${where}: `)) ? null : nameDisguise(value);

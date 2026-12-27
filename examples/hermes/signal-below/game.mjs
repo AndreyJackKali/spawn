@@ -16,8 +16,12 @@ import {maps,W,H} from './layout.mjs';
     if(!d?.pop||!Number.isFinite(t)||t<0)throw RangeError();
     if(s.phase!==PLAYING)return s;
     const n={...s,block:{...s.block},time:s.time+t};
+    const die=()=>{n.phase=DEAD;n.message='Spikes! Retry.';return n;};
+    // Resolve time on the origin before committing movement or its cooldown.
+    // The dim interval lasts 1.75s; a longer wait necessarily crosses live spikes.
+    if(hazard(s.room,s.x,s.y)&&(active(s.time)||active(n.time)||t>=1.75))return die();
     let [dx,dy]=d;
-    if(n.time+1e-9<n.moveAt){dx=0;dy=0;}
+    if(n.time+1e-9<n.moveAt){dx=dy=0;}
     if(dx||dy)n.moveAt=n.time+MOVE_SECONDS;
     let x=n.x+dx,y=n.y+dy,r=n.room;
       const stay=()=>{x=n.x;y=n.y;r=n.room;};
@@ -35,12 +39,7 @@ import {maps,W,H} from './layout.mjs';
     const chamberPowered=r===2&&powered(n);
     if(chamberPowered&&!n.hasKey)n.message='Key: upper right.';
     if(chamberPowered&&x===keyAt[0]&&y===keyAt[1]){n.hasKey=true;n.message='Key found. Go east.';}
-    // Standing on spikes while they rise kills, even after they lower again
-    // and even if this step's move leaves the cell: the move lands at the end
-    // of the elapsed time, so the hero was on the starting cell while the
-    // spikes came up during it.
-    const stoodOnSpikes=hazard(s.room,s.x,s.y)&&(active(s.time)||Math.floor(n.time/4)>Math.floor(s.time/4));
-    if(stoodOnSpikes||(hazard(r,x,y)&&active(n.time))){n.phase=DEAD;n.message='Spikes! Retry.';}
+    if(hazard(r,x,y)&&active(n.time))return die();
     if(r===2&&x===exit[0]&&y===exit[1]&&n.hasKey){n.phase=WON;n.message='Signal restored!';}
     return n;
   }
