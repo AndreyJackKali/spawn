@@ -74,8 +74,14 @@ test("the tool set's programs are ended and started anew, and one that doesn't r
   const [first, second] = started() as [number, number];
   assert.deepEqual([alive(first), alive(second), started().length], [false, true, 2]);
   assert.equal(await agent.start(target, ["spawn-test-none"]), false);
+  // One that ended, and whose parent doesn't look after it, keeps its name.
+  const parent = spawn("sh", ["-c", `${program} -c 'exit 0' & echo $!; exec sleep 30`]);
+  t.after(() => { parent.kill(); });
+  const zombie = Number(await new Promise((resolve) => parent.stdout.once("data", resolve)));
+  for (let tries = 0; tries < 100 && !/\) Z /.test(readFileSync(`/proc/${zombie}/stat`, "utf8")); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(await agent.start(target, [name]), true, "a program that ended isn't in the way");
   writeFileSync(start, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  assert.equal(await agent.renew(target, [name]), false, "it ended at once");
+  assert.equal(await agent.renew(target, [name]), false, "it ended at once, whatever still has its name");
 });
 
 /** A provider whose machine answers what a test says. */

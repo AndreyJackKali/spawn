@@ -19,7 +19,9 @@ shift 2
 of() {
   short=$(printf '%.15s' "$1")
   for one in /proc/[0-9]*; do
-    if { read -r comm < "$one/comm"; } 2>/dev/null && [ "$comm" = "$short" ]; then printf '%s\n' "${one#/proc/}"; fi
+    { read -r comm < "$one/comm"; } 2>/dev/null && [ "$comm" = "$short" ] || continue
+    # One that ended and that nobody asked after keeps its name. It runs no more.
+    if ! grep -q '^State:[[:space:]]*Z' "$one/status" 2>/dev/null; then printf '%s\n' "${one#/proc/}"; fi
   done
 }
 
