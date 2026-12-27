@@ -311,17 +311,6 @@ function isLoopbackRedirect(uri) {
   }
 }
 
-// RFC 9110 section 5.6.3: optional whitespace is SP / HTAB only.
-// String.trim() also strips VT, FF and NBSP, so a cache header padded
-// with those bytes was read as a plain directive, a zero age, or a named
-// Vary field, while a conforming parser sees a malformed value. Strip
-// only the whitespace HTTP allows in the cache-header readers below; a
-// value still carrying the other bytes then fails their token and
-// delta-seconds checks instead of being padded into validity.
-function trimOws(value) {
-  return value.replace(/^[ \t]+|[ \t]+$/g, "");
-}
-
 // Vary: * (RFC 9111 §4.1) means the selected representation depends on
 // request aspects beyond any listed field, so a cache must not reuse it
 // for a later request without successful validation. This cache keeps no
