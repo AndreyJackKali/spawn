@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { serverId } from "./contract.ts";
+import { RoomAgent } from "./agent.ts";
 import { Commands } from "./commands.ts";
 import { Files } from "./files.ts";
 import { ComputerHost } from "./host.ts";
 import { Journal } from "./journal.ts";
 import type { HostPorts } from "./ports.ts";
 import type { ComputerProvider } from "./provider.ts";
-import { commandRoutes, computerRoutes, fileRoutes, serveHost } from "./server.ts";
+import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, serveHost } from "./server.ts";
 import { Templates } from "./templates.ts";
 import { HttpsTransfer } from "./transfer.ts";
 import { readSigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
@@ -34,9 +35,13 @@ export function readSettings(value: unknown): HostSettings {
   return given as HostSettings;
 }
 
+/** The room agent is the one of this folder, unless a test brings another. */
+export type HostPortsGiven = Omit<HostPorts, "agent"> & Partial<Pick<HostPorts, "agent">>;
+
 /** Puts a host together and starts it. The provider and the parts beside it are
  * chosen by the caller, since there is no safe default for either. */
-export async function startHost(settings: HostSettings, provider: ComputerProvider, ports: HostPorts): Promise<{ host: ComputerHost; stop: () => Promise<void> }> {
+export async function startHost(settings: HostSettings, provider: ComputerProvider, given: HostPortsGiven): Promise<{ host: ComputerHost; stop: () => Promise<void> }> {
+  const agent = new RoomAgent(provider), ports: HostPorts = { agent, ...given };
   const keys = await readSigningKeys(settings.signing_keys);
   const journal = new Journal(settings.journal);
   const host = new ComputerHost(journal, provider, ports, {
@@ -45,7 +50,7 @@ export async function startHost(settings: HostSettings, provider: ComputerProvid
   });
   const commands = new Commands(host), files = new Files(host, new HttpsTransfer());
   await host.recover();
-  const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...commandRoutes(commands), ...fileRoutes(files)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
+  const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...commandRoutes(commands), ...fileRoutes(files), ...activityRoutes(host, agent)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(settings.listen.port, settings.listen.address, resolve); });
 
   const every = (ms: number, act: () => Promise<unknown>) => {

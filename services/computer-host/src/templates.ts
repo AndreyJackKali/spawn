@@ -73,7 +73,6 @@ export class Templates {
   }
 
   private async prepare(target: Target, set: Toolset): Promise<void> {
-    await this.agent.install(target);
     const smoke = await this.run(target, [SMOKE], "room");
     if (!ok(smoke.end)) throw new TemplateProblem("SMOKE_TEST", smoke.text.slice(-400));
     for (const tool of set.provides) {
@@ -90,7 +89,7 @@ export class Templates {
     for (const copy of [one, other]) {
       const left = (await this.read(copy, PROGRAMS)).filter((name) => !EXPECTED.has(name) && !set.restart.includes(name));
       if (left.length > 0) throw new TemplateProblem("PROGRAM_LEFT", left.slice(0, 10).join(", "));
-      if (!await this.agent.renew(copy)) throw new TemplateProblem("SAME_IDENTITY", "the room agent didn't renew a copy");
+      if (!await this.agent.renew(copy, set.restart)) throw new TemplateProblem("SAME_IDENTITY", "the room agent didn't renew a copy");
       seen.push(new Map((await this.read(copy, IDENTITY)).map((line) => { const at = line.indexOf(" "); return [line.slice(at + 1), line.slice(0, at)] as const; })));
     }
     const [first, second] = seen as [Map<string, string>, Map<string, string>];
@@ -124,7 +123,7 @@ export const TIDY = "rm -rf /tmp/* /var/tmp/* /var/log/* /home/room/.cache /home
  * the command that keeps the machine up. The list is made before anything else is
  * started for it, so what reads it isn't in it. */
 export const PROGRAMS = 'for one in /proc/[0-9]*; do [ "${one#/proc/}" = "$$" ] && continue; line=$(tr "\\0" " " < "$one/cmdline" 2>/dev/null); case "$line" in ""|"sleep infinity ") continue;; esac; cat "$one/comm" 2>/dev/null; done; true';
-/** virtax's init and the room agent. */
-export const EXPECTED: ReadonlySet<string> = new Set(["init", "virtax-init", "spawn-agent"]);
-/** A digest and a name for everything that identifies a machine. */
-export const IDENTITY = `sha256sum ${MACHINE_ID} /etc/ssh/ssh_host_*_key /var/lib/spawn/identity 2>/dev/null | sed "s/  / /"; true`;
+/** virtax's init. */
+export const EXPECTED: ReadonlySet<string> = new Set(["init", "virtax-init"]);
+/** A digest and a name for everything that identifies a machine, its next random numbers too. */
+export const IDENTITY = `sha256sum ${MACHINE_ID} /etc/ssh/ssh_host_*_key 2>/dev/null | sed "s/  / /"; head -c 32 /dev/urandom | sha256sum | sed "s| .*| /dev/urandom|"`;

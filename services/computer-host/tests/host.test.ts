@@ -514,6 +514,39 @@ test("what was overtaken writes nothing more about the computer", async (t) => {
   assert.equal(b.host.report(id)!.seen, "off");
 });
 
+test("the tool set's programs are started after every boot, and never twice for one", async (t) => {
+  const b = bench(t), id = newId("cmp"), starts = () => b.ports.said.filter((what) => what.startsWith("start")).length;
+  b.ports.programs = ["browser"];
+  await done(b, id, 1);
+  assert.equal(starts(), 0, "the new identity came with them");
+  await done(b, id, 1, { wanted: "asleep" }); await done(b, id, 1, { lease_generation: 2 });
+  assert.equal(starts(), 0, "a sleep keeps them");
+  b.ports.said = [];
+  await done(b, id, 1, { lease_generation: 2, restart: true });
+  assert.deepEqual(b.ports.said, ["close", "start browser", "open"]);
+  // The room may have broken its own computer. It has to be able to mend it.
+  b.ports.programsStart = false;
+  assert.equal((await done(b, id, 1, { lease_generation: 2, restart: true })).seen, "awake");
+  assert.ok(b.logged.includes("programs_not_started"));
+});
+
+test("a new machine is set up once, after it was opened, and a failure is tried again", async (t) => {
+  const b = bench(t), id = newId("cmp"), setups: string[] = [];
+  let fails = 1;
+  const wire = () => { b.host.firstOpened = async (target) => { assert.ok(b.ports.open.has(target.computer_id)); b.host.usable(target.computer_id, target.generation); if (fails-- > 0) throw new ProviderError("unreachable"); setups.push(`${target.generation}`); }; };
+  wire();
+  assert.equal((await done(b, id, 1)).seen, "awake");
+  await b.host.idle();
+  assert.deepEqual([setups, b.logged.includes("setup_not_started")], [[], true]);
+  await b.host.look();
+  assert.deepEqual(setups, ["1"]);
+  await done(b, id, 1, { restart: true }); await b.host.idle();
+  await b.restart(); wire(); await b.host.look();
+  assert.deepEqual(setups, ["1"], "its disk is the same");
+  await done(b, id, 2, KEEP); await b.host.idle();
+  assert.deepEqual(setups, ["1", "2"]);
+});
+
 /** Each story is told once without a fault, and then once for every step at which the host can die. */
 const STORIES: Record<string, { before: [number, Partial<DesiredComputer>][]; then: [number, Partial<DesiredComputer>]; seen: string }> = {
   make: { before: [], then: [1, {}], seen: "awake" },

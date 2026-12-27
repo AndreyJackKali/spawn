@@ -5,9 +5,10 @@ import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { readSigningKeys, signRequest, type SignedHeaders } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 import { Commands } from "../src/commands.ts";
-import { makeOperation, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
+import { COMPUTER_SCHEMA, makeOperation, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
 import { Files } from "../src/files.ts";
-import { commandRoutes, computerRoutes, fileRoutes, serveHost } from "../src/server.ts";
+import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, serveHost } from "../src/server.ts";
+import type { Target } from "../src/provider.ts";
 import { HostBench, newId } from "../src/testing/host-bench.ts";
 
 async function pair(id: string) {
@@ -19,10 +20,11 @@ type Answer = { status: number; body: { error?: { code: string; message: string 
 
 async function open(t: TestContext) {
   let commands!: Commands, files!: Files;
+  const agent = { activity: async (target: Target, at: Date) => readActivity({ schema: COMPUTER_SCHEMA, ...target, at: at.toISOString(), load_percent: 1, memory_bytes: 2, memory_used_bytes: 1, workspace_bytes: 2, workspace_used_bytes: 1, boot_disk_bytes: 2, boot_disk_used_bytes: 1, programs: [], programs_running: 0 }) };
   // What is behind every one-use address here.
   const transfer = { async *get() { yield Buffer.from("artifact"); }, async put(_address: string, source: AsyncIterable<Uint8Array>) { for await (const _ of source); } };
   const bench = new HostBench(undefined, (host) => { commands = new Commands(host, { gatherMs: 1, againMs: [1], restMs: 50 }); files = new Files(host, transfer); }), one = await pair("spawn-1"), two = await pair("spawn-2"), stranger = await pair("spawn-1");
-  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: [...computerRoutes(bench.host), ...commandRoutes(commands), ...fileRoutes(files)] });
+  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: [...computerRoutes(bench.host), ...commandRoutes(commands), ...fileRoutes(files), ...activityRoutes(bench.host, agent)] });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await bench.close(); });
   const { port } = server.address() as AddressInfo;
@@ -153,4 +155,14 @@ test("files and artifacts: write, read, list, remove and copy", async (t) => {
   assert.deepEqual([done.state, done.bytes], ["done", 8]);
   assert.equal(readArtifactView((await call("GET", `/v1/computers/${id}/artifacts/${copy.op_id}`)).body).state, "done");
   refused(await call("GET", `/v1/computers/${other}/artifacts/${copy.op_id}`), 404, "COMPUTER_FILE_UNKNOWN");
+});
+
+test("what a computer does is told, asking is no use of it, and it isn't woken for that", async (t) => {
+  const { bench, call } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}/activity`;
+  await call("PUT", `/v1/computers/${id}`, bench.ensure(id, 1)); await bench.settle(); await bench.host.idle();
+  assert.equal(readActivity((await call("GET", path)).body).generation, 1);
+  assert.equal(bench.host.report(id)!.last_used_at, null);
+  assert.equal((await call("GET", `${path}?user=root`)).status, 400);
+  await call("PUT", `/v1/computers/${id}`, bench.ensure(id, 1, { wanted: "asleep" })); await bench.settle();
+  refused(await call("GET", path), 409, "COMPUTER_WAKING");
 });

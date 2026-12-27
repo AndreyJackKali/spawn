@@ -67,7 +67,7 @@ export class World {
       if (saved.content !== null) await this.bench.host.provider.files.write(target, FILE, Buffer.from(saved.content));
     };
     const { ports } = this.bench, { renew } = ports.agent, { open } = ports.gateway, nameOf = (computer: string) => [...this.bench.server.machines].find(([, one]) => one.label.computer_id === computer)?.[0] ?? "none";
-    ports.agent.renew = async (target) => { const name = nameOf(target.computer_id), answer = await renew(target); if (answer) this.renewed.add(name); return answer; };
+    ports.agent.renew = async (target, programs) => { const name = nameOf(target.computer_id), answer = await renew(target, programs); if (answer) this.renewed.add(name); return answer; };
     ports.gateway.open = async (target, about) => { const name = nameOf(target.computer_id); if (name !== "none" && !this.renewed.has(name)) this.wrong.push(`${name} was opened before it had an identity of its own. Those that have: ${[...this.renewed].join()}`); await open(target, about); };
     const { db } = this;
     this.store = new RoomComputerStore({

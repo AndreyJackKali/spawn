@@ -21,7 +21,7 @@ class Scripted extends MemoryProvider {
   ran: string[] = [];
   smoke: CommandEnd | "hangs" = { code: 0 };
   tools: Record<string, number> = {};
-  programs = ["init", "spawn-agent"];
+  programs = ["init"];
   identity = (copy: Target): string[] => [`${copy.computer_id} /etc/machine-id`];
   override async startCommand(target: Target, command: CommandSpec): Promise<CommandStream> {
     const [first] = command.words, script = command.words[2];
@@ -44,7 +44,7 @@ function bench(sets = [set()]) {
   let ms = 1_800_000_000_000;
   const server = new MemoryServer({ now: () => ms }), provider = new Scripted(server), logged: string[] = [], agent: string[] = [];
   let renews = true;
-  const port = { install: async () => { agent.push("install"); }, renew: async () => { agent.push("renew"); return renews; } };
+  const port = { start: async () => true, renew: async (_copy: Target, programs: readonly string[]) => { agent.push(["renew", ...programs].join(" ")); return renews; } };
   const templates = new Templates(provider, port, () => sets, { now: () => ms, smokeSeconds: 0.05, log: (event, about) => logged.push(`${event} ${about["toolset"]} ${about["code"] ?? ""}`.trim()) });
   return { server, provider, templates, logged, agent, pass: (by: number) => { ms += by; }, renews: (yes: boolean) => { renews = yes; }, ready: async (one = sets[0]!) => (await provider.template(pinOf(one))) !== null };
 }
@@ -54,7 +54,7 @@ test("a template is prepared in one machine and compared in two", async () => {
   await b.templates.look();
   assert.deepEqual(b.logged, ["template_built base.v1"]);
   assert.deepEqual(b.provider.ran, ["smoke as room", "git --version", "tidy as root"]);
-  assert.deepEqual(b.agent, ["install", "renew", "renew"]);
+  assert.deepEqual(b.agent, ["renew", "renew"]);
   assert.deepEqual([await b.ready(), b.server.machines.size, b.server.disks.size, b.server.networks.size], [true, 0, 0, 0]);
   await b.templates.look();
   assert.equal(b.logged.length, 1, "it was built again");

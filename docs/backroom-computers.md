@@ -77,7 +77,7 @@ flowchart LR
 | **Controller** | Keeps what each computer should be, sends operations, and checks what is really there | Reference code in `protocol/spawn-backend/src/core/`. Hosted wiring is private |
 | **Computer host** | A small service beside virtax. Turns SPAWN's requests into virtax calls and keeps a journal | New: `services/computer-host/` |
 | **Provider adapter** | The only code that knows virtax. A second provider gets its own | `services/computer-host/src/providers/` |
-| **Room agent** | A small program inside each computer. Renews its identity after a copy and reports activity | New: `services/computer-host/guest/` |
+| **Room agent** | A small script that the host runs inside a computer. Renews its identity after a copy, starts its tool set's programs and says what runs | New: `services/computer-host/guest/` |
 | **Gateway** | The only way out of a computer. Allows named sites and adds keys on the way | New: `services/computer-gateway/` |
 | **Tool sets** | Reviewed images with tools already installed | New: `backrooms/toolsets/` |
 
@@ -191,6 +191,7 @@ HTTPS, JSON, one name per server.
 | `GET /v1/computers/{id}/artifacts/{op}` | How such a copy went, with size and SHA-256 |
 | `POST /v1/computers/{id}/saves` | Take a saved copy now |
 | `POST /v1/publications` | Build a published computer from a recipe |
+| `GET /v1/computers/{id}/activity` | How full its memory and disks are, and which programs run. Good to show, and nothing is decided by it. Asking doesn't count as use |
 | `GET /v1/health` | Space, versions, and whether virtax answers |
 
 Each request is signed by SPAWN over the method, path, body digest, time, a one-use number and the server's id, with Ed25519. The host holds only SPAWN's public keys, so a stolen server can't sign as SPAWN. The host refuses anything older than 60 seconds or seen before. It accepts no other caller, and it opens no port but this one. SPAWN can hold two signing keys at once, so a key can be changed without a gap.
@@ -218,6 +219,7 @@ A room gets its row in the same transaction that creates the room, whichever way
 7. Read the machine back and compare its network, rules and disks with what was asked. Stop if anything differs.
 8. Open the gateway for this machine and generation.
 9. Report `awake`.
+10. Run `/workspace/.spawn/setup.sh`, if there is one.
 
 A point is virtax's snapshot of a running machine, with its memory. A machine started from one has its programs already running **[V]**. virtax reports about 0.1 s for that start on large servers **[V]**. Ours is not known until C21.
 
@@ -268,7 +270,7 @@ Each except restart raises the generation. Each is the owner's act, and a saved 
 
 **The host checks once more that nothing unsaved is lost.** SPAWN can miss a change, because a message got lost. So a request that would end this machine's `/workspace` says whether unsaved changes may go with it. Without that, a host that holds such changes refuses with `COMPUTER_SAVE_FAILED` and leaves the machine as it was. SPAWN's row goes back too, takes the copy, and the owner can ask again. A command that runs counts as an unsaved change.
 
-**Things installed outside `/workspace` don't survive a reset, restore or clone.** To keep them, put the steps in `/workspace/.spawn/setup.sh`. It runs once when a boot disk is new. The tools tell agents this.
+**Things installed outside `/workspace` don't survive a reset, restore or clone.** To keep them, put the steps in `/workspace/.spawn/setup.sh`. It runs once when a boot disk is new, as the user `room`, after the computer was opened, for 30 minutes at most. It is a command like any other, with an id that follows from the computer and its generation, so its output can be read. Other commands don't wait for it. The tools tell agents this.
 
 ### Store
 
@@ -305,7 +307,7 @@ A tool set is a reviewed image plus what we promise about it. Each version has a
   "provides": [{ "name": "Blender", "check": ["blender", "--version"], "license": "GPL-3.0-or-later" }],
   "sites": ["pypi.org", "files.pythonhosted.org"],
   "smoke_test": "smoke.sh",
-  "restart": [],                     // programs that hold an identity and are started again in every copy
+  "restart": [],                     // programs that hold an identity: started in every copy, and after each boot, by the image's /usr/local/lib/spawn/start/<name>
   "files": { "Dockerfile": "sha256:…", "smoke.sh": "sha256:…" },
   "review": { "state": "proposed", "reviewed_by": null }
 }
@@ -319,7 +321,7 @@ A tool set is a reviewed image plus what we promise about it. Each version has a
 
 virtax has no graphics cards for machines yet. Its roadmap lists them **[V]**. So Blender and ComfyUI work that needs one keeps using a separate service.
 
-**Building one.** On a clean machine that never held a room: make a disk from the image, start it, add the room agent, run the smoke test, clear caches and first-start files, take a point, wait until virtax says it is ready, start two machines from it and compare them. Only then does it count, and no computer starts from it before. A point fails if its machine stops before it is ready **[V]**.
+**Building one.** On a clean machine that never held a room: make a disk from the image, start it, run the smoke test, clear caches and first-start files, take a point, wait until virtax says it is ready, start two machines from it and compare them. Only then does it count, and no computer starts from it before. A point fails if its machine stops before it is ready **[V]**.
 
 - **A point is a cache.** Until there is one, computers boot from the image, so a failed build never stops a room. It can be rebuilt from the image at any time, and it is rebuilt after each virtax upgrade.
 - **A machine from a point gets the point's size** **[V]**. The builder starts it at the smallest size with a higher ceiling, and the host grows the machine after it starts. virtax allows growing up to a ceiling set at the start **[V]**.
@@ -454,9 +456,11 @@ Machines started from one point begin with the same memory. virtax gives each a 
 
 virtax tells a program inside the machine when it was started from a point or woken. It waits at most 10 seconds and then goes on without an answer **[V]**. **So the hook is a help and not a guarantee.** The gateway is the guarantee: it stays closed until the room agent has replaced the machine id, thrown away tokens and seeds, restarted the programs that the tool set lists, and answered with the number that the host sent for this generation. Until then nothing in the machine can reach anything.
 
+**The room agent doesn't stay in the machine.** The host sends it in as root for each use and reads one answer. So a template can't hold an old one, a room can't change it, and no program waits inside that could carry something from one copy to the next. The new identity follows from a random seed that the host makes, so two copies differ even if their own random numbers should not. A wake from sleep is no copy: there is one machine before and after, and it keeps its identity.
+
 Tool sets are built so that no long-running program holds an identity. The builder starts two machines from each point, gives each its own identity and compares them. It refuses the point if anything that identifies a machine is the same in both, or if a program runs that the tool set doesn't name for a restart.
 
-A program in the machine could lie to the host about its identity. That harms only itself, because the host and gateway go by the machine that virtax names, never by what the machine says.
+A program in the machine could lie to the host about its identity, or about what it does. That harms only itself, because the host and gateway go by the machine that virtax names, never by what the machine says.
 
 ### What the host refuses
 

@@ -12,13 +12,14 @@ export interface GatewayPort {
   close(target: Target): Promise<void>;
 }
 
-/** The small program inside a computer that gives it an identity of its own. */
+/** What gives a computer an identity of its own. */
 export interface RoomAgentPort {
-  /** Puts it into a machine that doesn't have it. */
-  install(target: Target): Promise<void>;
-  /** True once the machine has replaced everything a copy shares with another.
-   * False when it answers wrongly, late or not at all. */
-  renew(target: Target): Promise<boolean>;
+  /** True once the machine has replaced everything a copy shares with another,
+   * and has started the tool set's programs anew. False when it answers wrongly,
+   * late or not at all. */
+  renew(target: Target, programs: readonly string[]): Promise<boolean>;
+  /** Starts the tool set's programs after a boot. False when one of them doesn't run. */
+  start(target: Target, programs: readonly string[]): Promise<boolean>;
 }
 
 /** Puts a saved copy into the workspace of a new machine. After a try that broke
@@ -29,7 +30,7 @@ export interface RestorePort {
 
 /** Tool sets by their digest: the image and disk that new machines need. */
 export interface ToolsetPort {
-  find(digest: string): { image: string; boot_disk_bytes: number; retired: boolean } | null;
+  find(digest: string): { image: string; boot_disk_bytes: number; retired: boolean; restart: readonly string[] } | null;
   /** Those that new computers may get, for which a template is kept ready. */
   current(): Toolset[];
 }

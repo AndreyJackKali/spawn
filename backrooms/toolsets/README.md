@@ -41,4 +41,6 @@ A version never changes once it is reviewed. A fix is a new version, in a new fo
 
 - A key, a token, or anything that identifies one machine: no machine id, no SSH host keys.
 - A program that starts by itself and holds an identity, unless `restart` names it. Every copy starts from the same memory, so such a program has to be started again in each.
+
+A program that `restart` names is started by the image's own `/usr/local/lib/spawn/start/<name>`, an executable file that ends by becoming that program (`exec <name> …`). It runs as root and can change to the user `room` itself. The host runs it in every new machine and after each boot. No template is made from a tool set whose program doesn't run then.
 - Something downloaded without a digest.
