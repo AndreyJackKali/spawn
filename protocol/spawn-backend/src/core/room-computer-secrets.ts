@@ -67,21 +67,39 @@ function withoutPublic(line: string): string {
 const NOT_IN_PHRASES = /\b(?:the|and|for|are|was|were|not|but|from|which|has|had|its|our|his|her|their|than|them|these|those|your|been|would|could|does|did|most|others|some|while|each|every|many|may|might|cannot|should|shall|via|per|after|both|here|how|who|whose|within|without|through|out|too|let|get|got|see|uses|using|makes|made|take|takes|gives|needs|having|being)\b/g;
 const NAME = "(?:mnemonic|\\bseed|(?:seed|recovery|secret|backup|wallet)[ _-]?(?:phrase|words))";
 const NAMED_PHRASE = new RegExp(`${NAME}[\\w -]{0,16}["'\`]?\\s{0,4}(?:[:=]|\\bis\\b)[\\s\\["'\`]{0,8}(?:1[.):]\\s{0,3})?[a-z]{3,8}(?:[\\s,"'\`]{1,8}(?:\\d{1,2}[.):]\\s{0,3})?[a-z]{3,8}){11,23}`, "i");
-const ALONE = /^\s*(?:[-*]\s{1,3})?["'`]?([a-z]{3,8})["'`]?,?\s*$/, HEADING = /mnemonic|seed|phrase|recovery|wallet|backup|words/i;
+const HEADING = /mnemonic|seed|phrase|recovery|wallet|backup|words/i;
 /** How many words a wallet gives out. */
 const COUNTS = new Set([12, 15, 18, 21, 24]);
+/** The words of a line that holds nothing but words of a wallet's length, all written alike. */
+function onlyWords(line: string): string[] | null {
+  const words = line.replace(/^\s*[-*]\s/, "").replace(/["'`,|[\]]/g, " ").trim().split(/\s+/);
+  return [/^[a-z]{3,8}$/, /^[A-Z][a-z]{2,7}$/, /^[A-Z]{3,8}$/].some((form) => words.every((word) => form.test(word))) ? words.map((word) => word.toLowerCase()) : null;
+}
 function hasPhrase(text: string): boolean {
   if (NAMED_PHRASE.test(text)) return true;
-  // One word on each line, without numbers. Many lists look like that, so either their number says it or what stands above them.
-  let words: string[] = [], above = "";
-  // The heading can be a single word too, and then it is counted with them.
-  const isPhrase = () => (COUNTS.has(words.length) || HEADING.test(above) || HEADING.test(words[0]!)) && !words.some((word) => word.replace(NOT_IN_PHRASES, "") === "");
+  // Without numbers, on one line or in even rows. Many lists look like that, so either their number says it or what stands above them.
+  let rows: string[][] = [], above = "";
+  const isPhrase = (one: string[][], said: string): boolean => {
+    const words = one.flat();
+    // The heading can be a single word too, and then it is no part of the rows.
+    if (one.length > 1 && one[0]!.length === 1 && !COUNTS.has(words.length) && HEADING.test(words[0]!)) return isPhrase(one.slice(1), words[0]!);
+    return words.length >= 12 && (COUNTS.has(words.length) || HEADING.test(said)) && !words.some((word) => word.replace(NOT_IN_PHRASES, "") === "");
+  };
+  /** Rows of the same length belong together, and one shorter one that ends them. */
+  const anyPhrase = () => {
+    for (let from = 0, to = 0; from < rows.length; from = to) {
+      while (to < rows.length && rows[to]!.length === rows[from]!.length) to++;
+      const said = from > 0 ? rows[from - 1]!.join(" ") : above;
+      if (isPhrase(rows.slice(from, to), said) || (to < rows.length && rows[to]!.length < rows[from]!.length && isPhrase(rows.slice(from, to + 1), said))) return true;
+    }
+    return false;
+  };
   for (const line of [...text.split("\n"), "."]) {
-    const word = ALONE.exec(line)?.[1];
-    if (word !== undefined) { words.push(word); continue; }
     if (line.trim() === "") continue;
-    if (words.length >= 12 && isPhrase()) return true;
-    words = []; above = line.slice(0, 200);
+    const words = onlyWords(line);
+    if (words !== null) { rows.push(words); continue; }
+    if (anyPhrase()) return true;
+    rows = []; above = line.slice(0, 200);
   }
   return false;
 }
