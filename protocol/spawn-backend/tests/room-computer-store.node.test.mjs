@@ -65,6 +65,7 @@ class Host {
     } else {
       const { wanted, restart, workspace, lease_generation } = operation.input;
       machine.seen = wanted; machine.lease = lease_generation;
+      if (workspace.from !== "keep" || !machine.filled) machine.filled = wanted === "awake";
       this.acts.push(restart ? "restart" : `${wanted}/${workspace.from}`);
     }
     return this.report(id, operation.op_id);
@@ -74,7 +75,7 @@ class Host {
     return {
       schema: COMPUTER_SCHEMA, computer_id: id, generation: machine.generation, revision: ++this.revision, lease_generation: machine.lease, seen: machine.seen,
       seen_at: new Date(this.bench.ms).toISOString(), server: this.server, saved_copy: machine.saved, last_used_at: null,
-      changed_at: machine.changed && new Date(machine.changed).toISOString(), commands_running: 0, operation: opId && { op_id: opId, state: "done", problem: null }, problem: null, ...over,
+      changed_at: machine.changed && new Date(machine.changed).toISOString(), commands_running: 0, filled: machine.filled ?? false, operation: opId && { op_id: opId, state: "done", problem: null }, problem: null, ...over,
     };
   }
   change(id) { this.machines.get(id).changed = this.bench.ms; this.bench.store.observe(this.server, this.report(id)); }
@@ -423,7 +424,7 @@ const saved = (bench, host, id) => {
 };
 const answer = (bench, due, seen, problem) => ({
   schema: COMPUTER_SCHEMA, computer_id: due.operation.computer_id, generation: due.operation.generation, revision: 5, lease_generation: 0, seen, seen_at: new Date(bench.ms).toISOString(), server: "srv_one",
-  saved_copy: null, last_used_at: null, changed_at: null, commands_running: 0, operation: { op_id: due.operation.op_id, state: "failed", problem }, problem,
+  saved_copy: null, last_used_at: null, changed_at: null, commands_running: 0, filled: false, operation: { op_id: due.operation.op_id, state: "failed", problem }, problem,
 });
 
 test("a server is believed only about itself, and only with copies that SPAWN asked it for", (t) => {
@@ -560,4 +561,232 @@ test("giving up a server with a removal under way ends in a removed computer", (
   assert.equal(bench.store.get("room_1").seen, "removed");
   const next = bench.room();
   assert.notEqual(next.computer_id, id); assert.equal(next.seen, "none");
+});
+
+test("turning a room off waits for a silent save no longer than the leases last", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); bench.ms += MINUTE; host.change(id);
+  for (const sent of [true, false]) {
+    if (sent) { bench.store.ask("room_1", "save", { act: "save" }, 1); const [save] = bench.store.take(); bench.store.pinSave(save.op_id, addresses(++bench.serial)); }
+    const lease = bench.store.get("room_1").lease_generation + 1, from = bench.ms;
+    bench.store.setPower("room_1", false, lease);
+    let off = null;
+    // No save is ever answered.
+    while (!off) {
+      bench.ms += 1000; assert.ok(bench.ms - from < 7 * MINUTE, "it still waits");
+      for (const due of bench.store.take()) { if (due.kind === "ensure") off = due; else if (!due.operation) bench.store.pinSave(due.op_id, addresses(++bench.serial)); }
+    }
+    assert.deepEqual([off.operation.input.wanted, off.operation.input.lease_generation, bench.ms - from >= 5 * MINUTE], ["off", lease, true]);
+    bench.store.observe(host.server, host.carryOut(off));
+    assert.deepEqual([bench.store.get("room_1").seen, bench.store.unsaved("room_1")], ["off", true], "its files stay, and count as unsaved");
+    bench.store.setPower("room_1", true, lease + 1); settle(bench, host);
+    assert.equal(bench.store.get("room_1").seen, "awake");
+  }
+});
+
+test("a removal still waits for its save when the room is turned off", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); bench.ms += MINUTE; host.change(id);
+  bench.store.ask("room_1", "remove", { act: "remove", without_saving: false }, 1);
+  const [save] = bench.store.take(); bench.store.pinSave(save.op_id, addresses(1));
+  bench.store.setPower("room_1", false, 2);
+  bench.ms += 6 * MINUTE;
+  assert.deepEqual(bench.store.take().map((due) => due.kind), ["save"]);
+});
+
+test("an act that could never be sent is refused when it is asked, and one that got in stops nobody else", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); bench.room("room_2"); awake(bench, host); awake(bench, host, "room_2");
+  const copy = { id: "sav_" + "7".repeat(20), digest: sha("7") };
+  for (const act of [
+    { act: "restore", saved_copy: copy, without_saving: true }, { act: "restore", saved_copy: { ...copy, taken_at: "today" }, without_saving: true }, { act: "remove" }, { act: "fly" }, { act: "wake", more: 1 },
+    { act: "set_rules", rules: { sites: ["localhost"], keys: [] } }, { act: "change_toolset", toolset: { id: "base", version: 1 }, size: "small", sites: [] }, { act: "change_toolset", toolset, size: "huge", sites: [] },
+  ]) assert.throws(() => bench.store.ask("room_1", "bad", act, 1), refusal("COMPUTER_REQUEST_INVALID"), JSON.stringify(act));
+  // As an older version of this could have written it.
+  bench.store.ask("room_1", "old", { act: "restore", saved_copy: { ...copy, taken_at: new Date(START).toISOString() }, without_saving: true }, 1);
+  bench.db.prepare("UPDATE room_computer_operations_v1 SET act=? WHERE state='queued'").run(JSON.stringify({ act: "restore", saved_copy: { ...copy, digest: "none" }, without_saving: true }));
+  const { op_id } = bench.store.ask("room_2", "sleep", { act: "sleep" }, 1);
+  assert.deepEqual(bench.store.take().map((due) => due.operation.op_id), [op_id]);
+  assert.equal(bench.store.get("room_1").generation, 1, "nothing of it stayed");
+});
+
+/** One operation that was sent, answered as a test says. */
+const hears = (bench, host, due, over) => bench.store.observe(host.server, host.report(due.operation.computer_id, due.operation.op_id, over));
+const noCopy = new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem();
+
+test("what a host refuses because of unsaved changes is taken back as a whole", (t) => {
+  for (const act of [{ act: "restore", saved_copy: { id: "sav_" + "7".repeat(20), digest: sha("7"), taken_at: new Date(START).toISOString() }, without_saving: false }, { act: "remove", without_saving: false }, { act: "reset" }, { act: "change_toolset", toolset: { ...toolset, id: "other" }, size: "large", sites: [] }]) {
+    const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+    const before = bench.store.get("room_1"), { op_id } = bench.store.ask("room_1", "act", act, 1), [due] = bench.store.take();
+    assert.deepEqual([due.operation.op_id, due.operation.input.lose_unsaved], [op_id, false], act.act);
+    // The host stays where it was. Its report is of the generation before.
+    hears(bench, host, due, { operation: { op_id, state: "refused", problem: noCopy }, changed_at: new Date(bench.ms).toISOString() });
+    const { generation, wanted, saved_copy, toolset: tools, size } = bench.store.get("room_1");
+    assert.deepEqual({ generation, wanted, saved_copy, toolset: tools, size }, { generation: before.generation, wanted: before.wanted, saved_copy: before.saved_copy, toolset: before.toolset, size: before.size }, act.act);
+    assert.equal(bench.store.operation(op_id).problem.code, "COMPUTER_SAVE_FAILED");
+    // Now it is known that there is something to save, and that comes first.
+    bench.ms += MINUTE; settle(bench, host); bench.store.ask("room_1", "again", act, 1); settle(bench, host);
+    assert.ok(host.acts.includes("save"), act.act);
+    assert.equal(bench.store.get("room_1").seen, act.act === "remove" ? "removed" : "awake");
+  }
+});
+
+test("a message about an act that was taken back can still arrive, and nobody has to come and look", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+  bench.store.ask("room_1", "reset", { act: "reset" }, 1);
+  const [slow] = bench.store.take(), { op_id } = slow.operation;
+  hears(bench, host, slow, { operation: { op_id, state: "refused", problem: noCopy } });
+  assert.equal(bench.store.get("room_1").generation, 1);
+  assert.equal(bench.store.observe(host.server, host.carryOut(slow)).result, "taken");
+  assert.equal(bench.store.get("room_1").generation, 2);
+  assert.deepEqual(bench.store.observe(host.server, host.report(slow.operation.computer_id, null, { generation: 3 })), { result: "ahead" });
+  bench.store.ask("room_1", "more", { act: "reset" }, 1);
+  assert.equal(bench.store.take()[0].operation.generation, 3);
+});
+
+test("what waits when the machine goes is done without one, or said to have failed", (t) => {
+  const bench = new Bench(t), host = new Host(bench), copy = { id: "sav_" + "7".repeat(20), digest: sha("7"), taken_at: new Date(START).toISOString() };
+  const id = bench.room().computer_id; awake(bench, host); saved(bench, host, id);
+  bench.store.ask("room_1", "store", { act: "store" }, 1);
+  const [store] = bench.store.take(), save = bench.store.ask("room_1", "save", { act: "save" }, 1).op_id, restore = bench.store.ask("room_1", "restore", { act: "restore", saved_copy: copy, without_saving: true }, 1).op_id;
+  bench.store.observe(host.server, host.carryOut(store));
+  assert.deepEqual([save, restore].map((id) => bench.store.operation(id).state), ["failed", "done"]);
+  const { seen, server, saved_copy } = bench.store.get("room_1");
+  assert.deepEqual([seen === "none" || seen === "stored", server, saved_copy], [true, null, copy]);
+  bench.store.ask("room_1", "wake", { act: "wake" }, 1); bench.store.place("room_1", host.server);
+  assert.deepEqual(bench.store.take()[0].operation.input.workspace, { from: "saved", saved_copy: { id: copy.id, digest: copy.digest } });
+});
+
+test("a loss is a loss, also while more is waiting and when it was to be stored", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+  bench.store.ask("room_1", "store", { act: "store" }, 1); const [store] = bench.store.take(); bench.store.ask("room_1", "sleep", { act: "sleep" }, 1);
+  const problem = faultProblem("COMPUTER_LOST");
+  hears(bench, host, store, { seen: "none", problem, operation: { op_id: store.operation.op_id, state: "failed", problem } });
+  const record = bench.store.get("room_1");
+  assert.deepEqual([record.server, record.problem?.code, record.wanted], [null, "COMPUTER_LOST", "off"]);
+});
+
+test("a computer that can't be saved as it is stays, and says so, until it can", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host);
+  bench.store.ask("room_1", "sleep", { act: "sleep" }, 1); settle(bench, host);
+  bench.store.ask("room_1", "store", { act: "store" }, 1); const [store] = bench.store.take();
+  hears(bench, host, store, { seen: "asleep", changed_at: new Date(bench.ms).toISOString(), operation: { op_id: store.operation.op_id, state: "refused", problem: noCopy } });
+  assert.deepEqual([bench.store.get("room_1").wanted, bench.store.get("room_1").problem?.code], ["asleep", "COMPUTER_SAVE_FAILED"]);
+  bench.ms += 60 * MINUTE; assert.equal(bench.store.reconcile("room_1"), false, "it isn't asked for ever");
+  assert.equal(host.machines.get(id).generation, 1);
+});
+
+test("a store never waits for a command, and a room that is off stops it", (t) => {
+  for (const [on, wanted] of [[true, "awake"], [false, "off"]]) {
+    const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+    bench.store.ask("room_1", "store", { act: "store" }, 1); const [store] = bench.store.take();
+    if (!on) bench.store.setPower("room_1", false, 2);
+    hears(bench, host, store, { seen: "awake", commands_running: 1, changed_at: new Date(bench.ms).toISOString(), operation: { op_id: store.operation.op_id, state: "refused", problem: noCopy } });
+    assert.deepEqual([bench.store.get("room_1").wanted, bench.store.get("room_1").problem?.code], [wanted, "COMPUTER_SAVE_FAILED"]);
+    if (!on) { settle(bench, host); assert.equal(bench.store.get("room_1").seen, "off"); }
+  }
+});
+
+test("a copy whose answer was lost still counts after a reset, and not after a restore", (t) => {
+  for (const act of [{ act: "reset" }, { act: "restore", saved_copy: { id: "sav_" + "7".repeat(20), digest: sha("7"), taken_at: new Date(START).toISOString() }, without_saving: true }]) {
+    const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); bench.ms += MINUTE;
+    bench.store.ask("room_1", "save", { act: "save" }, 1); const [save] = bench.store.take(), pinned = bench.store.pinSave(save.op_id, addresses(77));
+    host.carryOut({ ...save, operation: pinned }); // nobody hears of it
+    bench.ms += 16 * MINUTE; settle(bench, host);
+    const machine = host.machines.get(id), copy = machine.saved; machine.saved = null;
+    bench.store.ask("room_1", "act", act, 1); settle(bench, host); machine.saved = copy;
+    bench.store.observe(host.server, host.report(id));
+    assert.equal(bench.store.get("room_1").saved_copy?.id, act.act === "reset" ? copy.id : act.saved_copy.id, act.act);
+  }
+});
+
+test("a refusal takes everything back, however it was said, and the owner's newer sites stay", (t) => {
+  const act = { act: "change_toolset", toolset: { ...toolset, id: "other" }, size: "large", sites: ["example.com"] };
+  for (const how of ["report", "answer", "newer sites"]) {
+    const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+    const before = bench.store.rules("room_1"), { op_id } = bench.store.ask("room_1", "act", act, 1), [due] = bench.store.take();
+    if (how === "newer sites") bench.store.ask("room_1", "rules", { act: "set_rules", rules: { sites: ["github.com", "docs.example"], keys: [] } }, 1);
+    if (how === "answer") bench.store.refused(op_id, "COMPUTER_SAVE_FAILED"); else hears(bench, host, due, { operation: { op_id, state: "refused", problem: noCopy } });
+    assert.deepEqual([bench.store.get("room_1").generation, bench.store.get("room_1").toolset.id], [1, "base"], how);
+    assert.deepEqual(bench.store.rules("room_1").sites, how === "newer sites" ? ["github.com", "docs.example"] : before.sites, how);
+  }
+});
+
+test("a store never says that unsaved changes may go", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+  bench.store.ask("room_1", "store", { act: "store" }, 1);
+  assert.equal(bench.store.take()[0].operation.input.lose_unsaved, false);
+});
+
+test("what the owner gave up with a restore stays given up when it is stored before anybody heard of that", (t) => {
+  const bench = new Bench(t), host = new Host(bench), id = bench.room().computer_id; awake(bench, host); saved(bench, host, id);
+  const { saved_copy } = bench.store.get("room_1");
+  bench.store.setPower("room_1", false, 2); settle(bench, host);
+  bench.store.ask("room_1", "back", { act: "restore", saved_copy, without_saving: true }, 2); bench.store.take(); // and nobody hears of it
+  bench.store.ask("room_1", "store", { act: "store" }, 2); bench.ms += 16 * MINUTE;
+  const stores = bench.store.take().filter((due) => due.operation.input.wanted === "stored");
+  assert.deepEqual(stores.map((due) => [due.operation.generation, due.operation.input.lose_unsaved]), [[2, true]], "a host that still has the old machine would refuse it for ever");
+});
+
+test("whoever wanted it awake last gets that, also when the machine went before it could be asked", (t) => {
+  const bench = new Bench(t), host = new Host(bench); bench.room(); awake(bench, host);
+  bench.store.ask("room_1", "restart", { act: "restart" }, 1); const [first] = bench.store.take();
+  bench.store.ask("room_1", "sleep", { act: "sleep" }, 1); bench.store.ask("room_1", "wake", { act: "wake" }, 1);
+  const problem = faultProblem("COMPUTER_LOST");
+  hears(bench, host, first, { seen: "none", problem, operation: { op_id: first.operation.op_id, state: "failed", problem } });
+  assert.equal(bench.store.get("room_1").wanted, "awake");
+  bench.store.place("room_1", host.server);
+});
+
+test("a room that is off gets its computer stopped, also when it was to be stored and its files can't be saved any more", (t) => {
+  for (const spoken of ["reports the change", "refuses"]) {
+    const bench = new Bench(t), host = new Host(bench);
+    const { computer_id: id } = bench.room();
+    awake(bench, host); bench.ms += MINUTE;
+    bench.store.setPower("room_1", false, 2);
+    bench.store.ask("room_1", "store", { act: "store" }, 2);
+    // Its server doesn't answer. A program writes something meanwhile.
+    for (let minute = 0; minute < 20; minute++) { bench.ms += MINUTE; bench.store.take(); }
+    host.machines.get(id).changed = bench.ms;
+    if (spoken === "reports the change") bench.store.observe("srv_one", host.report(id));
+    const refused = { state: "refused", problem: new ComputerRefusal("COMPUTER_SAVE_FAILED").toProblem() };
+    for (let minute = 0; minute < 10; minute++) {
+      bench.ms += MINUTE; bench.store.reconcile("room_1");
+      for (const due of bench.store.take()) bench.store.observe("srv_one", due.kind === "ensure" && due.operation.input.wanted === "stored" ? host.report(id, null, { operation: { op_id: due.operation.op_id, ...refused } }) : host.carryOut(due));
+    }
+    const { wanted, seen, problem } = bench.store.get("room_1");
+    assert.deepEqual([wanted, seen, problem?.code, bench.store.unsaved("room_1")], ["off", "off", "COMPUTER_SAVE_FAILED", true], spoken);
+    assert.deepEqual(bench.store.take(), [], "it is at rest");
+  }
+});
+
+test("a computer is stopped five minutes after its room was turned off, whenever its save was sent", (t) => {
+  for (const before of [0, 1, 29, 61]) {
+    const bench = new Bench(t), host = new Host(bench);
+    const { computer_id: id } = bench.room();
+    awake(bench, host); bench.ms += MINUTE;
+    host.change(id);
+    bench.store.ask("room_1", "save", { act: "save" }, 1);
+    for (let second = 0; second < before; second++) { bench.store.take(); bench.ms += 1000; }
+    const off = bench.ms;
+    bench.store.setPower("room_1", false, 2);
+    let stopped = null;
+    for (; stopped === null && bench.ms <= off + 10 * MINUTE; bench.ms += 1000) for (const due of bench.store.take()) if (due.kind === "ensure") { assert.equal(due.operation.input.wanted, "off"); stopped = bench.ms - off; }
+    assert.equal(stopped, 5 * MINUTE, `its save was asked for ${before} seconds before`);
+  }
+});
+
+test("a row that was written before these fields were there can be used", (t) => {
+  const bench = new Bench(t), host = new Host(bench);
+  for (const room of ["room_1", "room_2"]) bench.room(room);
+  awake(bench, host, "room_2");
+  for (const { computer_id, body } of bench.db.prepare("SELECT computer_id,body FROM room_computers_v1").all()) {
+    const row = JSON.parse(body);
+    for (const field of ["off_ms", "lose_unsaved", "files_since", "undo", "highest"]) delete row[field];
+    bench.db.prepare("UPDATE room_computers_v1 SET body=? WHERE computer_id=?").run(JSON.stringify(row), computer_id);
+  }
+  bench.open();
+  for (const room of ["room_1", "room_2"]) {
+    const before = bench.store.get(room).generation;
+    bench.store.ask(room, "reset", { act: "reset" }, 1);
+    settle(bench, host);
+    assert.equal(bench.store.get(room).generation, before + 1);
+  }
 });

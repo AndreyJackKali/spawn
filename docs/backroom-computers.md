@@ -247,7 +247,7 @@ SPAWN doesn't use virtax's own wake-on-request hosts, because no computer is rea
 
 ### Stop and restart
 
-Turning a Backroom's power off retires its lease in the [published lifecycle](../protocol/docs/backrooms-seeding-and-lifecycle.md). Its computer therefore goes `off` and not `asleep`: programs that held the old lease must not come back to life. Files stay. Turning the power on boots the machine from its disk under the new lease.
+Turning a Backroom's power off retires its lease in the [published lifecycle](../protocol/docs/backrooms-seeding-and-lifecycle.md). Its computer therefore goes `off` and not `asleep`: programs that held the old lease must not come back to life. Files stay. Turning the power on boots the machine from its disk under the new lease. A save that is under way when the room is turned off gets 5 minutes, as long as the last gateway lease. After that nothing gets out of the machine, and it is stopped without waiting for the save. The files stay on its disk.
 
 ### Reset, change tools, restore
 
@@ -260,6 +260,8 @@ Turning a Backroom's power off retires its lease in the [published lifecycle](..
 
 Each except restart raises the generation. Each is the owner's act, and a saved copy is taken first. A restore keeps the replaced workspace as a saved copy, so it can be undone.
 
+**The host checks once more that nothing unsaved is lost.** SPAWN can miss a change, because a message got lost. So a request that would end this machine's `/workspace` says whether unsaved changes may go with it. Without that, a host that holds such changes refuses with `COMPUTER_SAVE_FAILED` and leaves the machine as it was. SPAWN's row goes back too, takes the copy, and the owner can ask again. A command that runs counts as an unsaved change.
+
 **Things installed outside `/workspace` don't survive a reset, restore or clone.** To keep them, put the steps in `/workspace/.spawn/setup.sh`. It runs once when a boot disk is new. The tools tell agents this.
 
 ### Store
@@ -267,6 +269,12 @@ Each except restart raises the generation. Each is the owner's act, and a saved 
 A computer unused for 14 days is saved, checked and removed from its server **[D5]**. Its state is `stored`. The next use makes a machine and puts the files back. Programs start again from nothing.
 
 This is what lets every Backroom have a computer without a disk for each one.
+
+Once a host has begun to take a machine away, nothing brings that one back. A wake then needs a new generation, with the files from the copy.
+
+### When files are gone
+
+A workspace is made empty once, for a new computer. After that, a missing workspace is a loss: the host says `COMPUTER_LOST` and makes no empty one in its place, so nobody mistakes it for the files. SPAWN's row then goes back to the last saved copy, and says that what came after is gone. A machine that is gone while its workspace disk is there loses nothing but its memory: it reads `off`.
 
 ### Remove
 

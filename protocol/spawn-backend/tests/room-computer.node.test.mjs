@@ -21,12 +21,12 @@ const record = (over = {}) => ({
 });
 const wanted = (over = {}) => ({
   wanted: "awake", restart: false, lease_generation: 7, toolset: { id: "base", version: 4, digest: sha("1") }, size: "small",
-  rules: { sites: ["github.com"], keys: [] }, workspace: { from: "keep", saved_copy: null }, cloned_from: null, ...over,
+  rules: { sites: ["github.com"], keys: [] }, workspace: { from: "keep", saved_copy: null }, cloned_from: null, lose_unsaved: false, ...over,
 });
 const operation = (kind, input) => makeOperation(kind, { op_id: id.op, computer_id: id.computer, generation: 3, expires_at: at, input });
 const report = (over = {}) => ({
   schema: COMPUTER_SCHEMA, computer_id: id.computer, generation: 3, revision: 12, lease_generation: 7, seen: "awake", seen_at: at, server: "srv_one",
-  saved_copy: null, last_used_at: at, changed_at: null, commands_running: 0, operation: null, problem: null, ...over,
+  saved_copy: null, last_used_at: at, changed_at: null, commands_running: 0, filled: true, operation: null, problem: null, ...over,
 });
 
 // Written out by hand from docs/backroom-computers.md, and not read from the code.
