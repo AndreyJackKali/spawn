@@ -1,0 +1,48 @@
+# What a room gets when nobody chose anything else: a shell, Git, Python, Node.js
+# and common build tools. Everything it is made from is named exactly, so that
+# building it again gives the same image, byte for byte.
+#
+# Debian packages come from Debian's own archive as it stood at one moment.
+FROM docker.io/library/node:24.24.0-trixie-slim@sha256:b44e0a7ec392495ac86efbc9de372f1924e45c4921257ff8692af039930cd2bb
+
+ARG SOURCE_DATE_EPOCH
+ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1
+
+RUN set -eu; \
+    printf '%s\n' \
+      'Types: deb' 'URIs: http://snapshot.debian.org/archive/debian/20261219T000000Z' 'Suites: trixie trixie-updates' 'Components: main' \
+      'Check-Valid-Until: no' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' '' \
+      'Types: deb' 'URIs: http://snapshot.debian.org/archive/debian-security/20261219T000000Z' 'Suites: trixie-security' 'Components: main' \
+      'Check-Valid-Until: no' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      > /etc/apt/sources.list.d/debian.sources; \
+    apt-get -o Acquire::Retries=5 update; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+      build-essential ca-certificates curl file git jq less nano patch pkg-config procps \
+      python3 python3-pip python3-venv ripgrep rsync sudo tzdata unzip xz-utils zip; \
+    # A machine takes its packages from where Debian keeps them today.
+    printf '%s\n' \
+      'Types: deb' 'URIs: https://deb.debian.org/debian' 'Suites: trixie trixie-updates' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' '' \
+      'Types: deb' 'URIs: https://deb.debian.org/debian-security' 'Suites: trixie-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      > /etc/apt/sources.list.d/debian.sources; \
+    # The room's own user, in place of the one that the Node.js image brings.
+    groupmod -n room node; \
+    usermod -l room -d /home/room -m -s /bin/bash -c 'Backroom' node; \
+    printf 'room ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/room; \
+    chmod 0440 /etc/sudoers.d/room; \
+    install -d -o room -g room -m 0755 /workspace; \
+    # Not used, and one license less.
+    rm -rf /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg; \
+    # Whatever says when or where it was built, or would be the same in every machine made from it.
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /var/cache/* /var/log/* /tmp/* /var/tmp/* /root/.npm /root/.cache; \
+    rm -f /etc/machine-id /var/lib/dbus/machine-id /var/lib/systemd/random-seed /etc/ssh/ssh_host_*; \
+    find / -xdev -name __pycache__ -type d -prune -exec rm -rf {} +; \
+    : > /etc/machine-id
+
+COPY --chmod=0755 smoke.sh /usr/local/lib/spawn/smoke.sh
+
+ENV PYTHONDONTWRITEBYTECODE=
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

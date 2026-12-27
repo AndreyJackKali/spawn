@@ -30,6 +30,27 @@ jobs:
       - run: node --test backrooms/stage-capabilities.test.mjs
       - run: node backrooms/tool-profiles.mjs
       - run: node --test backrooms/tool-profiles.test.mjs
+      - run: node backrooms/toolsets/check.mjs
+      - run: node --test backrooms/toolsets/check.test.mjs
+
+  toolset-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Builds each image twice, compares them and runs the smoke test. Nothing is published.
+      # It takes minutes and depends on Debian's archive, so only a change to the tool sets does it.
+      - run: |
+          if git diff --quiet HEAD^1 HEAD -- backrooms/toolsets .github/workflows/checks.yml; then echo "The tool sets are as they were."; exit 0; fi
+          for folder in backrooms/toolsets/*.v*/; do
+            backrooms/toolsets/build.sh "$(basename "$folder")" "$RUNNER_TEMP/$(basename "$folder")"
+          done
 
   workbench-export:
     runs-on: ubuntu-latest
