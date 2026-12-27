@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -166,9 +167,12 @@ test("the sets of this repository load", () => { assert.deepEqual(new FileToolse
 test("the scripts that look into a copy work in a real shell", { skip: process.platform !== "linux" }, () => {
   const programs = execFileSync("sh", ["-c", PROGRAMS], { encoding: "utf8" }).split("\n");
   assert.ok(programs.some((name) => name.startsWith("node") || name === "MainThread"), programs.join());
-  // What reads the list is gone when it is there. Others on this computer may come and go meanwhile, but not every time.
-  const listed = () => execFileSync("sh", ["-c", PROGRAMS.replace('cat "$one/comm" 2>/dev/null', 'echo "$one"')], { encoding: "utf8" }).split("\n").filter(Boolean);
-  assert.ok(Array.from({ length: 10 }, listed).some((all) => all.length > 0 && all.every((one) => existsSync(one))), "it lists what reads it");
+  // What reads the list isn't in it. It is known by a mark, because others on this computer come and go meanwhile.
+  const mark = randomUUID(), marks = PROGRAMS.replace('cat "$one/comm" 2>/dev/null', `tr "\\0" "\\n" 2>/dev/null < "$one/environ" | grep -c "^LOOKS=${mark}$"`);
+  assert.notEqual(marks, PROGRAMS);
+  const counts = (script: string) => execFileSync("sh", ["-c", script], { encoding: "utf8", env: { ...process.env, LOOKS: mark } }).split("\n").filter(Boolean);
+  assert.deepEqual([...new Set(counts(marks))], ["0"], "it lists what reads it");
+  assert.ok(counts(marks.replace(' && continue; line=', '; line=')).includes("1"), "the mark shows");
   const dir = mkdtempSync(join(tmpdir(), "programs-")), named = (name: string) => { copyFileSync(realpathSync("/bin/sh"), join(dir, name)); return join(dir, name); };
   writeFileSync(join(dir, "infinity"), "read -r line\n");
   const rests = spawn(named("that-rests"), ["infinity"], { argv0: "sleep", cwd: dir }), left = spawn(named("that-is-left"), ["infinity"], { cwd: dir });
