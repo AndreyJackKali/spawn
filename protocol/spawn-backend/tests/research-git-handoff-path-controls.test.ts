@@ -12,25 +12,21 @@ const FILE_BYTES = new TextEncoder().encode("fixture\n");
 const FILE_SHA256 = hash(FILE_BYTES);
 const GIT = "1".repeat(40);
 
-// Mirror research-exchange freshPath controls: bidi, zero-width/format, C1,
-// and line-separator characters let a selected file spoof another extension
-// or create visually identical duplicates. Retained reads keep retainedPath,
-// and ZWJ/ZWNJ stay allowed for emoji and script shaping.
+// Mirror research-exchange freshPath controls on main: bidi controls, C1
+// controls, and line-separator characters let a selected file spoof another
+// extension or corrupt logs. Matching main keeps candidate admission and Git
+// handoff capture aligned; U+200B, U+2060-U+2065, U+206A-U+206F, and U+FEFF
+// remain coupled to research-exchange (see #7642). Retained reads keep
+// retainedPath, and ZWJ/ZWNJ stay allowed for emoji and script shaping.
 const SPOOFING = [
   "notes/evil\u202Etxt.exe",
   "notes/a\u202Ab.txt",
   "notes/a\u2066b.txt",
   "notes/a\u061Cb.txt",
-  "notes/a\u200Bb.txt",
   "notes/a\u200Eb.txt",
   "notes/a\u200Fb.txt",
   "notes/a\u2028b.txt",
   "notes/a\u2029b.txt",
-  "notes/a\u2060b.txt",
-  "notes/a\u2065b.txt",
-  "notes/a\u206Ab.txt",
-  "notes/a\u206Fb.txt",
-  "notes/a\uFEFFb.txt",
   "notes/a\u0085b.txt",
   "notes/a\u009Fb.txt",
 ];
@@ -138,9 +134,58 @@ function makeHandoff(f: ReturnType<typeof makeFixture>, retainedRecord: unknown 
   });
 }
 
+function candidateEnvelope(paths: string[]) {
+  const digest = hash("fixture");
+  const payload = {
+    kind: "candidate",
+    candidate: {
+      candidate_id: "cand-1",
+      revision: 1,
+      parent_sha256: null,
+      statement_sha256: digest,
+      producer_ref: "producer-1",
+      source: {
+        kind: "git",
+        repo_ref: "repo-1",
+        base: GIT,
+        commit: GIT,
+        tree: GIT,
+        files: paths.map((path) => ({ path, sha256: digest, size_bytes: 10 })),
+      },
+      checker_policy_sha256: digest,
+      supporting_evidence: [],
+    },
+  };
+  return {
+    version: wire.VERSION,
+    assignment: { agenda_id: "ag-1", question_id: "q-1", assignment_id: "as-1" },
+    source: { room_ref: "room-a", project_ref: "proj-a" },
+    target: { room_ref: "room-b", project_ref: "proj-b" },
+    actor: { principal_ref: "owner-a", installation_ref: null, agent_ref: null },
+    message_id: "msg-2",
+    thread_id: "thread-1",
+    sequence: 2,
+    reply_to: "msg-1",
+    original_key: "msg-2",
+    grant: { ref: "grant-1", epoch: 1 },
+    disclosure: {
+      decision_ref: "decision-1",
+      policy_sha256: digest,
+      purpose: "research",
+      recipient: { room_ref: "room-b", project_ref: "proj-b" },
+    },
+    expires_at_ms: 40_000,
+    payload,
+    payload_sha256: hash(wire.canonicalJson(payload)),
+  };
+}
+
 describe("research-git-handoff fresh selected path controls", () => {
-  it("refuses bidi, zero-width/format, C1, and line-separator chars on fresh capture", async () => {
+  it("refuses bidi, C1, and line-separator chars on fresh capture matching exchange admission", async () => {
     for (const badPath of SPOOFING) {
+      expect(() => wire.parseEnvelope(candidateEnvelope([badPath])), badPath).toThrow(
+        "RESEARCH_INVALID",
+      );
       const f = makeFixture([badPath]);
       const handoff = makeHandoff(f);
       await expect(handoff.capture(f.selection.ref, 1, {}), badPath).rejects.toThrow(
@@ -149,14 +194,15 @@ describe("research-git-handoff fresh selected path controls", () => {
     }
   });
 
-  it("refuses visually identical zero-width duplicate pairs on fresh capture while keeping retained reads", async () => {
-    const pair = ["notes/report.txt", "notes/report\u200B.txt"];
-    const f = makeFixture(pair);
-    const handoff = makeHandoff(f, { manifest: f.manifest, files: f.files });
-    await expect(handoff.capture(f.selection.ref, 1, {})).rejects.toThrow("RESEARCH_GIT_SOURCE");
-    await expect(handoff.read(f.selection.ref, 1, {})).resolves.toMatchObject({
-      snapshot_sha256: f.snapshot,
-      source: f.source,
+  it("keeps Thai U+200B filenames aligned between candidate admission and capture", async () => {
+    const paths = ["notes/\u0E1A\u0E17\u200B\u0E2A\u0E23\u0E38\u0E1B.md"];
+    expect(wire.parseEnvelope(candidateEnvelope(paths)).payload).toMatchObject({
+      kind: "candidate",
+      candidate: { source: { files: [{ path: paths[0] }] } },
+    });
+    const f = makeFixture(paths);
+    await expect(makeHandoff(f).capture(f.selection.ref, 1, {})).resolves.toMatchObject({
+      candidate_sha256: f.selection.candidate_sha256,
     });
   });
 
