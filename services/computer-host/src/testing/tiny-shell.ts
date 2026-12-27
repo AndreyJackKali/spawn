@@ -81,7 +81,9 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
   const file = (name: string) => { const found = world.files.get(path(name)); return found?.type === "file" ? found : null; };
   const put = (name: string, bytes: Uint8Array) => world.files.set(path(name), { type: "file", bytes, modified_ms: world.now() });
   // A real shell runs the words behind this with nothing to read and one stream to write to. Here all of that is so already.
-  const [name, ...given] = words[0] === "sh" && words[1] === "-c" && words[2]?.startsWith('exec "$@"') ? words.slice(4) : words;
+  const wrapped = words[0] === "sh" && words[1] === "-c" && words[2]?.includes('exec "$@"');
+  if (wrapped && words[2]!.startsWith("read -r at </proc/sys/kernel/random/boot_id") && words[3] !== world.boot) return done(125), program;
+  const [name, ...given] = wrapped ? words.slice(4) : words;
   if (name === "sh" && given[0] === "-c") {
     const script = given[1] ?? "";
     let match: RegExpExecArray | null;

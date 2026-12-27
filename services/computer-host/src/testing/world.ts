@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { RoomComputerStore, type ComputerAct } from "../../../../protocol/spawn-backend/src/core/room-computer-store.ts";
 import { COMPUTER_LIMITS, ComputerRefusal, isSettled, type ComputerOperation, type ComputerRecord, type ComputerReport, type SaveInput, type SavedCopyPin } from "../contract.ts";
+import type { ComputerHost } from "../host.ts";
 import { ProviderError } from "../provider.ts";
 import { MemoryProvider } from "../providers/memory.ts";
 import { HostBench, Killed, SWEEP_MS, TOOLSET, newId } from "./host-bench.ts";
@@ -40,7 +41,7 @@ export class World {
   private last: string | null = null;
   private since = { wiped: false, restored: false, unsaved_restore: false, told_lost: false };
 
-  constructor(seed: number, wire: (bench: HostBench) => void = () => {}) {
+  constructor(seed: number, wire: (host: ComputerHost, bench: HostBench) => void = () => {}) {
     this.roll = dice(seed);
     const pause = async () => { if (this.roll() < 0.25) for (let index = Math.floor(this.roll() * 6); index > 0; index--) await new Promise((resolve) => setImmediate(resolve)); };
     this.bench = new HostBench((server) => new (class extends MemoryProvider {
@@ -55,7 +56,7 @@ export class World {
         this.copies.set(pin.id, this.copies.get(pin.id) ?? { pin, content });
         host.set(entry.computer_id, { saved_copy: pin });
       });
-      wire(bench);
+      wire(host, bench);
       this.shake(bench);
     });
     this.bench.ports.restore.restore = async (target, copy) => {
@@ -85,7 +86,7 @@ export class World {
     });
   }
   get record(): ComputerRecord { return this.store.get(ROOM)!; }
-  private get id(): string { return this.record.computer_id; }
+  get id(): string { return this.record.computer_id; }
   private get machine() { return [...this.bench.server.machines.values()].filter((one) => one.label.computer_id === this.id).sort((a, b) => b.label.generation - a.label.generation)[0]; }
   private onDisk(): string | null {
     const disks = [...this.bench.server.disks.values()].filter((disk) => disk.kind === "workspace" && disk.label?.computer_id === this.id).sort((a, b) => b.label!.generation - a.label!.generation), file = disks[0]?.files.get(FILE);
@@ -116,7 +117,7 @@ export class World {
     if (!this.usable()) return;
     const { host, server } = this.bench, machine = this.machine!;
     // It is written down first, as the host does it. Should it die there, nothing was written.
-    try { host.set(this.id, { changed_ms: host.now(), last_used_ms: host.now() }); } catch (error) { if (error instanceof Killed) return; throw error; }
+    try { host.set(this.id, { changed_ms: host.now(), last_used_ms: host.now() }); } catch (error) { if (error instanceof Killed || (error as Error).message === "the disk is full") return; throw error; }
     this.last = `w${++this.serial}`;
     server.disks.get(machine.workspace!)!.files.set(FILE, { type: "file", bytes: Buffer.from(this.last), modified_ms: 0 });
     // A restore that is still on its way takes this too, if it may. Whether one that has to save first did so is checked at rest.
@@ -163,7 +164,7 @@ export class World {
     if (result === "stray" && report.seen !== "stored" && !this.bench.died) {
       const now = this.bench.host.report(report.computer_id);
       if (this.record.server === null && now && now.generation === report.generation) {
-        try { this.bench.host.accept("ensure", this.bench.ensure(report.computer_id, report.generation, { wanted: "removed", lease_generation: this.lease }, newId("op"))); this.say("a stray goes"); } catch (error) { if (!(error instanceof ComputerRefusal || error instanceof Killed)) throw error; }
+        try { this.bench.host.accept("ensure", this.bench.ensure(report.computer_id, report.generation, { wanted: "removed", lease_generation: this.lease }, newId("op"))); this.say("a stray goes"); } catch (error) { if (!(error instanceof ComputerRefusal || error instanceof Killed || (error as Error).message === "the disk is full")) throw error; }
       }
     }
   }
@@ -185,7 +186,7 @@ export class World {
     if (this.bench.died) return;
     let report: ComputerReport;
     try { report = this.bench.host.accept(kind, operation); } catch (error) {
-      if (!(error instanceof ComputerRefusal)) { if (this.bench.died) return; throw error; }
+      if (!(error instanceof ComputerRefusal)) { if (this.bench.died || (error as Error).message === "the disk is full") return this.say("the host had an error"); throw error; }
       const { code } = error;
       return this.send(() => { this.store.refused(operation.op_id, code); this.say(`refused ${operation.op_id.slice(-4)}: ${code}`); });
     }

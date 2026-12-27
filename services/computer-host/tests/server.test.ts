@@ -4,8 +4,9 @@ import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { readSigningKeys, signRequest, type SignedHeaders } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
-import { readHealth, readReport, readReportPage } from "../src/contract.ts";
-import { computerRoutes, serveHost } from "../src/server.ts";
+import { Commands } from "../src/commands.ts";
+import { makeOperation, readCommandView, readHealth, readReport, readReportPage } from "../src/contract.ts";
+import { commandRoutes, computerRoutes, serveHost } from "../src/server.ts";
 import { HostBench, newId } from "../src/testing/host-bench.ts";
 
 async function pair(id: string) {
@@ -16,8 +17,9 @@ async function pair(id: string) {
 type Answer = { status: number; body: { error?: { code: string; message: string } } & Record<string, unknown>; text: string };
 
 async function open(t: TestContext) {
-  const bench = new HostBench(), one = await pair("spawn-1"), two = await pair("spawn-2"), stranger = await pair("spawn-1");
-  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: computerRoutes(bench.host) });
+  let commands!: Commands;
+  const bench = new HostBench(undefined, (host) => { commands = new Commands(host, { gatherMs: 1, againMs: [1], restMs: 50 }); }), one = await pair("spawn-1"), two = await pair("spawn-2"), stranger = await pair("spawn-1");
+  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: [...computerRoutes(bench.host), ...commandRoutes(commands)] });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await bench.close(); });
   const { port } = server.address() as AddressInfo;
@@ -98,4 +100,29 @@ test("signing keys are one or two, with names", async () => {
   await assert.rejects(readSigningKeys({ a: raw, b: raw, c: raw }));
   await assert.rejects(readSigningKeys({ "Not a name": raw }));
   await assert.rejects(readSigningKeys({ a: "short" }));
+});
+
+test("commands: start and wait, read on, stop, and nothing by another path", async (t) => {
+  const { bench, call } = await open(t), id = newId("cmp"), other = newId("cmp");
+  for (const one of [id, other]) { await call("PUT", `/v1/computers/${one}`, bench.ensure(one, 1)); await bench.settle(); }
+  const operation = (kind: "command" | "stop_command", input: object) => makeOperation(kind, { op_id: newId("op"), computer_id: id, generation: 1, expires_at: new Date(bench.ms + 60_000).toISOString(), input: input as never });
+  const start = (words: string[], command_id = newId("cmd")) => operation("command", { command_id, words, folder: "", time_limit_seconds: 60, asked_by: "agent_1" });
+  const path = `/v1/computers/${id}/commands`;
+
+  const hello = await call("POST", `${path}?wait=5`, start(["echo", "hello"]));
+  assert.equal(hello.status, 200, hello.text);
+  const view = readCommandView(hello.body);
+  assert.deepEqual([view.state, view.exit_code, Buffer.from(view.untrusted_output, "base64").toString()], ["exited", 0, "hello\n"]);
+  assert.equal(readCommandView((await call("GET", `${path}/${view.command_id}?from=4`)).body).next, 6);
+  refused(await call("GET", `${path}/${view.command_id}?from=7`), 400, "COMPUTER_REQUEST_INVALID");
+  for (const query of ["from=-1", "from=1.5", "from=01", "wait=21", "more=1"]) refused(await call("GET", `${path}/${view.command_id}?${query}`), 400, "COMPUTER_REQUEST_INVALID");
+  refused(await call("GET", `/v1/computers/${other}/commands/${view.command_id}`), 404, "COMPUTER_COMMAND_UNKNOWN");
+
+  const long = start(["sleep", "600"]), begun = readCommandView((await call("POST", path, long)).body);
+  assert.equal(begun.ended_at, null);
+  refused(await call("POST", `/v1/computers/${other}/commands`, long), 400, "COMPUTER_REQUEST_INVALID");
+  const stop = operation("stop_command", { command_id: begun.command_id });
+  refused(await call("POST", `${path}/${view.command_id}/stop`, stop), 400, "COMPUTER_REQUEST_INVALID");
+  assert.equal((await call("POST", `${path}/${begun.command_id}/stop`, stop)).status, 200);
+  assert.equal(readCommandView((await call("GET", `${path}/${begun.command_id}?wait=5&from=0`)).body).state, "stopped");
 });

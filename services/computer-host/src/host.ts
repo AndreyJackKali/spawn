@@ -52,6 +52,8 @@ export class ComputerHost {
   /** Other parts of the host that carry out operations of their own kind, or need to know of a change. */
   readonly handlers = new Map<string, (operation: OperationEntry, entry: ComputerEntry) => Promise<void>>();
   readonly beforeRest: ((target: Target) => Promise<void> | void)[] = [];
+  readonly recovered: (() => void)[] = [];
+  readonly beforeClose: (() => Promise<void>)[] = [];
 
   constructor(journal: Journal, provider: ComputerProvider, ports: HostPorts, options: HostOptions) {
     this.journal = journal; this.provider = provider; this.ports = ports; this.server = options.server;
@@ -154,6 +156,8 @@ export class ComputerHost {
   }
   /** Replaced by the part that runs commands. */
   commandsRunning: (computer: string) => number = () => 0;
+  /** Told whenever only programs of this start of the machine can still run, or none at all. */
+  programsGone: (computer: string, boot: string | null) => void = () => {};
 
   page(after: string, most = 100): { computers: ComputerReport[]; next: string | null } {
     const entries = this.journal.computers(after, most);
@@ -178,6 +182,7 @@ export class ComputerHost {
     if (!supported) throw new Error(`this host was not tested with ${this.provider.name} ${version}`);
     await this.look();
     for (const operation of this.journal.openOperations()) this.kick(operation.computer_id);
+    for (const call of this.recovered) call();
   }
 
   /** Compares the journal with what is there. Run it at the start and then every half minute. */
@@ -253,6 +258,7 @@ export class ComputerHost {
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     await Promise.allSettled(this.working.values());
+    for (const call of this.beforeClose) await call();
   }
 
   private async work(computer: string): Promise<void> {
@@ -315,7 +321,9 @@ export class ComputerHost {
 
   set(computer: string, change: Partial<ComputerEntry>): ComputerEntry {
     const entry = this.journal.computer(computer)!, now = this.now();
-    return this.journal.putComputer({ ...entry, ...change, seen_ms: change.seen !== undefined && change.seen !== entry.seen ? now : entry.seen_ms }, now);
+    this.journal.putComputer({ ...entry, ...change, seen_ms: change.seen !== undefined && change.seen !== entry.seen ? now : entry.seen_ms }, now);
+    if (change.boot || (change.seen !== undefined && ["off", "none", "stored", "removed"].includes(change.seen))) this.programsGone(computer, change.boot ?? null);
+    return this.journal.computer(computer)!;
   }
 
   /* ------------------------------------------------- from wanted to there -- */
@@ -355,6 +363,8 @@ export class ComputerHost {
     }
     for (;;) {
       this.go(operation);
+      // First, since programs of the machine before it end with this, and may have changed the files they had.
+      this.set(entry.computer_id, { boot: machine.boot });
       if (this.journal.computer(entry.computer_id)!.filled_generation !== entry.generation) {
         if (desired.workspace.from === "saved") {
           this.set(entry.computer_id, { filling_generation: entry.generation });
@@ -364,7 +374,7 @@ export class ComputerHost {
         // Files that came with the machine are not a change to them.
         this.set(entry.computer_id, { filled_generation: entry.generation, ...(desired.workspace.from === "keep" ? {} : { changed_ms: null }) });
       }
-      this.set(entry.computer_id, { made: true, boot: machine.boot });
+      this.set(entry.computer_id, { made: true });
       if (this.journal.computer(entry.computer_id)!.identity_machine === machine.machine || await this.ports.agent.renew(target)) break;
       // It may be the copy that is wrong and not the computer, so it is made once more, with its files kept.
       // Only once it is certain that the first one went does a second failure count.
@@ -469,7 +479,8 @@ export class ComputerHost {
     // What the server lost wasn't put away. The saved copy may be older than what was there.
     if (operation.note["taking"] !== true && entry.filled_generation === entry.generation && !await this.provider.hasWorkspace(entry.computer_id)) throw new ProviderError("gone");
     // SPAWN has it saved first. Should it ever not have, the files count for more than the space.
-    if (this.unsaved(entry)) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "there are changes that no saved copy has");
+    // Once it is being taken away there is no way back.
+    if (operation.note["taking"] !== true && this.unsaved(entry)) throw new ComputerRefusal("COMPUTER_SAVE_FAILED", "there are changes that no saved copy has");
     await this.toGone(operation, entry, entry.saved_copy ? "stored" : "none");
   }
 

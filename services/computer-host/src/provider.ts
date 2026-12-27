@@ -146,6 +146,8 @@ export interface CommandSpec {
   cwd: string;
   user: "room" | "root";
   env?: Readonly<Record<string, string>>;
+  /** The mark of the machine's start that it is meant for. After another one it doesn't run, and that is `stale`. */
+  boot?: string;
 }
 export type CommandEnd = { code: number } | { signal: string } | { taken: true };
 export interface CommandStream {
