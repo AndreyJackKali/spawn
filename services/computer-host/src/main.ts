@@ -5,6 +5,7 @@ import { Journal } from "./journal.ts";
 import type { HostPorts } from "./ports.ts";
 import type { ComputerProvider } from "./provider.ts";
 import { computerRoutes, serveHost } from "./server.ts";
+import { Templates } from "./templates.ts";
 import { readSigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 
 /** The settings of a host. It is a file and not the environment, so that a
@@ -51,7 +52,10 @@ export async function startHost(settings: HostSettings, provider: ComputerProvid
       act().catch((error: unknown) => host.log("fault", { error: error instanceof Error ? error.name : "unknown" })).finally(() => { busy = false; });
     }, ms);
   };
-  const timers = [every(30_000, () => host.look()), every(300_000, () => host.sweep()), every(3_600_000, async () => journal.forgetOperations(host.now() - 7 * 86_400_000))];
+  const templates = new Templates(provider, ports.agent, () => ports.toolsets.current(), { log: (event, about) => host.log(event, about) });
+  const timers = [every(300_000, () => templates.look()), every(30_000, () => host.look()), every(300_000, () => host.sweep()), every(3_600_000, async () => journal.forgetOperations(host.now() - 7 * 86_400_000))];
+  // Not waited for: until a template is there, computers start from the image.
+  void templates.look().catch(() => {});
   return {
     host,
     async stop() {

@@ -427,11 +427,12 @@ export const CONFORMANCE: Case[] = [
     name: "a template is kept only if its check passes, and its machine never is",
     async run(open) {
       const bench = await open(), { provider } = bench, template = { toolset: { ...TOOLSET, digest: "sha256:" + randomBytes(32).toString("hex") }, image: IMAGE, size: "small" as const, boot_disk_bytes: 8 * GIB };
+      const compare = async () => {};
       let built = "";
-      await assert.rejects(provider.buildTemplate(template, newOp(), async (target) => { built = target.computer_id; throw new Error("the smoke test failed"); }), /smoke test/);
+      await assert.rejects(provider.buildTemplate(template, newOp(), { prepare: async (target) => { built = target.computer_id; throw new Error("the smoke test failed"); }, compare }), /smoke test/);
       assert.equal(await provider.template(template.toolset), null);
       assert.deepEqual(await bench.left(built), nothing);
-      await provider.buildTemplate(template, newOp(), async (target) => { built = target.computer_id; await runCommand(provider, target, ["ln", "-s", "/", "/from-template"], "/", "root"); });
+      await provider.buildTemplate(template, newOp(), { prepare: async (target) => { built = target.computer_id; await runCommand(provider, target, ["ln", "-s", "/", "/from-template"], "/", "root"); }, compare });
       assert.equal((await provider.template(template.toolset))!.ready, true);
       assert.equal((await bench.left(built)).machines, 0);
       const spec = machineSpec({ toolset: template.toolset, size: "large" }), made = await provider.ensure(spec, newOp());
@@ -445,16 +446,59 @@ export const CONFORMANCE: Case[] = [
     },
   },
   {
-    name: "a lost answer while building a template leaves no machine",
+    name: "a template counts only after two copies of it were compared",
     async run(open) {
-      for (let nth = 1; ; nth++) {
-        // Once it is kept, asking again also takes away what a lost answer left of the machine.
-        const cut = await open(), other = { toolset: TOOLSET, image: IMAGE, size: "small" as const, boot_disk_bytes: 8 * GIB }, lost = cut.loseAnswer(nth, "before");
-        let machine = "";
-        const check = async (target: Target) => { machine = target.computer_id; };
-        try { await cut.provider.buildTemplate(other, newOp(), check); } catch (error) { faulty("unclear", "unreachable")(error); await cut.provider.buildTemplate(other, newOp(), check); }
-        if (!lost()) break;
-        assert.deepEqual(await cut.left(machine), nothing, `answer ${nth} lost`);
+      const bench = await open(), { provider } = bench, template = { toolset: { ...TOOLSET, digest: "sha256:" + randomBytes(32).toString("hex") }, image: IMAGE, size: "small" as const, boot_disk_bytes: 8 * GIB };
+      const prepare = async (target: Target) => { await runCommand(provider, target, ["ln", "-s", "/", "/from-template"], "/", "root"); };
+      let copies: Target[] = [];
+      const look = async (one: Target, other: Target) => {
+        copies = [one, other];
+        assert.notEqual(one.computer_id, other.computer_id);
+        for (const copy of copies) {
+          assert.deepEqual((await runCommand(provider, copy, ["test", "-e", "/from-template"])).end, { code: 0 }, "it isn't a copy of the template");
+          assert.deepEqual((await provider.observe(copy.computer_id))!.facts, { networks: 1, shares_network: false, may_reach: "nothing", workspace_attached: true, sized: true });
+        }
+        assert.equal(await provider.template(template.toolset), null, "it counts already");
+        // Long builds happen. What is being built is no stray.
+        bench.pass(20 * MINUTE);
+        await provider.sweep(() => null, 15 * MINUTE);
+        assert.equal((await provider.observe(one.computer_id))!.state, "running");
+        const meanwhile = machineSpec({ toolset: template.toolset });
+        await provider.ensure(meanwhile, newOp());
+        assert.deepEqual((await runCommand(provider, meanwhile, ["test", "-e", "/from-template"])).end, { code: 1 }, "a computer was made from what nobody compared yet");
+      };
+      await assert.rejects(provider.buildTemplate(template, newOp(), { prepare, compare: async (one, other) => { await look(one, other); throw new Error("both have the same key"); } }), /same key/);
+      assert.equal(await provider.template(template.toolset), null);
+      for (const copy of copies) assert.deepEqual(await bench.left(copy.computer_id), nothing);
+      await provider.buildTemplate(template, newOp(), { prepare, compare: look });
+      assert.equal((await provider.template(template.toolset))!.ready, true);
+      for (const copy of copies) assert.deepEqual(await bench.left(copy.computer_id), nothing);
+    },
+  },
+  {
+    name: "a lost answer while building a template leaves nothing half built",
+    async run(open) {
+      for (const when of ["before", "after"] as const) {
+        for (let nth = 1; ; nth++) {
+          const bench = await open(), template = { toolset: TOOLSET, image: IMAGE, size: "small" as const, boot_disk_bytes: 8 * GIB };
+          const lost = bench.loseAnswer(nth, when), machines = new Set<string>(), compared: string[] = [];
+          const trial = { prepare: async (target: Target) => { machines.add(target.computer_id); }, compare: async (one: Target, other: Target) => { machines.add(one.computer_id).add(other.computer_id); compared.push("yes"); } };
+          try { await bench.provider.buildTemplate(template, newOp(), trial); } catch (error) { faulty("unclear", "unreachable")(error); }
+          if (await bench.provider.template(TOOLSET)) {
+            // It counts, so nobody builds it again. Then a sweep has to find what is left, also in the same host.
+            bench.pass(20 * MINUTE);
+            await bench.provider.sweep(() => null, 15 * MINUTE);
+            for (const machine of machines) assert.deepEqual(await bench.left(machine), nothing, `answer ${nth} lost ${when} the change, and nobody asked again`);
+          }
+          const again = await bench.again();
+          await again.buildTemplate(template, newOp(), trial);
+          assert.ok(compared.length > 0);
+          assert.equal((await again.template(TOOLSET))!.ready, true);
+          bench.pass(20 * MINUTE);
+          await again.sweep(() => null, 15 * MINUTE);
+          for (const machine of machines) assert.deepEqual(await bench.left(machine), nothing, `answer ${nth} lost ${when} the change`);
+          if (!lost()) { assert.ok(nth > 3); break; }
+        }
       }
     },
   },

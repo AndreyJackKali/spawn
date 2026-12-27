@@ -9,6 +9,7 @@ import { VirtaxProvider, translated, type VirtaxClient } from "../src/providers/
 import { virtaxBench } from "../src/testing/virtax-bench.ts";
 import { FakeError, outcomeUnknown, type FakeVirtax } from "../src/testing/virtax-fake.ts";
 
+const TRIAL = { prepare: async () => {}, compare: async () => {} };
 type Make = (server: FakeVirtax, now: () => number) => ComputerProvider;
 async function runCase(one: Case, make?: Make): Promise<void> {
   const open: Bench[] = [];
@@ -51,7 +52,7 @@ test("the boot disk gets the size of its tool set, from the image and from a tem
   const boots = () => [...server.disks.values()].filter((disk) => !disk.frozen && disk.labels!["spawn.part"] === "boot").map((disk) => disk.size);
   await provider.ensure(spec, "op_1");
   assert.deepEqual(boots(), [8 * GIB]);
-  await provider.buildTemplate({ toolset: spec.toolset, image: spec.image, size: "small", boot_disk_bytes: 16 * GIB }, "op_t", async () => {});
+  await provider.buildTemplate({ toolset: spec.toolset, image: spec.image, size: "small", boot_disk_bytes: 16 * GIB }, "op_t", TRIAL);
   await provider.ensure(other, "op_2");
   assert.deepEqual(boots().sort(), [16 * GIB, 8 * GIB]);
 });
@@ -86,25 +87,42 @@ test("templates: a large computer grows out of a small one, and another version 
   const { server, provider } = virtaxBench(), spec = machineSpec({ size: "large" }), template = { toolset: spec.toolset, image: spec.image, size: "small" as const, boot_disk_bytes: 1 };
   let checked = 0;
   const check = async () => { checked++; };
-  await provider.buildTemplate(template, "op_t", check);
-  await provider.buildTemplate(template, "op_t", check);
+  await provider.buildTemplate(template, "op_t", { ...TRIAL, prepare: check });
+  await provider.buildTemplate(template, "op_t", { ...TRIAL, prepare: check });
   assert.equal(checked, 1, "it is there already");
   const made = await provider.ensure(spec, "op_1"), machine = [...server.machines.values()][0]!;
   assert.deepEqual([made.size, made.facts.sized, machine.cpus, machine.memory], ["large", true, 4, 4 * 1024 ** 3]);
   server.build = "0.1.24";
   assert.equal(await provider.template(spec.toolset), null);
   assert.deepEqual(await provider.version(), { version: "0.1.24", supported: false });
-  await provider.buildTemplate(template, "op_t2", check);
+  assert.equal(await provider.tidyTemplates([spec.toolset]), 0, "the old one stays until there is a new one");
+  await provider.buildTemplate(template, "op_t2", { ...TRIAL, prepare: check });
   assert.equal(checked, 2);
   const other = machineSpec({ size: "large" });
   assert.equal((await provider.ensure(other, "op_2")).state, "running");
+  assert.deepEqual([server.points.size, await provider.tidyTemplates([spec.toolset]), server.points.size], [2, 1, 1]);
+  assert.ok(await provider.template(spec.toolset));
+  assert.deepEqual([await provider.tidyTemplates([]), server.points.size], [1, 0]);
+  await provider.buildTemplate(template, "op_t3", { ...TRIAL, prepare: check });
   await provider.removeTemplate(spec.toolset, "op_r");
   assert.equal(server.points.size, 0);
 });
 
+test("a point that never gets ready leaves nothing behind", async () => {
+  const { server } = virtaxBench(), client = server.client() as any, provider = new VirtaxProvider(client, { waitMs: 50 }), spec = machineSpec(), { waitForReady } = client;
+  const template = { toolset: spec.toolset, image: spec.image, size: "small" as const, boot_disk_bytes: 1 };
+  for (const outcome of [async () => { throw new FakeError("conflict", "point-failed"); }, (_: unknown, { signal }: { signal: AbortSignal }) => new Promise((__, reject) => { signal.addEventListener("abort", () => reject(signal.reason)); })]) {
+    client.waitForReady = (thing: { id: string }, options: { signal: AbortSignal }) => (thing.id.startsWith("pnt") ? outcome(thing, options) : waitForReady(thing, options));
+    const keepAlive = setTimeout(() => {}, 1000);
+    await assert.rejects(provider.buildTemplate(template, "op_t", TRIAL), (error) => isFault(error, "refused", "unclear"));
+    clearTimeout(keepAlive);
+    assert.deepEqual([server.points.size, server.machines.size, server.disks.size, server.networks.size], [0, 0, 0, 0]);
+  }
+});
+
 test("a point that failed is never started from", async () => {
   const { server, provider } = virtaxBench(), spec = machineSpec();
-  await provider.buildTemplate({ toolset: spec.toolset, image: spec.image, size: "small", boot_disk_bytes: 1 }, "op_t", async () => {});
+  await provider.buildTemplate({ toolset: spec.toolset, image: spec.image, size: "small", boot_disk_bytes: 1 }, "op_t", TRIAL);
   for (const point of server.points.values()) point.failed = "its worker was lost";
   assert.equal(await provider.template(spec.toolset), null);
   assert.equal((await provider.ensure(spec, "op_1")).state, "running", "it is made from the image instead");
@@ -226,13 +244,26 @@ test("another computer's workspace doesn't pass for its own", async () => {
   assert.deepEqual([(await provider.observe(spec.computer_id))!.facts.workspace_attached, (await provider.observe(other.computer_id))!.facts.workspace_attached], [false, true]);
 });
 
+test("a point that nobody compared goes with a sweep, when nobody builds it again", async () => {
+  const { server, provider, pass } = virtaxBench(), spec = machineSpec(), template = { toolset: spec.toolset, image: spec.image, size: "small" as const, boot_disk_bytes: 1 };
+  // The host dies in the middle: nothing it asks for from then on reaches virtax.
+  const compare = async () => { server.between = () => { throw outcomeUnknown(); }; throw outcomeUnknown(); };
+  await assert.rejects(provider.buildTemplate(template, "op_t", { prepare: async () => {}, compare }));
+  server.between = () => {};
+  assert.equal(server.points.size, 1);
+  assert.equal(await provider.sweep(() => null, 15 * 60_000), 0, "it is too new");
+  pass(20 * 60_000);
+  await provider.sweep(() => null, 15 * 60_000);
+  assert.deepEqual([server.points.size, server.machines.size, server.disks.size, server.networks.size], [0, 0, 0, 0]);
+});
+
 test("a point whose answer was lost doesn't stay for ever", async () => {
   const { server, provider } = virtaxBench(), spec = machineSpec(), template = { toolset: spec.toolset, image: spec.image, size: "small" as const, boot_disk_bytes: 1 };
   let lost = false;
   server.between = (call, when) => { if (call === "machine.capture" && when === "after" && !lost) { lost = true; throw outcomeUnknown(); } };
-  await assert.rejects(provider.buildTemplate(template, "op_t", async () => {}), (error) => isFault(error, "unclear"));
+  await assert.rejects(provider.buildTemplate(template, "op_t", { prepare: async () => {}, compare: async () => {} }), (error) => isFault(error, "unclear"));
   assert.deepEqual([lost, server.points.size, server.disks.size], [true, 0, 0]);
-  await provider.buildTemplate(template, "op_t", async () => {});
+  await provider.buildTemplate(template, "op_t", { prepare: async () => {}, compare: async () => {} });
   assert.equal(server.points.size, 1);
 });
 

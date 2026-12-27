@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { ProviderError, type CommandEnd, type CommandSpec, type CommandStream, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFiles, type Target, type TemplateSpec, type TemplateView } from "../provider.ts";
+import { ProviderError, type CommandEnd, type CommandSpec, type CommandStream, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFiles, type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines } from "../provider.ts";
 import { COMPUTER_SIZES, type ToolsetPin } from "../contract.ts";
 import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
 import { bytesIn, entryAt, listAt, mounted, realpathAt, removeAt } from "../testing/tiny-files.ts";
@@ -16,6 +16,8 @@ export class MemoryServer {
   disks = new Map<string, MemoryDisk>();
   networks = new Map<string, Labelled>();
   templates = new Map<string, Labelled & { view: TemplateView; files: TinyFiles }>();
+  /** Built, and not compared yet. */
+  candidates = new Map<string, TinyFiles>();
   version = "1.0.0";
   now: () => number;
   /** Called for each change, by name. It can throw before or after the change is made. */
@@ -63,6 +65,7 @@ export class MemoryProvider implements ComputerProvider {
   readonly can = { sleep_keeps_memory: true, sleeps_by_itself: false, start_from_running: true, names_the_caller: false };
   protected server: MemoryServer;
   private turns = new Turns();
+  private building = new Set<string>();
   constructor(server: MemoryServer) { this.server = server; }
 
   /** One change on the server, which can be cut off before or after it happened. */
@@ -133,7 +136,7 @@ export class MemoryProvider implements ComputerProvider {
     let boot = this.mine(server.disks, label, (disk) => disk.kind === "boot");
     if (!boot) {
       boot = server.id("dsk");
-      const files = new Map(server.templates.get(spec.toolset.digest)?.files ?? new Map([["/etc/toolset", { type: "file" as const, bytes: Buffer.from(spec.toolset.id), modified_ms: server.now() }]]));
+      const files = new Map((server.candidates.get(spec.computer_id) ?? server.templates.get(spec.toolset.digest)?.files) ?? new Map([["/etc/toolset", { type: "file" as const, bytes: Buffer.from(spec.toolset.id), modified_ms: server.now() }]]));
       await this.change("disk.create", () => server.disks.set(boot!, { label, made_ms: server.now(), kind: "boot", files, bytes: spec.boot_disk_bytes }));
     }
     const id = server.id("mch");
@@ -281,18 +284,26 @@ export class MemoryProvider implements ComputerProvider {
     },
   };
 
-  async buildTemplate(spec: TemplateSpec, op: string, check: (target: Target) => Promise<void>): Promise<TemplateView> {
-    const ready = await this.template(spec.toolset), target = { computer_id: `cmp_template${spec.toolset.digest.slice(7, 31)}`, generation: 1 };
-    // An answer can have been lost after the template was kept and before its machine was gone.
-    if (ready) { await this.remove(target, op); return ready; }
+  async buildTemplate(spec: TemplateSpec, op: string, trial: TemplateTrial): Promise<TemplateView> {
+    const ready = await this.template(spec.toolset);
+    const { server } = this, [target, ...twins] = templateMachines(spec.toolset);
+    // An answer can have been lost after the template was kept and before its machines were gone.
+    if (ready) { for (const one of [target, ...twins]) await this.remove(one, op); return ready; }
+    const machine = (one: Target): MachineSpec => ({ ...one, toolset: spec.toolset, image: spec.image, size: spec.size, boot_disk_bytes: spec.boot_disk_bytes, workspace_bytes: 1024 ** 3, workspace: "empty" });
+    for (const one of [target, ...twins]) { this.building.add(one.computer_id); await this.remove(one, op); }
     try {
-      await this.ensure({ ...target, toolset: spec.toolset, image: spec.image, size: spec.size, boot_disk_bytes: spec.boot_disk_bytes, workspace_bytes: 1024 ** 3, workspace: "empty" }, op);
-      await check(target);
-      const machine = this.at(target), view = { toolset: spec.toolset, ready: true, provider_version: this.server.version };
-      await this.change("template.keep", () => this.server.templates.set(spec.toolset.digest, { label: machine.label, made_ms: this.server.now(), view, files: new Map(this.server.disks.get(machine.boot_disk)!.files) }));
+      await this.ensure(machine(target), op);
+      await trial.prepare(target);
+      const files = new Map(server.disks.get(this.at(target).boot_disk)!.files);
+      for (const twin of twins) { server.candidates.set(twin.computer_id, files); await this.ensure(machine(twin), op); }
+      await trial.compare(twins[0]!, twins[1]!);
+      const view = { toolset: spec.toolset, ready: true, provider_version: server.version };
+      await this.change("template.keep", () => server.templates.set(spec.toolset.digest, { label: null, made_ms: server.now(), view, files }));
       return view;
     } finally {
-      await this.remove(target, op);
+      for (const one of [target, ...twins]) server.candidates.delete(one.computer_id);
+      // Whatever doesn't go now is a stray from here on, and a sweep takes it.
+      try { for (const one of [target, ...twins]) await this.remove(one, op); } finally { for (const one of [target, ...twins]) this.building.delete(one.computer_id); }
     }
   }
   async template(toolset: ToolsetPin): Promise<TemplateView | null> {
@@ -302,11 +313,17 @@ export class MemoryProvider implements ComputerProvider {
   async removeTemplate(toolset: ToolsetPin, _op: string): Promise<void> {
     await this.change("template.remove", () => this.server.templates.delete(toolset.digest));
   }
+  async tidyTemplates(keep: readonly ToolsetPin[]): Promise<number> {
+    const old = [...this.server.templates.keys()].filter((digest) => !keep.some((toolset) => toolset.digest === digest));
+    for (const digest of old) await this.change("template.remove", () => this.server.templates.delete(digest));
+    return old.length;
+  }
 
   async list(): Promise<MachineView[]> {
     return [...this.server.machines.values()].map((machine) => this.view(machine));
   }
-  async sweep(keep: SweepRule, olderThanMs: number): Promise<number> {
+  async sweep(rule: SweepRule, olderThanMs: number): Promise<number> {
+    const keep: SweepRule = (computer) => (this.building.has(computer) ? "all" : rule(computer));
     const { server } = this, before = server.now() - olderThanMs, things: Thing[] = [];
     const add = (id: string, kind: Thing["kind"], thing: Labelled, more: Partial<Thing> = {}) => { if (thing.label) things.push({ id, kind, computer_id: thing.label.computer_id, generation: thing.label.generation, made_ms: thing.made_ms, ...more }); };
     for (const [id, machine] of server.machines) add(id, "machine", machine, { uses: [machine.boot_disk, machine.network, ...(machine.workspace ? [machine.workspace] : [])] });

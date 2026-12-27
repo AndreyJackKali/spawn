@@ -7,6 +7,7 @@ import { ComputerHost } from "../host.ts";
 import { Journal } from "../journal.ts";
 import type { HostPorts } from "../ports.ts";
 import type { ComputerProvider, Target } from "../provider.ts";
+import type { Toolset } from "../toolsets.ts";
 import { MemoryProvider, MemoryServer } from "../providers/memory.ts";
 
 export const TOOLSET = { id: "base", version: 1, digest: "sha256:" + "1".repeat(64) };
@@ -30,10 +31,11 @@ export class PortsBench implements HostPorts {
     },
     close: async (target: Target) => { this.step(); this.said.push("close"); this.open.delete(target.computer_id); this.step(); },
   };
-  agent = { renew: async (target: Target) => { this.step(); this.said.push(this.open.has(target.computer_id) ? "renew while open" : "renew"); const answer = this.agentAnswers.shift() ?? true; this.step(); return answer; } };
+  agent = { install: async (_target: Target) => {}, renew: async (target: Target) => { this.step(); this.said.push(this.open.has(target.computer_id) ? "renew while open" : "renew"); const answer = this.agentAnswers.shift() ?? true; this.step(); return answer; } };
   restore = { restore: async (target: Target, copy: { id: string }) => { this.step(); this.said.push(`restore ${copy.id.slice(0, 7)}`); await this.fill?.(target); this.step(); } };
   fill: ((target: Target) => Promise<void>) | null = null;
   toolsets = {
+    current: (): Toolset[] => [],
     find: (digest: string) => digest === TOOLSET.digest || digest === RETIRED.digest
       ? { image: `registry.example/toolset@${digest}`, boot_disk_bytes: 8 * 1024 ** 3, retired: digest === RETIRED.digest } : null,
   };

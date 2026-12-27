@@ -64,10 +64,13 @@ const BROKEN: Record<string, (server: MemoryServer) => ComputerProvider> = {
       return super.ensure(spec, op);
     }
   })(server),
+  "never compares two copies of a template": (server) => new (class extends MemoryProvider {
+    override async buildTemplate(...[spec, op, trial]: Parameters<MemoryProvider["buildTemplate"]>) { return super.buildTemplate(spec, op, { prepare: (target) => trial.prepare(target), compare: async () => {} }); }
+  })(server),
   "keeps a template that failed its check": (server) => new (class extends MemoryProvider {
-    override async buildTemplate(...[spec, op, check]: Parameters<MemoryProvider["buildTemplate"]>) {
+    override async buildTemplate(...[spec, op, trial]: Parameters<MemoryProvider["buildTemplate"]>) {
       let failed: unknown;
-      const view = await super.buildTemplate(spec, op, async (target) => { try { await check(target); } catch (error) { failed = error; } });
+      const view = await super.buildTemplate(spec, op, { prepare: async (target) => { try { await trial.prepare(target); } catch (error) { failed = error; } }, compare: (one, other) => trial.compare(one, other) });
       if (failed) throw failed;
       return view;
     }
@@ -79,6 +82,6 @@ for (const [fault, make] of Object.entries(BROKEN)) {
     const failed: string[] = [];
     for (const one of CONFORMANCE) { try { await runCase(one, make); } catch { failed.push(one.name); } }
     assert.ok(failed.length > 0, "every case passed");
-    assert.ok(failed.length <= 6, `it is broken in more ways than one: ${failed.join("; ")}`);
+    assert.ok(failed.length <= 7, `it is broken in more ways than one: ${failed.join("; ")}`);
   });
 }

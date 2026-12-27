@@ -126,7 +126,7 @@ export async function wireBench(): Promise<Bench> {
     "machine.stop": ([machine]) => guests.end(machine), "machine.remove": ([machine]) => guests.end(machine),
     "machine.hibernate": ([machine]) => guests.pause(machine), "machine.wake": ([machine]) => guests.resume(machine),
   };
-  const CHANGES = /^(network\.(create|remove)|disk\.(create|copy|fromImage|grow|update|remove)|machine\.(create|remove|start|stop|hibernate|wake|capture|addDevice|resize|spawn)|machine\.fs\.(write|mkdir|remove)|point\.remove)$/;
+  const CHANGES = /^(network\.(create|remove)|disk\.(create|copy|fromImage|grow|update|remove)|machine\.(create|remove|start|stop|hibernate|wake|capture|addDevice|resize|spawn)|machine\.fs\.(write|mkdir|remove)|point\.(update|remove))$/;
   const PLACES = new Set(["machine.create", "machine.start", "machine.wake"]);
   const wrap = (thing: any, name: string): any => new Proxy(thing, {
     get(_, key) {
