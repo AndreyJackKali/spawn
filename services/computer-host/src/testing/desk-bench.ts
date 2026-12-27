@@ -13,8 +13,9 @@ import { Commands } from "../commands.ts";
 import { COMPUTER_SCHEMA, readActivity, type CopyPlace } from "../contract.ts";
 import { Copies } from "../copies.ts";
 import { Files } from "../files.ts";
+import { Measures } from "../measures.ts";
 import { Packs } from "../packs.ts";
-import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, packRoutes, serveHost } from "../server.ts";
+import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, measureRoutes, packRoutes, serveHost } from "../server.ts";
 import type { Transfer } from "../transfer.ts";
 import { HostBench, TOOLSET } from "./host-bench.ts";
 
@@ -24,6 +25,7 @@ export class DeskBench {
   commands!: Commands;
   files!: Files;
   packs!: Packs;
+  measures: Measures;
   publisher!: RoomComputerPublisher;
   /** The object store, by address. */
   kept = new Map<string, Buffer>();
@@ -53,6 +55,8 @@ export class DeskBench {
       // The real ones, which put real files into the machine.
       if (copies) self.ports.copies = new Copies(host.provider, transfer, { folder: join(self.dir, "copies") });
     });
+    this.measures = new Measures(() => this.bench.ms);
+    this.bench.onLog = (event, about) => this.measures.note(event, about);
     const sql = { exec: <Row>(query: string, ...values: unknown[]) => {
       if (/^\s*(CREATE|DROP)/.test(query)) { this.db.exec(query); return [] as Row[]; }
       return this.db.prepare(query).all(...(values as SQLInputValue[])) as Row[];
@@ -67,15 +71,15 @@ export class DeskBench {
     this.store = new RoomComputerStore({ sql, atomic, now, random } as ConstructorParameters<typeof RoomComputerStore>[0]);
     this.sql = sql; this.atomic = atomic;
   }
-  private atomic: <T>(act: () => T) => T;
-  private sql: ConstructorParameters<typeof RoomComputerDesk>[0]["sql"];
+  readonly atomic: <T>(act: () => T) => T;
+  readonly sql: ConstructorParameters<typeof RoomComputerDesk>[0]["sql"];
 
   async open(): Promise<this> {
     const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as webcrypto.CryptoKeyPair;
     const raw = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url");
     const agent = { activity: async (target: { computer_id: string; generation: number }, at: Date) => readActivity({ schema: COMPUTER_SCHEMA, ...target, at: at.toISOString(), load_percent: 1, memory_bytes: 2 * 1024 ** 3, memory_used_bytes: 1024 ** 3, workspace_bytes: 10 * 1024 ** 3, workspace_used_bytes: 1024 ** 2, boot_disk_bytes: 8 * 1024 ** 3, boot_disk_used_bytes: 1024 ** 3, programs: [], programs_running: 0 }) };
     const { host } = this.bench;
-    this.http = serveHost(host, { keys: await readSigningKeys({ "spawn-1": raw }), routes: [...computerRoutes(host), ...commandRoutes(this.commands), ...fileRoutes(this.files), ...packRoutes(this.packs), ...activityRoutes(host, agent as never)] });
+    this.http = serveHost(host, { keys: await readSigningKeys({ "spawn-1": raw }), routes: [...computerRoutes(host), ...measureRoutes(host, this.measures), ...commandRoutes(this.commands), ...fileRoutes(this.files), ...packRoutes(this.packs), ...activityRoutes(host, agent as never)] });
     await new Promise<void>((resolve) => this.http.listen(0, "127.0.0.1", resolve));
     const { port } = this.http.address() as AddressInfo;
     const connection: HostConnection = {

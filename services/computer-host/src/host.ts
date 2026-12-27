@@ -1,6 +1,6 @@
 import {
   COMPUTER_LIMITS, COMPUTER_SCHEMA, ComputerRefusal, faultProblem, readHealth, readLeaseAnswers, readReport,
-  type ComputerFaultCode, type ComputerLeases, type ComputerOperation, type ComputerProblem, type ComputerReport, type CopyPlace, type DesiredComputer, type HostHealth, type LeaseAnswers, type OperationState, type SaveInput, type SeenState,
+  type ComputerFaultCode, type ComputerLeases, type ComputerOperation, type ComputerProblem, type ComputerReport, type CopyPlace, type DesiredComputer, type ComputerWork, type HostHealth, type LeaseAnswers, type OperationState, type SaveInput, type SeenState,
 } from "./contract.ts";
 import type { Opening } from "../../computer-gateway/src/book.ts";
 import type { ComputerEntry, Journal, OperationEntry } from "./journal.ts";
@@ -349,6 +349,7 @@ export class ComputerHost {
     if (!operation || operation.due_ms > this.now()) return;
     operation.state = "running";
     operation.attempts += 1;
+    operation.note["what"] ??= whatOf(operation, this.journal.computer(computer)!);
     this.journal.putOperation(operation);
     const limit = new AbortController();
     this.limits.set(operation.op_id, limit);
@@ -387,6 +388,7 @@ export class ComputerHost {
 
   private failed(operation: OperationEntry, error: unknown): void {
     const late = this.now() >= operation.made_ms + COMPUTER_LIMITS.saveSeconds * 1000;
+    if (isFault(error, "lost", "unclear", "unreachable")) this.log("answer_unclear", { computer: operation.computer_id, what: String(operation.note["what"]), fault: error.fault });
     if (error instanceof Placeless && !late) {
       // Nothing was tried, so it doesn't count as a try.
       operation.attempts -= 1; operation.note["placeless"] = true; operation.due_ms = this.now() + RETRY_MS[2]!;
@@ -424,7 +426,7 @@ export class ComputerHost {
       else this.set(operation.computer_id, problem ? {} : { problem: null });
     });
     this.places.delete(operation.op_id);
-    if (problem) this.log("operation_ended", { computer: operation.computer_id, kind: operation.kind, state, code: problem.code });
+    this.log("operation_ended", { computer: operation.computer_id, what: String(operation.note["what"]), state, code: problem?.code ?? null, tries: operation.attempts, ms: this.now() - operation.made_ms });
   }
 
   set(computer: string, change: Partial<ComputerEntry>): ComputerEntry {
@@ -721,6 +723,15 @@ const seenOf = (view: MachineView): SeenState => (view.state === "running" ? "aw
 const mayWrite = (entry: ComputerEntry) => entry.ran_boot != null && entry.held_ms === null && entry.seen !== "asleep";
 /** When its files changed last, as far as anybody can tell from outside. */
 const changedAt = (entry: ComputerEntry, now: number): number | null => (mayWrite(entry) ? Math.max(now, entry.changed_ms ?? 0, entry.saved_copy ? Date.parse(entry.saved_copy.taken_at) + 1 : 0) : entry.changed_ms);
+/** What an operation is, in a word, for whoever wants to know how long such a thing takes. */
+function whatOf(operation: OperationEntry, entry: ComputerEntry): ComputerWork {
+  if (operation.kind !== "ensure") return "save";
+  const { wanted, workspace, cloned_from, restart } = operation.input as DesiredComputer;
+  if (wanted !== "awake") return ({ asleep: "sleep", off: "stop", stored: "store", removed: "remove" } as const)[wanted];
+  if (!entry.made) return workspace.from === "saved" || cloned_from !== null ? "make_with_files" : "make";
+  if (restart) return "restart";
+  return entry.seen === "asleep" ? "wake" : entry.seen === "awake" ? "new_rules" : "start";
+}
 /** Whether everything of it was taken off this server on purpose. */
 const putAway = (entry: ComputerEntry) => entry.seen === "removed" || entry.seen === "stored" || (entry.seen === "none" && entry.desired?.wanted === "stored");
 /** Whether the provider really has what was asked for. */

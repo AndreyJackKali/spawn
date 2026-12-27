@@ -53,6 +53,10 @@ export interface ComputerLoad {
   stay_awake_until_ms: number | null;
   /** Files changed that no saved copy has. */
   unsaved: boolean;
+  /** When the last saved copy was taken. */
+  saved_ms: number | null;
+  /** Something is on its way to it. */
+  busy: boolean;
   /** An earlier plan told it to give way. It stays the one until nobody needs its place. */
   giving_way: boolean;
 }
@@ -77,6 +81,8 @@ export interface Plan {
   /** They finish the commands that run, take no new ones, and then go to sleep, because others waited long enough. */
   give_way: string[];
   store: { computer_id: string; why: "unused" | "space" }[];
+  /** Awake for long with changes that no saved copy has. They stay awake. */
+  save: string[];
   /** For a person. */
   alerts: { server: string; why: "pool" | "silent" }[];
 }
@@ -100,7 +106,7 @@ interface Room { server: ServerLoad; memory: number; pool: number; /** What is o
 
 export function plan(now: number, computers: readonly ComputerLoad[], servers: readonly ServerLoad[], given: { rules?: Schedule; awakePerOwner?: (owner: string) => number } = {}): Plan {
   const rules = given.rules ?? SCHEDULE, limit = given.awakePerOwner ?? (() => COMPUTER_LIMITS.awakePerOwner);
-  const out: Plan = { wake: [], place: [], wait: [], sleep: [], give_way: [], store: [], alerts: [] };
+  const out: Plan = { wake: [], place: [], wait: [], sleep: [], give_way: [], store: [], save: [], alerts: [] };
   const sleeping = new Set<string>(), rooms = new Map<string, Room>(), awake = new Map<string, number>(), here = new Map<string, ComputerLoad[]>();
 
   /* what every server has */
@@ -199,6 +205,12 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
   }
   out.give_way = [...giveWay];
 
+  /* so that a lost server costs no more than this */
+  for (const one of computers) {
+    if (one.seen !== "awake" || one.wanted !== "awake" || one.busy || !one.unsaved || sleeping.has(one.computer_id) || !rooms.get(one.server ?? "")?.server.answers) continue;
+    if (now - Math.max(one.saved_ms ?? 0, one.seen_ms) >= COMPUTER_LIMITS.saveEverySeconds * 1000) out.save.push(one.computer_id);
+  }
+
   /* what nobody used for long, and what takes space */
   const storable = (one: ComputerLoad) => one.server !== null && (one.seen === "asleep" || one.seen === "off") && !one.holds_memory && one.waits_ms === null && !one.unsaved && one.wanted !== "stored" && one.wanted !== "removed";
   for (const [name, all] of here) {
@@ -212,6 +224,20 @@ export function plan(now: number, computers: readonly ComputerLoad[], servers: r
     }
   }
   return out;
+}
+
+const SAVE_AGAIN_MS = 10 * 60_000;
+const WEEK_MS = 7 * 86_400_000;
+/** Which saved copies of one computer nobody needs any more: all but the last three, and the newest of each of the
+ * last four weeks. `named` are those that the records still point at (`RoomComputerStore.copiesInUse`). A copy of
+ * the last day always stays, because the records may not have heard of it yet. */
+export function copiesToDrop(copies: readonly { id: string; taken_ms: number }[], named: ReadonlySet<string>, now: number): string[] {
+  const sorted = [...copies].sort((a, b) => b.taken_ms - a.taken_ms || (a.id < b.id ? -1 : 1)), keep = new Set(sorted.slice(0, 3).map((copy) => copy.id));
+  for (let week = 0; week < 4; week++) {
+    const newest = sorted.find((copy) => copy.taken_ms <= now - week * WEEK_MS && copy.taken_ms > now - (week + 1) * WEEK_MS);
+    if (newest) keep.add(newest.id);
+  }
+  return sorted.filter((copy) => !keep.has(copy.id) && !named.has(copy.id) && now - copy.taken_ms > 86_400_000).map((copy) => copy.id);
 }
 
 /** One round: a plan from the records as they are, written down in them, and the operations to send.
@@ -228,6 +254,8 @@ export function schedule(store: RoomComputerStore, now: number, servers: readonl
   store.giveWay(new Set(made.give_way));
   for (const { computer_id: id, why } of made.sleep) ask(id, { act: "rest", for_others: why !== "idle" });
   for (const { computer_id: id } of made.store) ask(id, { act: "store" });
+  // The same key for a while, so that a copy that can't be taken isn't asked for again every few seconds.
+  for (const id of made.save) attempt(() => store.ask(rooms.get(id)!, `schedule:save:${Math.floor(now / SAVE_AGAIN_MS)}`, { act: "save" }, store.get(rooms.get(id)!)!.lease_generation));
   for (const { computer_id: id, server } of made.place) attempt(() => store.place(rooms.get(id)!, server));
   for (const { computer_id: id } of made.wait) attempt(() => store.wait(rooms.get(id)!));
   const letIn = new Set(made.wake);

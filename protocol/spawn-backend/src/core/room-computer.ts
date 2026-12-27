@@ -772,6 +772,26 @@ export function readHealth(value: unknown): HostHealth {
   return read;
 }
 
+/** What a host does to a computer. Each of these is timed from the moment that SPAWN asked. */
+export const COMPUTER_WORK = ["make", "make_with_files", "wake", "start", "restart", "new_rules", "sleep", "stop", "save", "store", "remove"] as const;
+export type ComputerWork = (typeof COMPUTER_WORK)[number];
+const short = text(/^[A-Za-z][A-Za-z0-9_]{0,59}$/);
+const measures = objectOf({
+  schema: exactly(COMPUTER_SCHEMA), server: serverId, at: time,
+  /** Everything that is counted here is counted from this moment on, when the host started. */
+  since: time,
+  computers: listOf(objectOf({ seen: oneOf(SEEN_STATES), count: whole(1, 1_000_000) }), SEEN_STATES.length),
+  /** Of the last thousand of each that ended well: the median, and what one in a hundred took longer than. */
+  times: listOf(objectOf({ what: oneOf(COMPUTER_WORK), done: counter, not_done: counter, median_ms: orNull(counter), slowest_ms: orNull(counter) }), COMPUTER_WORK.length),
+  /** How often something happened that shouldn't happen often, by its name in the host's log. */
+  events: listOf(objectOf({ name: short, count: counter, last_at: time }), 100),
+  /** Null when it doesn't answer. */
+  gateway: orNull(objectOf({ open: counter, leased: counter, running_out: counter, connections: counter, refused: listOf(objectOf({ code: short, count: counter }), 50) })),
+});
+/** Numbers and names from fixed lists. No room, command, file, site or key is ever in it. */
+export type HostMeasures = ReturnType<typeof measures>;
+export const readMeasures = (value: unknown): HostMeasures => measures(value, "measures");
+
 /* ----------------------------------------------------------------- names -- */
 
 /** The same key from the same agent in the same room is always the same

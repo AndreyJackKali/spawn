@@ -1,5 +1,5 @@
 import type { Opening } from "../../computer-gateway/src/book.ts";
-import type { ComputerLeases, ComputerRules, CopyPlace, LeaseAnswers, SavedCopyPin } from "./contract.ts";
+import type { ComputerLeases, ComputerRules, CopyPlace, LeaseAnswers, SavedCopyPin, HostMeasures } from "./contract.ts";
 import { ProviderError, type Target } from "./provider.ts";
 import type { Toolset } from "./toolsets.ts";
 
@@ -17,6 +17,8 @@ export interface GatewayPort {
   sync(say: () => { openings: Opening[]; leave: string[] }): Promise<{ closed: number }>;
   /** Passes on what SPAWN allows for the next minutes, keys included. */
   lease(leases: ComputerLeases): Promise<LeaseAnswers["answers"]>;
+  /** How many are open, have a lease, and lose it within a minute, and what was refused since it started. */
+  state(): Promise<NonNullable<HostMeasures["gateway"]>>;
 }
 
 /** What gives a computer an identity of its own. */
