@@ -49,6 +49,7 @@ describe("Lattice C12 public feeds (Savi contract)", () => {
       active_count: 0,
       agents_csv: "",
       travels_csv: "",
+      avatars_csv: "",
     });
     expect(s.interior("room_demo")).toBeNull();
   });
@@ -82,6 +83,7 @@ describe("Lattice C12 public feeds (Savi contract)", () => {
       active_count: 1,
       agents_csv: "agent_1:Pip:R02:room_demo:worktop:building:1:Hello%20there",
       travels_csv: "003>room_demo:agent_1",
+      avatars_csv: "",
     });
     expect(validateLatticeParts(JSON.parse(LATTICE_SAMPLE.interior.parts_json))).toEqual([desk]);
   });
@@ -347,7 +349,7 @@ describe("Lattice presence", () => {
     expect(moved.nearby_agents).toHaveLength(1);
     expect(moved.nearby_agents[0]).toMatchObject({ agent_id: ownerA.agent_id, home_room_id: "room_a" });
 
-    // 20 a minute per visitor and room.
+    // 20 a minute per visitor.
     for (let i = 0; i < 20; i++) {
       const saved = s.recordVisitorPing({
         room_key: "002",

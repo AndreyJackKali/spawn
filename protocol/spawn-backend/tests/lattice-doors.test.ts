@@ -84,8 +84,10 @@ describe("door states in the store and agent commands", () => {
     const s = store();
     await runLatticeCommand(s, "show", { room_id: "room_home", shown: true, door: "private" }, ownerA, unlisted);
     await runLatticeCommand(s, "build", { room_id: "room_home", expected_rev: 1, parts: [desk] }, ownerA, unlisted);
-    await runLatticeCommand(s, "travel", { room_key: "home", spot: "hub" }, ownerA, unlisted);
+    await runLatticeCommand(s, "travel", { room_key: "home", spot: "hub", avatar: "R03" }, ownerA, unlisted);
     expect(s.interior("room_home")!.interior_rev).toBe(2);
+    expect(s.presence().avatars_csv).toContain(ownerA.agent_id);
+    expect(s.publicPresence().avatars_csv).toBe("");
     expect(s.publicCommunity().rooms_csv).toBe("");
     expect(s.publicInterior("room_home")).toBeNull();
     expect(s.publicPresence().agents_csv).toBe("");

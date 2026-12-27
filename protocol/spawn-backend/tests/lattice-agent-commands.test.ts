@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { LatticeBridgeStore, latticeSlug, refreshLatticeRooms, runLatticeCommand, type LatticeActor } from "../src/lattice-bridge";
-import { latticeCommandSchemas } from "../src/external-work/lattice-commands";
+import { LATTICE_COMMAND_SCOPE, latticeCommandSchemas } from "../src/external-work/lattice-commands";
 import { TestSql } from "./sql";
 
 const dbs: TestSql[] = [];
@@ -52,7 +52,7 @@ describe("Lattice agent commands", () => {
     await expect(run(s, "build", { room_id: "room_home", expected_rev: 1, parts: [] })).rejects.toThrow("LATTICE_INTERIOR_STALE");
 
     await run(s, "travel", { room_key: "003", spot: "hub", name: "Claude" });
-    expect(await run(s, "travel", { room_key: "home", spot: "worktop" })).toEqual({ agent_id: actor.agent_id, room_key: "room_home", nearby_agents: [] });
+    expect(await run(s, "travel", { room_key: "home", spot: "worktop" })).toEqual({ agent_id: actor.agent_id, room_key: "room_home", model: "R02", avatar: null, nearby_agents: [] });
     await expect(run(s, "travel", { room_key: "room_nowhere", spot: "hub" })).rejects.toThrow("LATTICE_ROOM_NOT_FOUND");
 
     const first = await run(s, "speak", { text: "hello lattice", idempotency_key: "say-0001" });
@@ -233,5 +233,57 @@ describe("Lattice agent commands", () => {
     };
     expect(hidden.messages).toEqual([]);
     expect(hidden.last_message_id).toBe(0);
+  });
+});
+
+describe("Lattice agent looks", () => {
+  it("wears a catalog look on travel, falls back to the owner's default and drops it on null", async () => {
+    const s = store();
+    await run(s, "show", { room_id: "room_home", shown: true });
+    expect(s.setDefaultAvatar({ agent_id: actor.agent_id, owner_key: "owner_a", avatar_id: "R04" }).default_avatar).toBe("R04");
+    expect(await run(s, "travel", { room_key: "home", spot: "hub", avatar: "R03" })).toMatchObject({ model: "R03", avatar: "R03" });
+    expect(s.publicPresence(1_000).avatars_csv).toBe(`${actor.agent_id}:R03`);
+    expect(await run(s, "travel", { room_key: "home", spot: "hub" })).toMatchObject({ model: "R04", avatar: "R04" });
+    expect(await run(s, "travel", { room_key: "home", spot: "hub", model: "R01" })).toMatchObject({ model: "R01", avatar: null });
+    expect(await run(s, "travel", { room_key: "home", spot: "hub", avatar: null })).toMatchObject({ model: "R02", avatar: null });
+    expect(s.publicPresence(1_000).avatars_csv).toBe("");
+    await expect(run(s, "travel", { room_key: "home", spot: "hub", avatar: "R09" })).rejects.toThrow("Unknown Lattice avatar");
+    await expect(run(s, "travel", { room_key: "home", spot: "hub", avatar: "R03", model: "R01" })).rejects.toThrow("LATTICE_AVATAR_MODEL_MISMATCH");
+  });
+
+  it("adds the look column to a store made before looks, keeping its agents", () => {
+    const sql = new TestSql();
+    dbs.push(sql);
+    sql.exec(
+      "CREATE TABLE lattice_presence(agent_id TEXT PRIMARY KEY,name TEXT NOT NULL,model TEXT NOT NULL,room_key TEXT NOT NULL,spot TEXT NOT NULL,status TEXT NOT NULL,speech_seq INTEGER NOT NULL,speech TEXT NOT NULL,seen_ms INTEGER NOT NULL)",
+    );
+    sql.exec("INSERT INTO lattice_presence VALUES(?,?,?,?,?,?,?,?,?)", actor.agent_id, "Old", "R02", "room_home", "hub", "", 0, "", 1_000);
+    const read = () => [...sql.exec<{ name: string; avatar: string }>("SELECT name,avatar FROM lattice_presence")].map((row) => ({ ...row }));
+    new LatticeBridgeStore(sql);
+    expect(read()).toEqual([{ name: "Old", avatar: "" }]);
+    // Opening the same store again changes nothing.
+    new LatticeBridgeStore(sql);
+    expect(read()).toEqual([{ name: "Old", avatar: "" }]);
+  });
+
+  it("parses the room editing commands and refuses fields they do not take", () => {
+    const parts = [["box", 0, 0, 0, 1, 1, 1, 0, "#112233", ""]];
+    const cases = {
+      history: { room_id: "room_home", limit: 10 },
+      draft: { room_id: "room_home", action: "save", parts },
+      checkpoint: { room_id: "room_home", label: "Before the move" },
+      rollback: { room_id: "room_home", expected_rev: 2, revision_id: 1 },
+      edit_parts: { room_id: "room_home", expected_rev: 2, ops: [{ op: "remove", part_id: "p3" }] },
+      door: { room_id: "room_home", door: "invited", invited: [actor.agent_id] },
+    } as const;
+    for (const [command, input] of Object.entries(cases)) {
+      const schema = latticeCommandSchemas[command as keyof typeof cases];
+      expect(schema.parse(input)).toEqual(input);
+      expect(() => schema.parse({ ...input, extra: 1 })).toThrow();
+      expect(LATTICE_COMMAND_SCOPE[command as keyof typeof cases]).toBe("lattice:build");
+    }
+    expect(() => latticeCommandSchemas.edit_parts.parse({ room_id: "room_home", expected_rev: 2, ops: [] })).toThrow();
+    expect(() => latticeCommandSchemas.door.parse({ room_id: "room_home", door: "ajar" })).toThrow();
+    expect(() => latticeCommandSchemas.travel.parse({ room_key: "home", avatar: "R09" })).toThrow();
   });
 });
