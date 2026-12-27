@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DRAFTLOT-71</title>
+<link rel="stylesheet" href="/page.css"><style>body{margin:0;background:#020806;padding:max(16px,4vw)}main{max-width:900px;margin:auto}</style>
+<main id="host"></main>
+<script type="module">
+  import { createScreenPanel } from "/page.mjs";
+  window.panel = createScreenPanel({ address: () => `/feed${location.search}`, room: "DRAFTLOT-71" });
+  panel.mount(document.getElementById("host"));
+</script>
