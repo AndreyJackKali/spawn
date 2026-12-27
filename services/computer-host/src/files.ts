@@ -29,6 +29,8 @@ export class Files {
   private callMs: number;
   private turns = new Turns();
   private calls = new Map<string, number>();
+  /** Files that an artifact is being put into. */
+  private coming = new Set<string>();
   private copies = new Map<string, { computer_id: string; stop: AbortController; done: Promise<void> }>();
 
   constructor(host: ComputerHost, transfer: Transfer, options: { callMs?: number } = {}) {
@@ -79,7 +81,7 @@ export class Files {
 
   /** The digest of a file and its first bytes. */
   private async whole(target: Target, real: string, keep: number, signal: AbortSignal): Promise<{ part: Buffer; size: number; digest: string }> {
-    const { bytes, result } = measured(this.host.provider.files.stream(target, real)), first: Uint8Array[] = [];
+    const { bytes, result } = measured(until(signal, this.host.provider.files.stream(target, real))), first: Uint8Array[] = [];
     let held = 0;
     for await (const part of bytes) {
       signal.throwIfAborted();
@@ -118,14 +120,17 @@ export class Files {
       if (again) return again;
       const real = await this.place(target, path), entry = await this.host.provider.files.stat(target, real);
       if (entry && entry.type !== "file") throw new ComputerRefusal("COMPUTER_PATH_REFUSED", "not a plain file");
+      if (this.coming.has(`${computer_id}:${real}`)) throw new ComputerRefusal("COMPUTER_FILE_CHANGED", "an artifact is being put there");
       if (entry && entry.bytes > COMPUTER_LIMITS.digestBytes) throw new ComputerRefusal("COMPUTER_FILE_TOO_LARGE");
       const now = entry ? (await this.whole(target, real, 0, signal)).digest : null;
       // An answer that was lost: it already is what it was to become.
       if (now !== becomes) {
         if (now !== seen) throw new ComputerRefusal(now === null ? "COMPUTER_FILE_UNKNOWN" : "COMPUTER_FILE_CHANGED");
         signal.throwIfAborted();
+        // All that was looked up took time. From here to the mark that it changed nothing can come between.
+        this.host.usable(computer_id, generation);
         this.used(computer_id, true);
-        await act(target, real);
+        await this.host.changing(computer_id, async () => { await act(target, real); this.used(computer_id, true); });
       }
       this.used(computer_id, true);
       const answer = readFileChange({ schema: COMPUTER_SCHEMA, op_id, path, sha256: becomes });
@@ -151,7 +156,9 @@ export class Files {
     this.used(computer_id, false);
     const stop = new AbortController(), limit = setTimeout(() => stop.abort(), COPY_MS);
     limit.unref();
-    const done = (input.direction === "in" ? this.bringIn(target, input, stop.signal) : this.takeOut(target, input, stop.signal))
+    const work = input.direction === "in" ? this.bringIn(target, input, stop.signal) : this.takeOut(target, input, stop.signal);
+    // Whoever stops a copy doesn't wait for a machine that is silent.
+    const done = Promise.race([work, aborted(stop.signal)])
       .then((result) => this.end(op_id, result), (error: unknown) => this.end(op_id, { problem: stop.signal.aborted ? "COMPUTER_WAKING" : codeFor(error, () => this.host.log("fault", { computer: computer_id, error: error instanceof Error ? error.name : "unknown" })) }))
       .catch((error: unknown) => { this.host.log("fault", { computer: computer_id, error: error instanceof Error ? error.name : "unknown" }); })
       .finally(() => { clearTimeout(limit); this.copies.delete(op_id); });
@@ -172,16 +179,29 @@ export class Files {
   }
 
   private async bringIn(target: Target, input: ArtifactCopyInput, signal: AbortSignal): Promise<{ sha256: string; bytes: number }> {
-    const { files } = this.host.provider, real = await this.place(target, input.path), entry = await files.stat(target, real);
-    if (entry && entry.type !== "file") throw new ComputerRefusal("COMPUTER_PATH_REFUSED", "not a plain file");
+    const { files } = this.host.provider;
+    // After any change to that file that is under way. Until this ends, there is no other.
+    const real = await this.turns.take(target.computer_id, async () => {
+      const place = await this.place(target, input.path), entry = await files.stat(target, place);
+      if (entry && entry.type !== "file") throw new ComputerRefusal("COMPUTER_PATH_REFUSED", "not a plain file");
+      if (this.coming.has(`${target.computer_id}:${place}`)) throw new ComputerRefusal("COMPUTER_FILE_CHANGED", "another artifact is being put there");
+      signal.throwIfAborted();
+      this.host.usable(target.computer_id, target.generation);
+      this.used(target.computer_id, true);
+      this.coming.add(`${target.computer_id}:${place}`);
+      return place;
+    });
+    try { return await this.host.changing(target.computer_id, () => this.fill(target, real, input, signal)); } finally { this.coming.delete(`${target.computer_id}:${real}`); }
+  }
+  private async fill(target: Target, real: string, input: ArtifactCopyInput, signal: AbortSignal): Promise<{ sha256: string; bytes: number }> {
+    const { files } = this.host.provider;
     const { bytes, result } = measured(this.transfer.get(input.address, input.bytes!, signal));
     const right = () => { const got = result(); return got.sha256 === input.sha256 && got.bytes === input.bytes; };
-    this.used(target.computer_id, true);
     // Checked before its last byte is handed on, so a wrong one never takes the place of the file.
     await files.write(target, real, (async function* () { for await (const part of bytes) { signal.throwIfAborted(); yield part; } if (!right()) throw new ProviderError("called_off", "it isn't what it was to be"); })());
     this.used(target.computer_id, true);
     // And read back, since that is what a program will find.
-    const back = measured(files.stream(target, real));
+    const back = measured(until(signal, files.stream(target, real)));
     for await (const _ of back.bytes) signal.throwIfAborted();
     if (back.result().sha256 !== input.sha256) throw new ProviderError("called_off", "something wrote over it");
     return result();
@@ -192,7 +212,7 @@ export class Files {
     if (entry.type !== "file") throw new ComputerRefusal("COMPUTER_PATH_REFUSED", "not a plain file");
     if (entry.bytes > COMPUTER_LIMITS.artifactBytes) throw new ComputerRefusal("COMPUTER_FILE_TOO_LARGE");
     if (input.bytes !== null && input.bytes !== entry.bytes) throw new ComputerRefusal("COMPUTER_FILE_CHANGED");
-    const { bytes, result } = measured(files.stream(target, real));
+    const { bytes, result } = measured(until(signal, files.stream(target, real)));
     await this.transfer.put(input.address, bytes, entry.bytes, signal);
     const sent = result();
     if (input.sha256 !== null && input.sha256 !== sent.sha256) throw new ComputerRefusal("COMPUTER_FILE_CHANGED");
@@ -269,10 +289,31 @@ export class Files {
     try {
       return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => { limit.abort(); reject(new ProviderError("unreachable", "it took too long")); }, this.callMs); })]);
     } catch (error) {
-      if (error instanceof ComputerRefusal || !(error instanceof ProviderError)) throw error;
-      throw new ComputerRefusal(codeFor(error, () => {}), error.message);
+      if (!(error instanceof ComputerRefusal || error instanceof ProviderError)) throw error;
+      const refusal = error instanceof ComputerRefusal ? error : new ComputerRefusal(codeFor(error, () => {}), error.message);
+      // In a machine that is being taken away nothing is found. That says nothing about the file.
+      if (refusal.code === "COMPUTER_FILE_UNKNOWN") this.host.usable(computer, null);
+      throw refusal;
     } finally { clearTimeout(timer!); }
   }
+}
+
+const aborted = (signal: AbortSignal) => new Promise<never>((_, reject) => {
+  const stop = () => reject(new ProviderError("unreachable", "it was stopped"));
+  if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+});
+/** The same bytes, but nobody waits for the next ones once it was stopped. */
+async function* until(signal: AbortSignal, source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const parts = source[Symbol.asyncIterator](), stopped = aborted(signal);
+  stopped.catch(() => {});
+  let ended = false;
+  try {
+    for (;;) {
+      const next = await Promise.race([parts.next(), stopped]);
+      if (next.done) { ended = true; return; }
+      yield next.value;
+    }
+  } finally { if (!ended) void Promise.resolve(parts.return?.()).catch(() => {}); }
 }
 
 const missing = (error: unknown) => { if (isFault(error, "missing")) return null; throw error; };

@@ -278,3 +278,61 @@ test("old answers are forgotten", async (t) => {
   b.files.forget(b.ms + 10);
   assert.equal(b.host.journal.all("SELECT 1 FROM file_changes").length, 0);
 });
+
+/* What the automated review found. */
+const gate = () => { let open = () => {}, reached = () => {}; return { shut: new Promise<void>((resolve) => { open = resolve; }), at: new Promise<void>((resolve) => { reached = resolve; }), open: () => open(), reached: () => reached() }; };
+
+test("a machine whose files hang holds up neither its own end nor the host's", async (t) => {
+  for (const how of ["off", "close"]) for (const direction of ["out", "in"] as const) {
+    const never = new Promise<never>(() => {}), silent = gate();
+    const b = open(t, (server) => { const provider = new MemoryProvider(server); provider.files.stream = () => (async function* () { silent.reached(); await never; yield Buffer.alloc(0); })(); return provider; });
+    const id = await awake(b), content = Buffer.from("some bytes");
+    await b.files.write(write(b, id, "out/data.bin", content));
+    b.store.held.set(ADDRESS, content);
+    const asked = direction === "out" ? copy(b, id, { direction: "out", path: "out/data.bin" }) : copy(b, id, { path: "in/data.bin", sha256: sha(content), bytes: content.byteLength });
+    b.files.copy(asked); await silent.at;
+    const from = performance.now();
+    if (how === "off") { b.host.accept("ensure", b.ensure(id, 1, { wanted: "off" })); await b.settle(); assert.equal(b.host.report(id)!.seen, "off"); assert.equal(b.files.copied(id, asked.op_id).state, "failed"); } else await b.restart();
+    assert.ok(performance.now() - from < 1_000, `${how} ${direction}`);
+  }
+});
+
+test("a small write and an artifact for one file don't undo each other", async (t) => {
+  const slow = gate(), b = open(t, (server) => {
+    const provider = new MemoryProvider(server), put = provider.files.write.bind(provider.files);
+    provider.files.write = async (target, path, data) => { if (Symbol.asyncIterator in data) { slow.reached(); await slow.shut; } return put(target, path, data); };
+    return provider;
+  }), id = await awake(b), large = Buffer.from("the artifact");
+  await b.files.write(write(b, id, "one.txt", "first"));
+  b.store.held.set(ADDRESS, large);
+  const coming = copy(b, id, { path: "one.txt", sha256: sha(large), bytes: large.byteLength });
+  b.files.copy(coming); await slow.at;
+  await assert.rejects(b.files.write(write(b, id, "one.txt", "second", sha("first"))), refuses("COMPUTER_FILE_CHANGED"));
+  const twice = copy(b, id, { path: "one.txt", sha256: sha(large), bytes: large.byteLength }); b.files.copy(twice);
+  assert.equal((await ended(b, id, twice.op_id)).problem?.code, "COMPUTER_FILE_CHANGED");
+  await b.files.write(write(b, id, "other.txt", "in the meantime"));
+  slow.open();
+  assert.equal((await ended(b, id, coming.op_id)).state, "done");
+  assert.equal(text(await b.files.read(id, "one.txt")), "the artifact");
+  await b.files.write(write(b, id, "one.txt", "second", sha(large)));
+});
+
+test("a write is never taken in by a computer that is being put away", async (t) => {
+  for (const when of ["while it looks", "while it writes"]) {
+    const slow = gate(), b = open(t, (server) => {
+      const provider = new MemoryProvider(server), { realpath, write: put } = provider.files, wait = async () => { slow.reached(); await slow.shut; };
+      provider.files.realpath = async (target, path) => { if (when === "while it looks") await wait(); return realpath(target, path); };
+      provider.files.write = async (target, path, data) => { if (when === "while it writes") await wait(); return put(target, path, data); };
+      return provider;
+    }), id = await awake(b), writing = b.files.write(write(b, id, "last.txt", "words"));
+    writing.catch(() => {});
+    await slow.at;
+    // All of it was saved a moment ago, as far as anybody knows.
+    b.host.set(id, { saved_copy: { id: newId("sav"), digest: sha("copy"), taken_at: new Date(b.ms + 1).toISOString() } });
+    b.host.accept("ensure", b.ensure(id, 1, { wanted: "stored" })); await new Promise((resolve) => setTimeout(resolve, 10));
+    slow.open(); await b.settle();
+    const kept = await writing.then(() => true, (error: unknown) => { refuses("COMPUTER_WAKING")(error); return false; });
+    assert.equal(b.host.report(id)!.seen, kept ? "awake" : "stored", when);
+    assert.equal(kept, when === "while it writes");
+  }
+});

@@ -46,6 +46,7 @@ export class ComputerHost {
   readonly server: string;
   readonly now: () => number;
   readonly log: NonNullable<HostOptions["log"]>;
+  private changes = new Map<string, number>();
   private working = new Map<string, Promise<void>>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private closing = false;
@@ -491,9 +492,14 @@ export class ComputerHost {
     await this.toGone(operation, entry, entry.saved_copy ? "stored" : "none");
   }
 
+  /** Files are being changed for as long as `act` takes, so nothing counts as saved until it ended. */
+  async changing<T>(computer: string, act: () => Promise<T>): Promise<T> {
+    this.changes.set(computer, (this.changes.get(computer) ?? 0) + 1);
+    try { return await act(); } finally { const left = this.changes.get(computer)! - 1; if (left > 0) this.changes.set(computer, left); else this.changes.delete(computer); }
+  }
   /** Whether there may be changes that no saved copy has. What runs can change something at any moment. */
   private unsaved(entry: ComputerEntry): boolean {
-    return entry.seen !== "none" && ((entry.changed_ms !== null && (entry.saved_copy === null || entry.changed_ms > Date.parse(entry.saved_copy.taken_at))) || this.commandsRunning(entry.computer_id) > 0);
+    return entry.seen !== "none" && ((entry.changed_ms !== null && (entry.saved_copy === null || entry.changed_ms > Date.parse(entry.saved_copy.taken_at))) || this.commandsRunning(entry.computer_id) > 0 || this.changes.has(entry.computer_id));
   }
   private async toGone(operation: OperationEntry, entry: ComputerEntry, as: SeenState): Promise<void> {
     const target: Target = entry;
