@@ -274,6 +274,18 @@ it("deletes the brief of a request that ran out unanswered, with or without anot
   expect([stored(bought), (await status(bought, "u".repeat(32))).status], "an approved request keeps its brief").toEqual([brief, "awaiting_payment"]);
 });
 
+it("keeps taking requests and deleting briefs beside a damaged record", async () => {
+  const damaged = await ask(), revision = (await decide(LISTING)).data.service_revision;
+  sql.exec("UPDATE monid_commissions SET body='{' WHERE id=?", damaged);
+  expect(service.nextWakeMs(), "it never wakes the host").toBe(null);
+  const key = "r".repeat(32), id = (await monid("/commissions", request(revision, { request_key: key }))).data.commission_id;
+  now += 86_400_000;
+  service.tick();
+  expect([(await status(id, key)).status, service.nextWakeMs()]).toEqual(["expired", null]);
+  expect((await monid("/commissions", request(revision, { request_key: "n".repeat(32) }))).status).toBe(200);
+  expect((await monid(`/commissions/${damaged}/status`, { request_key: KEY })).code).toBe("MONID_COMMISSION_CORRUPT");
+});
+
 it("lets only the holder of the key read, and tells others nothing", async () => {
   const id = await ask();
   for (const [path, key] of [[id, "z".repeat(32)], ["monid_ask_unknown", KEY], [id, ""], [id, "monid"]] as const)
@@ -317,6 +329,34 @@ it("refuses approval once the owner changed or unlisted the service", async () =
   expect((await decide(`/monid-approvals/${id}/decline`, {})).data).toMatchObject({ status: "declined", final: true });
   expect((await decide(`/monid-approvals/${id}/decline`, {})).data.status).toBe("declined");
   expect((await approve(id)).code).toBe("REQUEST_NOT_WAITING");
+});
+
+it("reports an outdated quote, with no link, once the offer is no longer the one asked for", async () => {
+  const change: Record<string, () => unknown> = {
+    repriced: async () => { source!.provider.price_micro_usdc = "26000000"; await list(); },
+    unlisted: async () => decide(LISTING, { listed: false, expected_generation: (await decide(LISTING)).data.generation }),
+    withdrawn: () => { source = null; },
+  };
+  const end: Record<string, (id: string, key: string) => Promise<unknown>> = {
+    cancelled: (id, key) => monid(`/commissions/${id}/cancel`, { request_key: key }),
+    declined: (id) => decide(`/monid-approvals/${id}/decline`, {}),
+    expired: async () => { now += 86_400_000; },
+  };
+  const whole = source!;
+  let n = 0;
+  for (const [how, apply] of Object.entries(change)) for (const [last, finish] of Object.entries(end)) {
+    source = whole; source.provider.price_micro_usdc = PRICE;
+    sql.exec("DELETE FROM monid_commissions");
+    const key = String(++n).repeat(32), id = await ask({ request_key: key }), label = `${how}, then ${last}`;
+    expect(await status(id, key), label).toMatchObject({ status: "awaiting_approval" });
+    await apply();
+    expect(await status(id, key), label).toMatchObject({ status: "quote_outdated", final: false, approval_url: null, approval_expires_at_ms: null });
+    expect((await decide(`/monid-approvals/${id}/request`)).data, label).toMatchObject({ status: "quote_outdated", approval_url: null });
+    expect((await approve(id)).code, label).toBe("BULL_SERVICE_CHANGED");
+    await finish(id, key);
+    expect(await status(id, key), label).toMatchObject({ status: last, final: true });
+  }
+  expect([...sql.exec("SELECT * FROM bull_service_hires")]).toEqual([]);
 });
 
 it("lets the caller cancel before the decision, and only the buyer afterwards", async () => {

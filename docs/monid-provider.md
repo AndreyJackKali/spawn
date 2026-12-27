@@ -47,7 +47,7 @@ A Monid run that "completed" means only that the call worked. Read `reviewed_and
 | --- | --- |
 | `awaiting_approval` | Nobody has decided |
 | `expired`, `declined`, `cancelled` | It ended, and nothing was bought |
-| `quote_outdated` | The service or the work order changed before payment |
+| `quote_outdated` | The service or the work order changed before payment. Before approval there is no approval link then, and the request can still be cancelled or declined |
 | `awaiting_payment`, `payment_pending` | Approved, not yet paid for certain |
 | `in_progress` | Paid, and the room is working |
 | `delivered_unreviewed` | Files exist. Nobody has accepted them |

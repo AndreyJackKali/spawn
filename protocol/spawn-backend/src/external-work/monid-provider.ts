@@ -250,8 +250,7 @@ export class MonidProviderService {
     return this.tx(() => {
       const found = this.mine(commissionId, key);
       if (found.is.state === "cancelled") return this.view(found);
-      const { status } = this.progress(found);
-      if (status !== "awaiting_approval") {
+      if (!this.undecided(found)) {
         assert(found.is.state !== "approved", "CANCEL_IN_SPAWN", 409);
         return this.view(found);
       }
@@ -292,8 +291,8 @@ export class MonidProviderService {
         assert(is.origin_room_id === decision.origin_room_id, "ALREADY_APPROVED", 409);
         return this.view(is.share_result === decision.share_result ? found : this.save(found, { share_result: decision.share_result }));
       }
-      assert(this.progress(found).status === "awaiting_approval", "REQUEST_NOT_WAITING", 409);
-      assert(this.listed(is.service.room_id, is.service.service_id)?.service_revision === is.service.service_revision, "BULL_SERVICE_CHANGED", 409);
+      assert(this.undecided(found), "REQUEST_NOT_WAITING", 409);
+      assert(this.current(is), "BULL_SERVICE_CHANGED", 409);
       assert(is.input !== null, "MONID_COMMISSION_CORRUPT", 500);
       const work = this.ports.workOrder(buyer, {
         commission_id: is.commission_id, origin_room_id: decision.origin_room_id,
@@ -314,7 +313,7 @@ export class MonidProviderService {
     return this.tx(() => {
       const found = this.forBuyer(buyer, commissionId);
       if (found.is.state === "declined") return this.view(found);
-      assert(this.progress(found).status === "awaiting_approval", "REQUEST_NOT_WAITING", 409);
+      assert(this.undecided(found), "REQUEST_NOT_WAITING", 409);
       return this.view(this.save(found, { state: "declined", input: null }));
     });
   }
@@ -327,13 +326,20 @@ export class MonidProviderService {
   }
   /** When `tick` next has something to do. Null when nothing waits. */
   nextWakeMs(): number | null {
-    return rows<{ at: number | null }>(this.sql, "SELECT MIN(expires_ms) at FROM monid_commissions WHERE state='asked'")[0]!.at;
+    return rows<{ at: number | null }>(this.sql, "SELECT MIN(expires_ms) at FROM monid_commissions WHERE state='asked' AND json_valid(body)")[0]!.at;
   }
 
   // --- Shared ------------------------------------------------------------
 
+  /** Nobody has decided and there is still time. It can be cancelled or declined, even when its offer has changed. */
+  private undecided({ is, expires_ms }: { is: Stored; expires_ms: number }) {
+    return is.state === "asked" && expires_ms > this.clock();
+  }
+  private current({ service: named }: Stored) {
+    return this.listed(named.room_id, named.service_id)?.service_revision === named.service_revision;
+  }
   private forgetExpired(now: number) {
-    this.sql.exec("UPDATE monid_commissions SET state='expired',body=json_set(body,'$.state','expired','$.input',NULL) WHERE state='asked' AND expires_ms<=?", now);
+    this.sql.exec("UPDATE monid_commissions SET state='expired',body=json_set(body,'$.state','expired','$.input',NULL) WHERE state='asked' AND expires_ms<=? AND json_valid(body)", now);
   }
 
   private clock() {
@@ -369,7 +375,8 @@ export class MonidProviderService {
   private progress({ is, expires_ms }: { is: Stored; expires_ms: number }): { status: MonidCommissionStatus; order: BullOrder | null } {
     const only = (status: MonidCommissionStatus) => ({ status, order: null });
     if (is.state === "declined" || is.state === "cancelled" || is.state === "expired") return only(is.state);
-    if (is.state === "asked") return only(expires_ms > this.clock() ? "awaiting_approval" : "expired");
+    // An approval would be refused once the owner changed or unlisted the offer, so do not ask for one.
+    if (is.state === "asked") return only(!this.undecided({ is, expires_ms }) ? "expired" : this.current(is) ? "awaiting_approval" : "quote_outdated");
     assert(is.buyer && is.hire_id, "MONID_COMMISSION_CORRUPT", 500);
     // This also refuses once the buyer lost the room or project the work belongs to.
     const hire = this.ports.registry.read(is.buyer, is.hire_id);
