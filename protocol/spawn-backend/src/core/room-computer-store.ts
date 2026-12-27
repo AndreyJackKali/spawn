@@ -122,7 +122,7 @@ interface OpRow {
  * addresses and the key of that copy, which the caller makes anew each time.
  * They are never part of the records. */
 export type DueOperation =
-  | { kind: "ensure"; server: string; operation: ComputerOperation<DesiredComputer>; /** The one that the workspace is put back from. */ copy: string | null }
+  | { kind: "ensure"; server: string; operation: ComputerOperation<DesiredComputer>; /** What the workspace is filled from: a saved copy, or a published version by its `pub_` name. */ copy: string | null }
   | { kind: "save"; server: string; operation: ComputerOperation<SaveInput>; /** The one that is taken. */ copy: string };
 
 export type ObserveResult =
@@ -537,7 +537,7 @@ export class RoomComputerStore {
     }
     this.port.sql.exec("UPDATE room_computer_operations_v1 SET state='sent',wire=?,attempts=attempts+1,due_ms=? WHERE op_id=?", JSON.stringify(wire), now + retryAfter(op.attempts), op.op_id);
     const { input } = wire as ComputerOperation<DesiredComputer>;
-    return { kind: "ensure", server: row.record.server!, operation: wire as ComputerOperation<DesiredComputer>, copy: input.wanted === "awake" ? input.workspace.saved_copy?.id ?? null : null };
+    return { kind: "ensure", server: row.record.server!, operation: wire as ComputerOperation<DesiredComputer>, copy: input.wanted === "awake" ? input.workspace.saved_copy?.id ?? input.cloned_from?.id ?? null : null };
   }
 
   private forRest(row: ComputerRow): boolean { return row.resting && row.record.wanted === "asleep"; }

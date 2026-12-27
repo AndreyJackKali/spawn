@@ -8,9 +8,10 @@ import { Files } from "./files.ts";
 import { GatewayClient, gatewayEnvironment } from "./gateway.ts";
 import { ComputerHost } from "./host.ts";
 import { Journal } from "./journal.ts";
+import { Packs } from "./packs.ts";
 import type { HostPorts } from "./ports.ts";
 import type { ComputerProvider } from "./provider.ts";
-import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, serveHost } from "./server.ts";
+import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, packRoutes, serveHost } from "./server.ts";
 import { Templates } from "./templates.ts";
 import { HttpsTransfer } from "./transfer.ts";
 import { readSigningKeys } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
@@ -58,9 +59,9 @@ export async function startHost(settings: HostSettings, provider: ComputerProvid
     server: settings.server,
     log: (event, about) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...about })}\n`),
   });
-  const commands = new Commands(host, { environment: () => environment }), files = new Files(host, transfer);
+  const commands = new Commands(host, { environment: () => environment }), files = new Files(host, transfer), packs = new Packs(host);
   await host.recover();
-  const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...commandRoutes(commands), ...fileRoutes(files), ...activityRoutes(host, agent)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
+  const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...commandRoutes(commands), ...fileRoutes(files), ...packRoutes(packs), ...activityRoutes(host, agent)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(settings.listen.port, settings.listen.address, resolve); });
 
   const every = (ms: number, act: () => Promise<unknown>) => {
@@ -72,7 +73,7 @@ export async function startHost(settings: HostSettings, provider: ComputerProvid
     }, ms);
   };
   const templates = new Templates(provider, ports.agent, () => ports.toolsets.current(), { log: (event, about) => host.log(event, about) });
-  const timers = [every(300_000, () => templates.look()), every(30_000, () => host.look()), every(300_000, () => host.sweep()), every(3_600_000, async () => { const week = host.now() - 7 * 86_400_000; journal.forgetOperations(week); commands.forget(week); files.forget(week); })];
+  const timers = [every(300_000, () => templates.look()), every(30_000, () => host.look()), every(300_000, () => host.sweep()), every(3_600_000, async () => { const week = host.now() - 7 * 86_400_000; journal.forgetOperations(week); commands.forget(week); files.forget(week); packs.forget(week); })];
   // Not waited for: until a template is there, computers start from the image.
   void templates.look().catch(() => {});
   return {

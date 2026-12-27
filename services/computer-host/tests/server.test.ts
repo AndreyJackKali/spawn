@@ -5,9 +5,10 @@ import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { readSigningKeys, signRequest, type SignedHeaders } from "../../../protocol/spawn-backend/src/core/room-computer-signing.ts";
 import { Commands } from "../src/commands.ts";
-import { COMPUTER_SCHEMA, makeOperation, type ComputerLeases, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readReport, readReportPage } from "../src/contract.ts";
+import { COMPUTER_SCHEMA, makeOperation, type ComputerLeases, readActivity, readArtifactView, readCommandView, readFileChange, readFileView, readHealth, readPackView, readReport, readReportPage } from "../src/contract.ts";
 import { Files } from "../src/files.ts";
-import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, serveHost } from "../src/server.ts";
+import { Packs } from "../src/packs.ts";
+import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, packRoutes, serveHost } from "../src/server.ts";
 import type { Target } from "../src/provider.ts";
 import { HostBench, PLACE, newId } from "../src/testing/host-bench.ts";
 
@@ -24,7 +25,7 @@ async function open(t: TestContext) {
   // What is behind every one-use address here.
   const transfer = { async *get() { yield Buffer.from("artifact"); }, async put(_address: string, source: AsyncIterable<Uint8Array>) { for await (const _ of source); } };
   const bench = new HostBench(undefined, (host) => { commands = new Commands(host, { gatherMs: 1, againMs: [1], restMs: 50 }); files = new Files(host, transfer); }), one = await pair("spawn-1"), two = await pair("spawn-2"), stranger = await pair("spawn-1");
-  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: [...computerRoutes(bench.host), ...commandRoutes(commands), ...fileRoutes(files), ...activityRoutes(bench.host, agent)] });
+  const server = serveHost(bench.host, { keys: await readSigningKeys({ "spawn-1": one.raw, "spawn-2": two.raw }), routes: [...computerRoutes(bench.host), ...commandRoutes(commands), ...fileRoutes(files), ...packRoutes(new Packs(bench.host)), ...activityRoutes(bench.host, agent)] });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await bench.close(); });
   const { port } = server.address() as AddressInfo;
@@ -206,4 +207,17 @@ test("what a computer does is told, asking is no use of it, and it isn't woken f
   assert.equal((await call("GET", `${path}?user=root`)).status, 400);
   await call("PUT", `/v1/computers/${id}`, { operation: bench.ensure(id, 1, { wanted: "asleep" }), place: null }); await bench.settle();
   refused(await call("GET", path), 409, "COMPUTER_WAKING");
+});
+
+test("picked files are packed for others, and the place is never said again", async (t) => {
+  const { bench, call } = await open(t), id = newId("cmp"), path = `/v1/computers/${id}/packs`, input = { publication_id: `pub_${"1".repeat(24)}`, paths: ["a.txt"] };
+  await call("PUT", `/v1/computers/${id}`, { operation: bench.ensure(id, 1), place: null }); await bench.settle();
+  const pack = (over: object = {}) => makeOperation("pack_files", { op_id: newId("op"), computer_id: id, generation: 1, expires_at: new Date(bench.ms + 60_000).toISOString(), input: { ...input, ...over } });
+  for (const [body, where] of [[pack(), path], [{ operation: pack(), place: null }, path], [{ operation: pack(), place: { ...PLACE, put_address: null } }, path], [{ operation: pack({ paths: [] }), place: PLACE }, path], [{ operation: pack({ paths: ["a", "a"] }), place: PLACE }, path], [{ operation: pack(), place: PLACE }, `/v1/computers/${newId("cmp")}/packs`]] as const) refused(await call("POST", where, body), 400, "COMPUTER_REQUEST_INVALID");
+  refused(await call("POST", path, { operation: pack({ paths: ["../a"] }), place: PLACE }), 400, "COMPUTER_PATH_REFUSED");
+  refused(await call("GET", `${path}/${newId("op")}`), 404, "COMPUTER_FILE_UNKNOWN");
+  const operation = pack(), made = await call("POST", `${path}?wait=5`, { operation, place: PLACE });
+  // Nobody wrote that file.
+  assert.deepEqual([made.status, readPackView(made.body).problem?.code, made.text.includes("store.example"), made.text.includes(PLACE.key)], [200, "COMPUTER_FILE_UNKNOWN", false, false]);
+  assert.deepEqual((await call("GET", `${path}/${operation.op_id}?wait=0`)).body, made.body);
 });

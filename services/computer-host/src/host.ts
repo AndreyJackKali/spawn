@@ -409,7 +409,7 @@ export class ComputerHost {
     if (isFault(error, "called_off") || isFault(error, "refused")) return this.end(operation, "failed", faultProblem("COMPUTER_CANNOT_START"), "failed");
     if (!(error instanceof ProviderError || error instanceof Placeless)) this.log("fault", { computer: operation.computer_id, error: error instanceof Error ? error.name : "unknown" });
     // The answer was lost, nothing answers, or something broke that nobody thought of. What was done can be done again.
-    if (operation.attempts >= TRIES && error instanceof BrokenCopy) return this.end(operation, "failed", faultProblem("COMPUTER_COPY_BROKEN"), "failed");
+    if (operation.attempts >= TRIES && error instanceof BrokenCopy) return this.end(operation, "failed", faultProblem((operation.input as DesiredComputer).cloned_from === null ? "COMPUTER_COPY_BROKEN" : "COMPUTER_PUBLICATION_BROKEN"), "failed");
     if (operation.attempts >= TRIES || error instanceof Placeless) return this.end(operation, "failed", new ComputerRefusal("COMPUTER_UNREACHABLE").toProblem());
     operation.due_ms = this.now() + RETRY_MS[Math.min(operation.attempts - 1, RETRY_MS.length - 1)]!;
     this.journal.putOperation(operation);
@@ -487,6 +487,11 @@ export class ComputerHost {
         if (desired.workspace.from === "saved") {
           this.set(entry.computer_id, { filling_generation: entry.generation });
           await this.ports.copies.putBack(target, desired.workspace.saved_copy!, this.placeOf(operation), this.limits.get(op)!.signal);
+          this.go(operation);
+        } else if (desired.cloned_from !== null) {
+          // The published files, and nothing else. They belong to the clone's own agents from here on.
+          this.set(entry.computer_id, { filling_generation: entry.generation });
+          await this.ports.copies.putBack(target, desired.cloned_from, this.placeOf(operation), this.limits.get(op)!.signal, "room");
           this.go(operation);
         }
         // Files that came with the machine are not a change to them.

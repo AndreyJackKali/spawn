@@ -53,6 +53,7 @@ export class PortsBench implements HostPorts {
   copies: CopiesPort = {
     take: async (_target, id, _place, { hold, begin }) => { this.step(); this.said.push(`${hold ? "hold and save" : "save"} ${id.slice(0, 7)}`); begin(); this.step(); return { digest: `sha256:${createHash("sha256").update(id).digest("hex")}` }; },
     putBack: async (target, copy) => { this.step(); this.said.push(`restore ${copy.id.slice(0, 7)}`); await this.fill?.(target); this.step(); },
+    store: async (id) => { this.step(); this.said.push(`store ${id.slice(0, 7)}`); return { digest: `sha256:${createHash("sha256").update(id).digest("hex")}` }; },
     release: async () => { this.step(); this.said.push("release"); this.step(); },
   };
   fill: ((target: Target) => Promise<void>) | null = null;
