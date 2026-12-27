@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { serverId } from "./contract.ts";
 import { RoomAgent } from "./agent.ts";
-import { Commands } from "./commands.ts";
 import { Copies } from "./copies.ts";
 import { Files } from "./files.ts";
 import { GatewayClient, gatewayEnvironment } from "./gateway.ts";
@@ -12,6 +11,7 @@ import { Measures } from "./measures.ts";
 import { Packs } from "./packs.ts";
 import type { HostPorts } from "./ports.ts";
 import type { ComputerProvider } from "./provider.ts";
+import { Screen, ShownCommands, screenRoutes } from "./screen.ts";
 import { activityRoutes, commandRoutes, computerRoutes, fileRoutes, measureRoutes, packRoutes, serveHost } from "./server.ts";
 import { Templates } from "./templates.ts";
 import { HttpsTransfer } from "./transfer.ts";
@@ -61,9 +61,9 @@ export async function startHost(settings: HostSettings, provider: ComputerProvid
     server: settings.server,
     log: (event, about) => { measures.note(event, about); process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...about })}\n`); },
   });
-  const commands = new Commands(host, { environment: () => environment }), files = new Files(host, transfer), packs = new Packs(host);
+  const commands = new ShownCommands(host, { environment: () => environment }), screen = new Screen(host, commands), files = new Files(host, transfer), packs = new Packs(host);
   await host.recover();
-  const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...measureRoutes(host, measures), ...commandRoutes(commands), ...fileRoutes(files), ...packRoutes(packs), ...activityRoutes(host, agent)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
+  const server = serveHost(host, { keys, routes: [...computerRoutes(host), ...measureRoutes(host, measures), ...commandRoutes(commands), ...screenRoutes(screen), ...fileRoutes(files), ...packRoutes(packs), ...activityRoutes(host, agent)], tls: { key: readFileSync(settings.tls.key_file, "utf8"), cert: readFileSync(settings.tls.cert_file, "utf8") } });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(settings.listen.port, settings.listen.address, resolve); });
 
   const every = (ms: number, act: () => Promise<unknown>) => {

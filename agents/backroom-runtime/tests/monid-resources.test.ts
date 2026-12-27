@@ -476,3 +476,46 @@ test('an account, credential or route cannot go while a resource needs it, due o
   await b.desk.verify(b.operator, only(b).resourceRef);
   assert.deepEqual(held({ accountRef: 'account-01' }), []);
 });
+
+test('a late refusal after verify resolved a resource does not crash, revert state or leak the hold', async () => {
+  const b = await bench();
+  const ref = await b.provision();
+  b.disposition = present(b, { state: 'absent' });
+  b.w.at = (where) => {
+    if (where !== 'send') return;
+    b.w.at = () => {};
+    b.w.response = (async () => {
+      assert.equal((await b.desk.verify(b.operator, ref)).state, 'released');
+      return { status: 400, headers: {}, text: '{"error":{"code":"GONE","message":"already released"}}' };
+    }) as never;
+  };
+  const releaseOriginal = await b.call('release', { id: NUMBER }, 'refused');
+  assert.deepEqual([only(b).state, b.w.originals.get(releaseOriginal).state, b.w.ledger.balance('room-long').heldMinor], ['released', 'rejected', '10000']);
+
+  const late = await bench();
+  const provisionOriginal = await late.call('provision', {}, 'lost');
+  const lateRef = only(late).resourceRef;
+  late.w.now += DAY;
+  late.disposition = present(late, { state: 'present' });
+  assert.equal((await late.desk.verify(late.operator, lateRef)).state, 'active');
+  late.desk.rejected(provisionOriginal);
+  assert.equal(only(late).state, 'active');
+});
+
+test('endpoints of another resource contract on the same provider cannot target a resource', async () => {
+  const b = await bench();
+  b.contracts.push({
+    ...contractOf(b.w.now), kind: 'domain',
+    provision: { endpointId: '/domains', identity: ['domain', 'id'], paidThrough: null, periodMs: PERIOD },
+    renewal: { kind: 'on-request', call: { endpointId: '/domains-renew', part: 'body', field: 'id' }, periodMs: PERIOD },
+    release: { call: { endpointId: '/domains-release', part: 'body', field: 'id' }, confirmed: { path: ['released'], equals: true }, repeatable: true, leaves: 'at-once' },
+    uses: [{ endpointId: '/dns', part: 'body', field: 'id' }],
+  });
+  await b.provision();
+  const base = { actor: b.w.principal, roomId: 'room-01', stageId: 'step-01', operationId: 'op-cross', attempt: 1, workspaceRef: 'workspace-01', accountRef: 'account-01', payerRef: 'payer-01', providerId: 'exa', input: { body: { id: NUMBER } }, liabilityMinor: '10000' };
+  for (const endpointId of ['/domains-release', '/domains-renew', '/dns']) {
+    assert.deepEqual(b.desk.admit({ ...base, endpointId }), { refused: 'MONID_RESOURCE_UNKNOWN' }, endpointId);
+  }
+  const own = b.desk.admit({ ...base, endpointId: '/numbers-release' });
+  assert.ok('use' in own && own.use?.role === 'release');
+});

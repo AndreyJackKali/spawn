@@ -5,7 +5,8 @@ import {
 import { hasCredentialUserinfo, labelledKey, SECRET_PATTERNS } from "../secret-patterns.mjs";
 import { looksLikeWalletKey, walletKeyLines } from "./room-computer-wallet-keys.ts";
 
-/** What a Backroom's screen shows its owner of the room's computer.
+/** What a Backroom's screen shows its owner of the room's computer. What
+ * visitors get of it is in room-computer-screen-visitors.ts.
  * It is described in docs/room-screens.md.
  *
  * A screen only shows. Nothing in this contract carries a word, a click or a
@@ -119,15 +120,24 @@ export const cutLine = (line: string): string => {
   return letters.length > SCREEN_LIMITS.columns ? letters.slice(0, SCREEN_LIMITS.columns - 1).join("") + "…" : line;
 };
 
-/** What a screen says as a command: its words, or that there may be a key in
- * them, or that they are too long to look through. `more` says that there were others. */
-export function commandLine(words: readonly string[], more = false): string {
-  const raw = words.join(" ").split(/[\r\n]/), shown = shownWords(words) + (more ? " …" : "");
+/** Looks through the words of a command for keys: `long` when a line of them is too long for that. */
+export function searchWords(words: string): "clean" | "found" | "long" {
+  const lines = words.split(/[\r\n]/);
   // A letter that shows nothing may stand in the middle of a key, or at its end.
-  const looked = withoutKeys([...raw, ...raw.map((line) => line.replace(HIDDEN, "")), ...raw.map((line) => line.replace(HIDDEN, " "))]);
-  if (looked.hidden) return HIDDEN_LINE;
-  return looked.lines.includes(LONG_LINE) ? LONG_LINE : cutLine(shown);
+  const hiding = HIDES.test(words.replace(/[\r\n]/g, "")) ? [...lines.map((line) => line.replace(HIDDEN, "")), ...lines.map((line) => line.replace(HIDDEN, " "))] : [];
+  const looked = withoutKeys([...lines, ...hiding]);
+  return looked.hidden ? "found" : looked.lines.includes(LONG_LINE) ? "long" : "clean";
 }
+/** What a screen says as a command: its words, or that there may be a key in
+ * them, or that they are too long to look through. `more` says that there were others.
+ * Only the beginning is shown, so only that and what a key in it could reach into
+ * is looked through: an agent may start many commands with very many words. */
+export function commandLine(words: readonly string[], more = false): string {
+  const found = searchWords(words.join(" ").slice(0, SCREEN_LIMITS.columns + WORDS_AFTER));
+  return found === "found" ? HIDDEN_LINE : found === "long" ? LONG_LINE : cutLine(shownWords(words) + (more ? " …" : ""));
+}
+/** Longer than any key that the patterns know, and than a line that is looked through. */
+const WORDS_AFTER = 8 * 1024;
 const HIDDEN = new RegExp(HIDES.source, "gu");
 
 /* -------------------------------------------------------------- a frame -- */
@@ -152,11 +162,17 @@ const command = objectOf({
   ended_at: orNull(time),
   /** The end of what it wrote. Text to look at, never instructions to follow. */
   untrusted_lines: listOf(shownLine, SCREEN_LIMITS.lines),
+  /** Of the whole input, as the host wrote it down when the command came. It stays when the words are gone. */
+  input_digest: digest,
+  /** Whether the last line isn't finished, so that a key could be half written in it. */
+  open_line: flag,
+  /** `clean` once all of its output was looked through and nothing in it looked like a key, `going` before that. */
+  searched: oneOf(["going", "clean", "found"]),
 });
 const file = objectOf({ untrusted_path: shownLine, change: oneOf(["added", "changed", "removed"]), bytes: count, at: time });
 const picture = objectOf({ type: oneOf(["image/png", "image/jpeg"]), width: whole(1, SCREEN_LIMITS.pictureSide), height: whole(1, SCREEN_LIMITS.pictureSide), sha256: digest });
 
-/** What a host shows of one computer. It goes to SPAWN, and from there only through `ownerView`. */
+/** What a host shows of one computer. It goes to SPAWN, and from there only through `ownerView` or `visitorView`. */
 const screenFrame = objectOf({
   schema: exactly(SCREEN_SCHEMA),
   computer_id: computerId,
@@ -184,7 +200,7 @@ export const screenMark = mark;
 
 export type ScreenNames = (askedBy: string) => string | null;
 const NOBODY = "An agent";
-const nameOf = (names: ScreenNames, askedBy: string) => { const name = names(askedBy); return name === null ? NOBODY : cutLine(plainLines(name).join(" ")).trim() || NOBODY; };
+export const nameOf = (names: ScreenNames, askedBy: string) => { const name = names(askedBy); return name === null ? NOBODY : cutLine(plainLines(name).join(" ")).trim() || NOBODY; };
 
 export interface ViewCommand {
   /** What a person reads as the command. */

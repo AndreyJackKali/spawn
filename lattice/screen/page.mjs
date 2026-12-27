@@ -21,7 +21,7 @@ export function createScreenPanel({ address, room, document = globalThis.documen
   const set = (node, text) => { if (node.textContent !== text) node.textContent = text; node.hidden = text === ""; };
   function draw() {
     const { view, end, live, skew, picture: given } = feed.now;
-    const model = end ? blank(room, ENDS[end] ?? ENDS.gone) : describe(live || !view ? view : { ...view, seen: "unknown", commands: [], files: [], picture: null }, { room, now: now(), skew });
+    const model = end ? blank(room, ENDS[end] ?? ENDS.gone) : describe(live || !view ? view : { ...view, seen: "unknown", commands: [], files: [], file_kinds: [], picture: null }, { room, now: now(), skew });
     const next = JSON.stringify([model, given?.sha256, end]);
     if (next === drawn) return;
     drawn = next;
@@ -30,11 +30,11 @@ export function createScreenPanel({ address, room, document = globalThis.documen
     badge.hidden = !model.stand_in; again.hidden = end !== "time";
     set(lead, model.lead?.title ?? ""); set(about, model.lead ? [model.lead.status, model.lead.time].filter(Boolean).join(" · ") : "");
     const low = output.scrollHeight - output.scrollTop - output.clientHeight < 40;
-    set(output, model.lead?.lines.join("\n") ?? "");
+    set(output, model.lead?.lines?.join("\n") ?? "");
     // Whoever scrolled up is reading.
     if (low) output.scrollTop = output.scrollHeight;
     list(others, model.others.map((one) => `${one.title} · ${one.status.toLowerCase()}`));
-    list(files, model.files.map((one) => `${{ added: "New", changed: "Changed", removed: "Removed" }[one.change]}: ${one.name}${one.size ? `, ${one.size}` : ""}`));
+    list(files, [...model.files.map((one) => `${{ added: "New", changed: "Changed", removed: "Removed" }[one.change]}: ${one.name}${one.size ? `, ${one.size}` : ""}`), ...model.kinds]);
     picture.hidden = !given; if (given) { if (picture.src !== given.url) picture.src = given.url; } else picture.removeAttribute("src");
   }
   function list(node, lines) { node.replaceChildren(...lines.map((line) => el("li", "", line))); node.hidden = lines.length === 0; }

@@ -1,6 +1,6 @@
 # A room's screen
 
-Shows the owner of a Backroom what its computer is doing, in a room and on a page. [What it shows and to whom](../../docs/room-screens.md)
+Shows what a Backroom's computer is doing, in a room and on a page. [What it shows and to whom](../../docs/room-screens.md)
 
 | File | Does |
 | --- | --- |

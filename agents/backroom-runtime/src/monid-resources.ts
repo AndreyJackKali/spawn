@@ -206,12 +206,13 @@ export class MonidResourceDesk implements MonidResourcePort {
       return { role: 'provision', resourceRef: `resource-${sha256Digest(canonicalJson(key)).slice(7, 47)}`, contractDigest: contractDigest(contract), providerId, endpointId };
     }
     need(calls.size === 1, 'MONID_RESOURCE_CONTRACT_AMBIGUOUS');
-    const [{ role, call: target }] = [...calls.values()] as [ReturnType<typeof callsOf>[number]];
+    const [[callKey, { role, call: target }]] = [...calls.entries()] as [[string, ReturnType<typeof callsOf>[number]]];
     const [row] = this.rows('SELECT resource_json FROM monid_resources WHERE provider_id = ? AND workspace_ref = ? AND account_ref = ? AND provider_ref = ?',
       providerId, request.workspaceRef, request.accountRef, named(request.input, target));
     const resource = row === undefined ? undefined : this.read(row);
-    // The same answer for another room's resource and for one nobody tracks.
-    if (resource === undefined || resource.ownerId !== request.actor.ownerId || resource.roomId !== request.roomId) return refuse('MONID_RESOURCE_UNKNOWN');
+    // The same answer for another room's resource, another contract's endpoint, and one nobody tracks.
+    if (resource === undefined || resource.ownerId !== request.actor.ownerId || resource.roomId !== request.roomId ||
+      !callsOf(resource.contract).some((item) => canonicalJson(item) === callKey)) return refuse('MONID_RESOURCE_UNKNOWN');
     // The same operation again is a recovery of the one already in progress.
     const own = resource.pending !== null && resource.pending.role === role && resource.pending.operationId === request.operationId && resource.pending.attempt === request.attempt;
     this.allowed(role, request.actor, resource);
@@ -284,10 +285,13 @@ export class MonidResourceDesk implements MonidResourcePort {
     const found = this.ofOriginal(originalId);
     if (found === undefined || found.role === 'use') return;
     const { resource, role } = found;
-    if (role === 'provision') resource.state = 'not-created';
-    else {
+    if (role === 'provision') {
+      if (resource.state !== 'provisioning') return;
+      resource.state = 'not-created';
+    } else {
+      if (resource.pending?.originalId !== originalId) return;
       if (role === 'renew' && resource.renewal !== null) resource.renewal.left += 1;
-      resource.pending = resource.pending!.earlier;
+      resource.pending = resource.pending.earlier;
       if (role === 'release') resource.state = resource.pending?.role === 'release' ? 'release-unconfirmed' : 'active';
     }
     this.save(resource);

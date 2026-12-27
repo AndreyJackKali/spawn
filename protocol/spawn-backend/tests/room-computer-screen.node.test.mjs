@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ComputerRefusal } from "../src/core/room-computer.ts";
 import { HIDDEN_LINE, LONG_LINE, SCREEN_LIMITS, SCREEN_SCHEMA, commandLine, cutLine, ownerView, plainLines, readScreenFrame, shownWords, withoutKeys } from "../src/core/room-computer-screen.ts";
 import { ScreenRelay, screenStream } from "../src/core/room-computer-screen-relay.ts";
 
 const at = "2027-01-04T18:20:11.000Z", computer = "cmp_" + "a".repeat(20);
-const command = (over = {}) => ({ command_id: "cmd_" + "c".repeat(20), untrusted_words: "npm test", asked_by: "agent-1", state: "running", exit_code: null, started_at: at, ended_at: null, untrusted_lines: ["ok 1", "ok 2"], ...over });
+const command = (over = {}) => ({ command_id: "cmd_" + "c".repeat(20), untrusted_words: "npm test", asked_by: "agent-1", state: "running", exit_code: null, started_at: at, ended_at: null, untrusted_lines: ["ok 1", "ok 2"], input_digest: "sha256:" + "d".repeat(64), open_line: false, searched: "clean", ...over });
 const frame = (over = {}) => ({ schema: SCREEN_SCHEMA, computer_id: computer, generation: 1, mark: "0".repeat(32), at, seen: "awake", seen_at: at, stand_in: false, commands: [command()], files: [{ untrusted_path: "diary/march.md", change: "added", bytes: 10, at }], picture: null, ...over });
 const names = (id) => (id === "agent-1" ? "LATCH-03" : null);
 // Made up here, so that no key stands in the source.
@@ -81,6 +80,11 @@ test("a command's words are looked through for keys however long they are, or no
   // A long script with lines of its own is still read.
   assert.match(commandLine(["python3", "-c", "print(1)\n".repeat(1500)]), /^python3 -c \$'print\(1\)\\nprint.*…$/);
   assert.equal(commandLine(["cat"], true), "cat …");
+  // What is shown is the beginning. A key that starts in it is found by all of its length, wherever the line is cut.
+  for (let at = 0; at < 200; at += 7) { const line = commandLine(["echo", "x ".repeat(at / 2), key, "\n", "y\n".repeat(9000)]); assert.ok(!line.includes("gh" + "p_"), String(at)); }
+  assert.equal(commandLine(["sh", "-c", `${"echo\n".repeat(33)}-----BEGIN PRIVATE KEY-----\n${"abcd\n".repeat(4000)}`]), HIDDEN_LINE);
+  const start = performance.now(); for (const text of ["a.", "a.a\n", "\u200ba\n", "123,\n", "1 abc\n", "\n"]) commandLine(Array(4).fill(text.repeat(8000 / text.length)));
+  assert.ok(performance.now() - start < 600, `${performance.now() - start} ms`);
   assert.equal(commandLine(["cat", "a\u3164\ufe0f\u2800b"]), "cat $'a\\u3164\\ufe0f\\u2800b'");
 });
 
@@ -88,10 +92,6 @@ test("the owner's view has the names that SPAWN knows, and no id that something 
   const view = ownerView(frame({ commands: [command(), command({ asked_by: "agent-2" })] }), names);
   assert.deepEqual(view.commands.map((one) => [one.title, one.by, one.lines]), [["npm test", "LATCH-03", ["ok 1", "ok 2"]], ["npm test", "An agent", ["ok 1", "ok 2"]]]);
   assert.doesNotMatch(JSON.stringify(view), /cmp_|cmd_|agent-/);
-});
-
-test("there is one way from a frame to a browser, and it is the owner's", () => {
-  for (const name of ["room-computer-screen.ts", "room-computer-screen-relay.ts"]) assert.doesNotMatch(readFileSync(new URL(`../src/core/${name}`, import.meta.url), "utf8"), /visitor|public|guest/i, name);
 });
 
 /* ------------------------------------------------------------ the relay -- */

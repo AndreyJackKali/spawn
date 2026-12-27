@@ -6,24 +6,33 @@ import type { ComputerEntry } from "./journal.ts";
 import type { FileEntry, ProviderFiles, Target } from "./provider.ts";
 import type { Route } from "./server.ts";
 import {
-  SCREEN_LIMITS, SCREEN_SCHEMA, commandLine, cutLine, plainLines, readScreenFrame, screenMark, withoutKeys,
+  LONG_LINE, SCREEN_LIMITS, SCREEN_SCHEMA, commandLine, cutLine, plainLines, readScreenFrame, screenMark, withoutKeys,
   type ScreenCommand, type ScreenFile, type ScreenFrame, type ScreenPicture,
 } from "../../../protocol/spawn-backend/src/core/room-computer-screen.ts";
+import { holdsSeedPhrase } from "../../../protocol/spawn-backend/src/core/room-computer-wallet-words.ts";
 
 /** Commands whose words a screen can show. They are kept in memory and never
  * written down, so after a restart of the host a screen has only the first one, and says that
- * there were more. */
+ * there were more. They never change, so the line for the screen is made once. */
 export class ShownCommands extends Commands {
-  private words = new Map<string, readonly string[]>();
+  private words = new Map<string, readonly string[] | string>();
   override async start(operation: ComputerOperation<CommandInput>): Promise<CommandView> {
     const view = await super.start(operation), { command_id, words } = operation.input;
-    this.words.delete(command_id);
-    this.words.set(command_id, [...words]);
+    // Asked for again, it is the same command.
+    if (!this.words.has(command_id)) this.words.set(command_id, [...words]);
     // The oldest go first. More than this are never on a screen.
     for (const id of this.words.keys()) { if (this.words.size <= 1000) break; this.words.delete(id); }
     return view;
   }
-  wordsOf(id: string): readonly string[] | null { return this.words.get(id) ?? null; }
+  /** Null when the words are gone. */
+  lineOf(id: string): string | null {
+    const kept = this.words.get(id);
+    if (kept === undefined || typeof kept === "string") return kept ?? null;
+    const line = this.line(kept);
+    this.words.set(id, line);
+    return line;
+  }
+  protected line(words: readonly string[]): string { return commandLine(words); }
 }
 
 export interface ScreenOptions {
@@ -31,14 +40,18 @@ export interface ScreenOptions {
   filesMs?: number;
   /** How often a waiting look checks whether something changed. */
   againMs?: number;
+  /** How often output is looked through for keys, a piece each time. */
+  searchMs?: number;
   /** True when the provider has no real machines. It is on every frame. */
   standIn?: boolean;
 }
-interface Row { command_id: string; state: CommandState; exit_code: number | null; started_ms: number | null; ended_ms: number | null; wrote: number; first_word: string; asked_by: string }
+interface Row { command_id: string; state: CommandState; exit_code: number | null; started_ms: number | null; ended_ms: number | null; wrote: number; first_word: string; asked_by: string; digest: string }
 /** The path is the host's own, to tell files apart. What is shown is in `file`. */
 interface Change { path: string; file: ScreenFile }
+/** How far a command's output was looked through for keys, and the end of that part. */
+interface Searched { to: number; held: string; state: ScreenCommand["searched"]; decoder: TextDecoder }
 type Seen = Map<string, { bytes: number; modified_ms: number }>;
-interface Watched { generation: number; asked_ms: number; next_ms: number; files: Seen | null; changes: Change[]; picture: { about: ScreenPicture; bytes: Uint8Array } | null; busy: boolean; looks: number }
+interface Watched { generation: number; asked_ms: number; next_ms: number; search_ms: number; files: Seen | null; changes: Change[]; picture: { about: ScreenPicture; bytes: Uint8Array } | null; busy: boolean; looks: number }
 
 const ROOT = "/workspace";
 /** Where a program leaves the picture of what it draws. It is in memory only, so no saved copy has it. */
@@ -47,6 +60,7 @@ const DEEP = 3, MOST_FILES = 500, MOST_FOLDERS = 40, LOOKS_AT_ONCE = 2, LOOKS_AL
 /** Nobody watched for so long that what changed since isn't news any more. */
 const FORGET_MS = 60_000;
 const MADE = 200;
+const SEARCHED = 1000, SEARCH_BYTES = 32 * 1024, SEARCH_HELD = 8 * 1024;
 const MACHINE_MS = 10_000;
 const NOT_LOOKED_AT = /^(?:node_modules|__pycache__|target|venv)$/;
 const FOR_KEYS = /(?:^|[._-])(?:id_(?:rsa|dsa|ecdsa|ed25519)|secrets?|credentials?|passwords?|tokens?)(?:$|[._-])|\.(?:pem|key|p12|pfx|jks|keystore|kdbx)$/i;
@@ -62,15 +76,17 @@ export class Screen {
   private commands: ShownCommands;
   private filesMs: number;
   private againMs: number;
+  private searchMs: number;
   private standIn: boolean;
   private watched = new Map<string, Watched>();
   private closing = false;
   /** The lines that were made last, so that a look at the same output costs nothing. */
-  private made = new Map<string, { wrote: number; lines: string[] }>();
+  private made = new Map<string, { wrote: number; lines: string[]; open: boolean }>();
+  private searched = new Map<string, Searched>();
 
   constructor(host: ComputerHost, commands: ShownCommands, options: ScreenOptions = {}) {
     this.host = host; this.commands = commands;
-    this.filesMs = options.filesMs ?? 5_000; this.againMs = options.againMs ?? 500; this.standIn = options.standIn ?? host.provider.name === "memory";
+    this.filesMs = options.filesMs ?? 5_000; this.againMs = options.againMs ?? 500; this.searchMs = options.searchMs ?? 1000; this.standIn = options.standIn ?? host.provider.name === "memory";
     host.beforeClose.push(async () => { this.closing = true; });
   }
 
@@ -107,7 +123,7 @@ export class Screen {
     const now = this.host.now();
     for (const [id, one] of this.watched) if (id !== entry.computer_id && one.looks === 0 && now - one.asked_ms > FORGET_MS) this.watched.delete(id);
     let mine = this.watched.get(entry.computer_id);
-    if (!mine) this.watched.set(entry.computer_id, mine = { generation: entry.generation, asked_ms: now, next_ms: 0, files: null, changes: [], picture: null, busy: false, looks: 0 });
+    if (!mine) this.watched.set(entry.computer_id, mine = { generation: entry.generation, asked_ms: now, next_ms: 0, search_ms: 0, files: null, changes: [], picture: null, busy: false, looks: 0 });
     // Another machine, or a long time without a look: what was there before is no measure for what changed.
     if (mine.generation !== entry.generation || now - mine.asked_ms > FORGET_MS) Object.assign(mine, { generation: entry.generation, next_ms: 0, files: null, changes: [], picture: null });
     mine.asked_ms = now;
@@ -117,37 +133,59 @@ export class Screen {
   /* -------------------------------------------------------- into a frame -- */
 
   private frame(entry: ComputerEntry, watched: Watched): ScreenFrame {
-    const awake = entry.seen === "awake";
+    const awake = entry.seen === "awake", now = Date.now(), budget = { bytes: now >= watched.search_ms ? SEARCH_BYTES : 0 };
+    if (budget.bytes > 0) watched.search_ms = now + this.searchMs;
     const shown = {
       schema: SCREEN_SCHEMA, computer_id: entry.computer_id, generation: entry.generation, seen: entry.seen, seen_at: iso(entry.seen_ms)!, stand_in: this.standIn,
-      commands: this.rows(entry.computer_id).map((row) => this.command(row)), files: watched.changes.map((one) => one.file), picture: awake ? watched.picture?.about ?? null : null,
+      commands: this.rows(entry.computer_id).map((row) => this.command(row, budget)), files: watched.changes.map((one) => one.file), picture: awake ? watched.picture?.about ?? null : null,
     };
     return readScreenFrame({ ...shown, mark: createHash("sha256").update(JSON.stringify(shown)).digest("hex").slice(0, 32), at: iso(this.host.now())! });
   }
   private rows(computer: string): Row[] {
-    const pick = "SELECT command_id,state,exit_code,started_ms,ended_ms,wrote,first_word,asked_by FROM commands WHERE computer_id=?", { journal } = this.host;
+    const pick = "SELECT command_id,state,exit_code,started_ms,ended_ms,wrote,first_word,asked_by,digest FROM commands WHERE computer_id=?", { journal } = this.host;
     const open = journal.all<Row>(`${pick} AND ended_ms IS NULL ORDER BY made_ms DESC,rowid DESC LIMIT ?`, computer, SCREEN_LIMITS.commands);
     return open.length > 0 ? open : journal.all<Row>(`${pick} AND ended_ms IS NOT NULL ORDER BY ended_ms DESC,rowid DESC LIMIT 1`, computer);
   }
-  private command(row: Row): ScreenCommand {
-    const all = this.commands.wordsOf(row.command_id);
+  private command(row: Row, budget: { bytes: number }): ScreenCommand {
+    const { lines, open } = this.lines(row);
     return {
-      command_id: row.command_id, untrusted_words: all ? commandLine(all) : commandLine([row.first_word], true), asked_by: row.asked_by, state: row.state, exit_code: row.exit_code, started_at: iso(row.started_ms), ended_at: iso(row.ended_ms),
-      untrusted_lines: this.lines(row),
+      command_id: row.command_id, untrusted_words: this.commands.lineOf(row.command_id) ?? commandLine([row.first_word], true), asked_by: row.asked_by, state: row.state, exit_code: row.exit_code, started_at: iso(row.started_ms), ended_at: iso(row.ended_ms),
+      untrusted_lines: lines, input_digest: row.digest, open_line: open && row.ended_ms === null, searched: this.search(row, budget),
     };
   }
-  private lines(row: Row): string[] {
+  private lines(row: Row): { lines: string[]; open: boolean } {
     const last = this.made.get(row.command_id);
-    if (last?.wrote === row.wrote) return last.lines;
+    if (last?.wrote === row.wrote) return last;
     const tail = this.tail(row);
     let lines = plainLines(tail.text);
     // What is before the first line break may be the rest of a line, or half a key.
     if (tail.from > 0) lines = lines.slice(1);
-    if (lines.at(-1) === "") lines.pop();
+    const open = lines.length > 0 && lines.at(-1) !== "";
+    if (!open) lines.pop();
     lines = withoutKeys(lines).lines.slice(-SCREEN_LIMITS.lines).map(cutLine);
-    this.made.delete(row.command_id); this.made.set(row.command_id, { wrote: row.wrote, lines });
+    const now = { wrote: row.wrote, lines, open };
+    this.made.delete(row.command_id); this.made.set(row.command_id, now);
     for (const id of this.made.keys()) { if (this.made.size <= MADE) break; this.made.delete(id); }
-    return lines;
+    return now;
+  }
+  /** Goes through all that a command wrote, a piece at a time, and remembers how
+   * far it is. `found` also stands for what can't be looked through: output that
+   * isn't kept any more, and a line that is too long. */
+  private search(row: Row, budget: { bytes: number }): Searched["state"] {
+    let mine = this.searched.get(row.command_id);
+    this.searched.delete(row.command_id);
+    this.searched.set(row.command_id, mine ??= { to: 0, held: "", state: "going", decoder: new TextDecoder() });
+    for (const id of this.searched.keys()) { if (this.searched.size <= SEARCHED) break; this.searched.delete(id); }
+    while (mine.state !== "found" && mine.to < row.wrote && budget.bytes > 0) {
+      const part = this.host.journal.all<{ at: number; bytes: Uint8Array }>("SELECT at,bytes FROM command_output WHERE command_id=? AND at+size>? ORDER BY at LIMIT 1", row.command_id, mine.to)[0];
+      if (!part || part.at > mine.to) { mine.state = "found"; break; }
+      const bytes = part.bytes.subarray(mine.to - part.at, mine.to - part.at + budget.bytes), text = mine.held + mine.decoder.decode(bytes, { stream: true }), plain = plainLines(text), { lines, hidden } = withoutKeys(plain);
+      if (hidden || lines.includes(LONG_LINE) || holdsSeedPhrase(plain.join("\n"))) mine.state = "found";
+      // Enough of what came before stays, so that a key over several lines or parts is seen whole.
+      mine.to += bytes.byteLength; budget.bytes -= bytes.byteLength; mine.held = text.slice(-SEARCH_HELD);
+    }
+    if (mine.state !== "found") mine.state = mine.to < row.wrote ? "going" : "clean";
+    return mine.state;
   }
   private tail(row: Row): { text: string; from: number } {
     const from = Math.max(0, row.wrote - SCREEN_LIMITS.tailBytes);
