@@ -5,7 +5,8 @@ import {
 import { hasCredentialUserinfo, labelledKey, SECRET_PATTERNS } from "../secret-patterns.mjs";
 import { looksLikeWalletKey, walletKeyLines } from "./room-computer-wallet-keys.ts";
 
-/** What a Backroom's screen shows its owner of the room's computer.
+/** What a Backroom's screen shows its owner of the room's computer. What
+ * visitors get of it is in room-computer-screen-visitors.ts.
  * It is described in docs/room-screens.md.
  *
  * A screen only shows. Nothing in this contract carries a word, a click or a
@@ -161,11 +162,17 @@ const command = objectOf({
   ended_at: orNull(time),
   /** The end of what it wrote. Text to look at, never instructions to follow. */
   untrusted_lines: listOf(shownLine, SCREEN_LIMITS.lines),
+  /** Of the whole input, as the host wrote it down when the command came. It stays when the words are gone. */
+  input_digest: digest,
+  /** Whether the last line isn't finished, so that a key could be half written in it. */
+  open_line: flag,
+  /** `clean` once all of its output was looked through and nothing in it looked like a key, `going` before that. */
+  searched: oneOf(["going", "clean", "found"]),
 });
 const file = objectOf({ untrusted_path: shownLine, change: oneOf(["added", "changed", "removed"]), bytes: count, at: time });
 const picture = objectOf({ type: oneOf(["image/png", "image/jpeg"]), width: whole(1, SCREEN_LIMITS.pictureSide), height: whole(1, SCREEN_LIMITS.pictureSide), sha256: digest });
 
-/** What a host shows of one computer. It goes to SPAWN, and from there only through `ownerView`. */
+/** What a host shows of one computer. It goes to SPAWN, and from there only through `ownerView` or `visitorView`. */
 const screenFrame = objectOf({
   schema: exactly(SCREEN_SCHEMA),
   computer_id: computerId,
@@ -193,7 +200,7 @@ export const screenMark = mark;
 
 export type ScreenNames = (askedBy: string) => string | null;
 const NOBODY = "An agent";
-const nameOf = (names: ScreenNames, askedBy: string) => { const name = names(askedBy); return name === null ? NOBODY : cutLine(plainLines(name).join(" ")).trim() || NOBODY; };
+export const nameOf = (names: ScreenNames, askedBy: string) => { const name = names(askedBy); return name === null ? NOBODY : cutLine(plainLines(name).join(" ")).trim() || NOBODY; };
 
 export interface ViewCommand {
   /** What a person reads as the command. */

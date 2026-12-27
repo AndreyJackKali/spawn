@@ -14,7 +14,7 @@ import { serveDemo } from "./serve.ts";
 const [three, out] = process.argv.slice(2);
 if (!three || !out) throw new Error("give a folder with three.js, and one for pictures");
 mkdirSync(out, { recursive: true });
-const profile = mkdtempSync(join(tmpdir(), "screen-chrome-")), demo = await serveDemo({ three, paceMs: 900 });
+const profile = mkdtempSync(join(tmpdir(), "screen-chrome-")), demo = await serveDemo({ three, paceMs: 900, visitorDelayMs: 4_000 });
 const chrome = spawn(process.env["CHROME"] ?? "google-chrome", ["--headless=new", "--no-first-run", "--disable-gpu-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--hide-scrollbars", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 
 type Said = { id?: number; sessionId?: string; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message: string } };
@@ -66,9 +66,18 @@ try {
   }
   {
     const other = await page("/demo/page.html?as=somebody", 900, 700);
-    await other.until(`${text}.includes("Only its owner sees this screen")`);
+    await other.until(`${text}.includes("keeps its screen to itself")`);
     await sleep(1500);
     assert.doesNotMatch(await other.js<string>(text), /season|game|STAND-IN/); said("anybody else is shown nothing, not even that there is a computer"); await other.close();
+    const visitor = await page("/demo/page.html?as=visitor", 900, 700), again = "panel.mount(null), panel.mount(document.getElementById('host'))";
+    await visitor.until(`${text}.includes("keeps its screen to itself")`); said("a visitor gets the same word before the owner turns it on");
+    demo.choose("activity"); await visitor.js(again); await visitor.until(`${text}.includes("a program")`);
+    assert.doesNotMatch(await visitor.js<string>(text), /season|game/); await visitor.keep("page-visitor-activity.jpg"); said("then that work goes on, without a word of it");
+    demo.choose("output", ["season", "--seed", "71"]); await sleep(6000);
+    assert.doesNotMatch(await visitor.js<string>(text), /season|game/); said("not the output of a command that began before it was picked");
+    await demo.run(["season", "--seed", "71"]); await visitor.until(`${text}.includes("game  1")`); await visitor.keep("page-visitor-output.jpg"); said("then one that began after, a little later");
+    demo.choose("off"); await visitor.until(`${text}.includes("keeps its screen to itself")`, 3000);
+    assert.doesNotMatch(await visitor.js<string>(text), /season|game/); said("and nothing at once when it is turned off"); await visitor.close();
   }
   await demo.run(["season", "--seed", "72"]);
   const room = await page("/demo/room.html?manual", 1280, 720);

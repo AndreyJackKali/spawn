@@ -8,6 +8,8 @@ SPAWN-owned source in this repository is Apache-2.0. See `LICENSE`. Third-party 
 
 The git tree contains source, tests, the Apache-2.0 license, docs, and one in-repo pure-JavaScript substitute (`spawn-token/packages/bigint-buffer`). There are no fonts, images, models, shaders, audio, video, or other bundled binary assets.
 
+`protocol/spawn-backend/src/core/room-computer-wallet-words.ts` holds the 2,048 English words of [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) (MIT), to recognize seed phrases.
+
 Test fixtures are synthetic. They are not copied artwork or production account data.
 
 ## Accepted third-party terms

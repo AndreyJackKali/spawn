@@ -6,13 +6,14 @@ import { ProviderError } from "../src/provider.ts";
 import { PICTURES, Screen, ShownCommands, measure, screenRoutes } from "../src/screen.ts";
 import { HostBench, newId } from "../src/testing/host-bench.ts";
 import { HIDDEN_LINE, LONG_LINE, SCREEN_LIMITS } from "../../../protocol/spawn-backend/src/core/room-computer-screen.ts";
+import { VISITORS_SCHEMA, readVisitorSetting, startedPick, visitorView, type StartedPick } from "../../../protocol/spawn-backend/src/core/room-computer-screen-visitors.ts";
 
 type Bench = HostBench & { commands: ShownCommands; screen: Screen };
-function open(t: TestContext, make?: ConstructorParameters<typeof HostBench>[0], Shown = ShownCommands): Bench {
+function open(t: TestContext, make?: ConstructorParameters<typeof HostBench>[0], Shown = ShownCommands, searchMs = 0): Bench {
   const bench = new HostBench(make, (host, self) => {
     const mine = self as Bench;
     mine.commands = new Shown(host, { gatherMs: 1, againMs: [1, 5], restMs: 200 });
-    mine.screen = new Screen(host, mine.commands, { filesMs: 0, againMs: 2 });
+    mine.screen = new Screen(host, mine.commands, { filesMs: 0, againMs: 2, searchMs });
   }) as Bench;
   t.after(() => bench.close());
   return bench;
@@ -178,6 +179,59 @@ test("a command is shown as it is, and can't pass for another one", async (t) =>
   assert.equal(await shown(["echo", "\u202eab", "a\nb"]), "echo $'\\u202eab' $'a\\nb'");
   assert.equal(await shown(["echo", `${key.slice(0, 9)}\u200b${key.slice(9)}`]), HIDDEN_LINE, "a key that a hidden letter takes apart");
   assert.equal(await shown(["echo", key, "x".repeat(4200)]), LONG_LINE, "too long to look through");
+});
+
+test("no command passes for one that the owner picked, whatever its words, also after a restart of the host", async (t) => {
+  const b = open(t), id = await awake(b);
+  disk(b).set("/workspace/diary.txt", file("dear diary\n")); disk(b).set("/workspace/other", { type: "folder", modified_ms: 1 }); disk(b).set("/workspace/other/notes.txt", file("dear diary, elsewhere\n")); disk(b).set("/workspace/notes.txt", file("for everybody\n"));
+  const long = "./".repeat(90), shown = [["echo", "hi"], ["cat"], ["cat", "notes.txt"], ["cat", `${long}notes.txt`]].map((words) => ({ words, folder: "" }));
+  const setting = readVisitorSetting({ schema: VISITORS_SCHEMA, room_id: "room_1", owner: "own_1", revision: 1, visitors: "output", shown }), records: StartedPick[] = [];
+  // As SPAWN does it: the record is written before the command goes to the host.
+  const start = async (words: string[], over: Partial<CommandInput> = {}) => {
+    const input = { command_id: `cmd_${randomBytes(12).toString("hex")}`, words, folder: "", time_limit_seconds: 600, asked_by: "agent-1", ...over }, record = startedPick(id, input, "own_1", setting);
+    if (record) records.push(record);
+    await run(b, id, words, input);
+    await until(async () => { const one = (await b.screen.look(id)).commands[0]; return one?.command_id === input.command_id && one.ended_at; });
+  };
+  const visitor = async () => visitorView(await b.screen.look(id), "room_1", "own_1", { private: false, personal: false, setting, started: records }, () => null, { output: true })!.commands[0]!;
+  for (const [words, over] of [[["sh", "-c", "cat diary.txt", "\b".repeat(60) + "echo", "hi"]], [["cat", "diary.txt"]], [["cat", `${long}diary.txt`]], [["cat", "notes.txt"], { folder: "other" }], [["cat", "./notes.txt"]]] as [string[], Partial<CommandInput>?][]) {
+    await start(words, over);
+    for (const restarted of [false, true]) { if (restarted) await b.restart(); const seen = await visitor(); assert.equal(seen.lines, null, words.join(" ")); assert.doesNotMatch(JSON.stringify(seen), /diary|notes/); }
+  }
+  await start(["cat", "notes.txt"]);
+  assert.deepEqual([(await visitor()).title, (await visitor()).lines], ["cat notes.txt", ["for everybody"]]);
+  await b.restart();
+  assert.deepEqual([(await visitor()).title, (await visitor()).lines], ["cat notes.txt", ["for everybody"]], "the record knows it, though the host's memory is gone");
+  // A record that somebody mixed up fits no other command.
+  const last = (await b.screen.look(id)).commands[0]!;
+  await start(["cat", "diary.txt"]); const secret = (await b.screen.look(id)).commands[0]!;
+  records.push({ ...records.find((one) => one.command_id === last.command_id)!, command_id: secret.command_id });
+  assert.equal((await visitor()).lines, null);
+});
+
+test("one thing like a key anywhere in the output makes all of it unclean, also when it has scrolled away", async (t) => {
+  const b = open(t), id = await awake(b), searched = async () => (await b.screen.look(id)).commands[0]!.searched, clean = async () => (await searched()) === "clean";
+  const show = async (text: string) => { disk(b).set("/workspace/out", file(text)); const command = await run(b, id, ["cat", "out"]); await until(async () => { const one = (await b.screen.look(id)).commands[0]; return one?.command_id === command && one.ended_at; }); for (let look = 0; look < 12; look++) await clean(); };
+  const phrase = "zoo zebra youth wrist worth world wing wife wide wheel welcome wealth".split(" ").join("\n");
+  const much = "an ordinary line of output\n".repeat(6000);
+  await show(much); assert.equal(await clean(), true);
+  await b.restart(); assert.equal(await searched(), "going", "not before all of it was looked through"); for (let look = 0; look < 8; look++) await clean(); assert.equal(await clean(), true);
+  await show(key + "\n" + much); assert.equal(await clean(), false); assert.ok((await b.screen.look(id)).commands[0]!.untrusted_lines.every((line) => line !== HIDDEN_LINE), "it is out of sight");
+  await b.restart(); await clean(); assert.equal(await clean(), false, "a host that starts anew looks again");
+  const at = 32 * 1024 - 20; await show("x\n".repeat(at / 2) + key + "\n" + much); assert.equal(await clean(), false, "a key across two pieces");
+  await show(phrase + "\n" + much); assert.equal(await searched(), "found", "a seed phrase with one word on each line");
+  await show("x\n".repeat(at / 2) + phrase + "\n" + much); assert.equal(await searched(), "found", "a phrase across two pieces");
+  await show(much); b.host.journal.run("DELETE FROM command_output WHERE at=0"); await b.restart(); for (let look = 0; look < 8; look++) await clean();
+  assert.equal(await searched(), "found", "the beginning isn't kept any more");
+  await show("y".repeat(5000) + "\n"); assert.equal(await clean(), false, "a line too long to look through");
+});
+
+test("output is looked through a piece at a time, however often somebody looks", async (t) => {
+  const b = open(t, undefined, ShownCommands, 3_600_000), id = await awake(b);
+  disk(b).set("/workspace/out", file("an ordinary line of output\n".repeat(6000)));
+  await run(b, id, ["cat", "out"]);
+  await until(async () => (await b.screen.look(id)).commands[0]?.ended_at);
+  for (let look = 0; look < 20; look++) assert.equal((await b.screen.look(id)).commands[0]!.searched, "going");
 });
 
 test("its two calls only read, and refuse what isn't asked in the agreed form", async (t) => {

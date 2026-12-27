@@ -50,6 +50,11 @@ test("a line that is too long is cut to the surface, and files say what happened
   const ctx = sheet(); paint(ctx, describe(view({ commands: [command({ title: "x".repeat(400) })], files: [{ name: "table.csv", change: "added", bytes: 1536, at }] }), { now }));
   assert.ok(ctx.drawn.every((text) => text.length <= 160)); for (const text of ["ok 1", "+", "table.csv", "1.5 KB"]) assert.ok(ctx.drawn.includes(text), text);
 });
+test("a visitor's view says how many files of which kind, and leaves out what isn't shown", () => {
+  const shown = describe(view({ commands: [command({ title: "a program", lines: null })], file_kinds: [{ kind: "tables", count: 2 }] }), { now });
+  assert.deepEqual([shown.lead.lines, shown.kinds], [null, ["tables: 2"]]);
+  for (const far of [true, false]) { const ctx = sheet(); paint(ctx, shown, { far }); assert.ok(ctx.drawn.includes("a program")); assert.equal(ctx.drawn.includes("tables: 2"), !far); }
+});
 
 class Source {
   static all = [];

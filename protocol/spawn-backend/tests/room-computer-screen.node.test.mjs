@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ComputerRefusal } from "../src/core/room-computer.ts";
 import { HIDDEN_LINE, LONG_LINE, SCREEN_LIMITS, SCREEN_SCHEMA, commandLine, cutLine, ownerView, plainLines, readScreenFrame, shownWords, withoutKeys } from "../src/core/room-computer-screen.ts";
 import { ScreenRelay, screenStream } from "../src/core/room-computer-screen-relay.ts";
 
 const at = "2027-01-04T18:20:11.000Z", computer = "cmp_" + "a".repeat(20);
-const command = (over = {}) => ({ command_id: "cmd_" + "c".repeat(20), untrusted_words: "npm test", asked_by: "agent-1", state: "running", exit_code: null, started_at: at, ended_at: null, untrusted_lines: ["ok 1", "ok 2"], ...over });
+const command = (over = {}) => ({ command_id: "cmd_" + "c".repeat(20), untrusted_words: "npm test", asked_by: "agent-1", state: "running", exit_code: null, started_at: at, ended_at: null, untrusted_lines: ["ok 1", "ok 2"], input_digest: "sha256:" + "d".repeat(64), open_line: false, searched: "clean", ...over });
 const frame = (over = {}) => ({ schema: SCREEN_SCHEMA, computer_id: computer, generation: 1, mark: "0".repeat(32), at, seen: "awake", seen_at: at, stand_in: false, commands: [command()], files: [{ untrusted_path: "diary/march.md", change: "added", bytes: 10, at }], picture: null, ...over });
 const names = (id) => (id === "agent-1" ? "LATCH-03" : null);
 // Made up here, so that no key stands in the source.
@@ -93,10 +92,6 @@ test("the owner's view has the names that SPAWN knows, and no id that something 
   const view = ownerView(frame({ commands: [command(), command({ asked_by: "agent-2" })] }), names);
   assert.deepEqual(view.commands.map((one) => [one.title, one.by, one.lines]), [["npm test", "LATCH-03", ["ok 1", "ok 2"]], ["npm test", "An agent", ["ok 1", "ok 2"]]]);
   assert.doesNotMatch(JSON.stringify(view), /cmp_|cmd_|agent-/);
-});
-
-test("there is one way from a frame to a browser, and it is the owner's", () => {
-  for (const name of ["room-computer-screen.ts", "room-computer-screen-relay.ts"]) assert.doesNotMatch(readFileSync(new URL(`../src/core/${name}`, import.meta.url), "utf8"), /visitor|public|guest/i, name);
 });
 
 /* ------------------------------------------------------------ the relay -- */
