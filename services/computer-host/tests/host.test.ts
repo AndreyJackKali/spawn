@@ -221,6 +221,213 @@ test("health says so when the provider doesn't answer", async (t) => {
   assert.equal((await b.host.health()).provider.answers, false);
 });
 
+/* ---- faults that a review found, each repeated here ---- */
+
+const KEEP = { workspace: { from: "keep" as const, saved_copy: null } };
+const workspaceOf = (b: HostBench) => [...b.server.disks.values()].filter((disk) => disk.kind === "workspace");
+const write = (b: HostBench, id: string, generation = 1) => b.host.provider.files.write({ computer_id: id, generation }, "/workspace/mine.txt", Buffer.from("mine"));
+const read = async (b: HostBench, id: string, generation: number) => Buffer.from(await b.host.provider.files.read({ computer_id: id, generation }, "/workspace/mine.txt", 0, 100)).toString();
+/** Lets the test act at one moment inside a call to the provider. */
+function during(b: HostBench, call: "list" | "ensure" | "observe" | "discard" | "stop", act: (go: () => Promise<unknown>, nth: number) => Promise<unknown>): void {
+  const provider = b.host.provider as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>, real = provider[call]!.bind(provider);
+  let nth = 0;
+  provider[call] = (...args) => act(() => real(...args), ++nth);
+}
+
+test("a sweep never takes the files of a computer that is being replaced", async (t) => {
+  // It slept, was reset, and the server is full by then.
+  const full = bench(t), id = newId("cmp");
+  await done(full, id, 1); await write(full, id); await done(full, id, 1, { wanted: "asleep" });
+  full.server.memoryBytes = 0;
+  assert.equal((await done(full, id, 2, KEEP)).seen, "waiting");
+  full.ms += SWEEP_MS; await full.host.sweep();
+  // The room is turned off, and time goes by again.
+  assert.equal((await done(full, id, 2, { ...KEEP, wanted: "off", lease_generation: 2 })).seen, "off");
+  full.ms += SWEEP_MS; await full.host.sweep(); await full.host.look();
+  assert.equal(full.host.report(id)!.seen, "off");
+  full.server.memoryBytes = 32 * 1024 ** 3;
+  assert.equal((await done(full, id, 2, { ...KEEP, lease_generation: 3 })).seen, "awake");
+  assert.equal(await read(full, id, 2), "mine");
+
+  // The sweep comes in the middle of a reset.
+  const middle = bench(t), other = newId("cmp");
+  await done(middle, other, 1); await write(middle, other); middle.ms += SWEEP_MS;
+  let swept = -1;
+  const provider = middle.host.provider as unknown as { mustFit(spec: unknown): Promise<void> }, fits = provider.mustFit.bind(provider);
+  provider.mustFit = async (spec) => { await fits(spec); swept = await middle.host.sweep(); };
+  assert.equal((await done(middle, other, 2, KEEP)).seen, "awake");
+  assert.deepEqual([swept, await read(middle, other, 2)], [0, "mine"]);
+
+  // The replacement gave up before the old machine went.
+  const gaveUp = bench(t), third = newId("cmp");
+  await done(gaveUp, third, 1); await write(gaveUp, third);
+  during(gaveUp, "ensure", async (go, nth) => { if (nth <= 8) throw new ProviderError("unreachable"); return go(); });
+  assert.equal((await done(gaveUp, third, 2, KEEP)).operation?.state, "failed");
+  gaveUp.ms += SWEEP_MS; await gaveUp.host.sweep();
+  assert.equal(workspaceOf(gaveUp).length, 1);
+  assert.equal((await done(gaveUp, third, 2, KEEP)).seen, "awake");
+  assert.equal(await read(gaveUp, third, 2), "mine");
+});
+
+test("a sweep after the journal was lost leaves what it doesn't know", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1); await write(b, id); await done(b, id, 1, { wanted: "asleep" });
+  b.server.memoryBytes = 0; await done(b, id, 2, KEEP);
+  b.host.journal.run("DELETE FROM computers"); b.host.journal.run("DELETE FROM operations");
+  b.ms += SWEEP_MS; await b.host.look(); await b.host.sweep();
+  assert.equal(workspaceOf(b).length, 1);
+});
+
+test("a look that began before a machine was made or replaced doesn't call it gone", async (t) => {
+  for (const before of [false, true]) {
+    const b = bench(t), id = newId("cmp");
+    if (before) { await done(b, id, 1); await write(b, id); }
+    let let_go = () => {};
+    const gate = new Promise<void>((resolve) => { let_go = resolve; });
+    during(b, "list", async (go) => { const found = await go(); await gate; return found; });
+    const looking = b.host.look();
+    await done(b, id, 2, before ? KEEP : {});
+    let_go(); await looking;
+    assert.deepEqual([b.host.report(id)!.seen, b.ports.open.size, b.logged.includes("machine_gone"), b.logged.includes("found_without_record")], ["awake", 1, false, false]);
+    b.ms += SWEEP_MS; await b.host.sweep();
+    assert.equal(b.server.machines.size, 1);
+  }
+});
+
+test("a list that misses a machine isn't believed alone", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1);
+  during(b, "list", async () => []);
+  await b.host.look();
+  assert.deepEqual([b.host.report(id)!.seen, b.ports.open.size], ["awake", 1]);
+});
+
+test("nothing is opened under an older lease than the newest one named", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1, { lease_generation: 5 });
+  assert.throws(() => b.host.accept("ensure", b.ensure(id, 1, { lease_generation: 3 })), refusal("COMPUTER_GENERATION_STALE"));
+  await done(b, id, 1, { wanted: "off", lease_generation: 6 });
+  assert.throws(() => b.host.accept("ensure", b.ensure(id, 1, { lease_generation: 5 })), refusal("COMPUTER_GENERATION_STALE"));
+  assert.throws(() => b.host.accept("ensure", b.ensure(id, 2, { lease_generation: 5 })), refusal("COMPUTER_GENERATION_STALE"));
+  assert.deepEqual([b.host.report(id)!.seen, b.ports.open.size], ["off", 0]);
+});
+
+test("turning the room off takes the place of a wake at any of its steps, and nothing stays open", async (t) => {
+  for (let at = 1; ; at++) {
+    const b = bench(t), id = newId("cmp"), wake = b.ensure(id, 1), off = b.ensure(id, 1, { wanted: "off", lease_generation: 2 });
+    let steps = 0, taken = false;
+    const step = b.ports.step, before = b.server.between;
+    const look = () => { if (!taken && ++steps === at) { taken = true; b.host.accept("ensure", off); } };
+    b.ports.step = () => { step(); look(); };
+    b.server.between = (call, when) => { before(call, when); look(); };
+    b.host.accept("ensure", wake); await b.settle(); await b.host.idle();
+    if (!taken) { assert.ok(at > 8, `only ${at} steps`); break; }
+    const where = `at step ${at}`;
+    assert.deepEqual([b.host.report(id, wake.op_id)!.operation?.state, b.host.report(id, off.op_id)!.operation?.state], ["failed", "done"], where);
+    assert.deepEqual([b.ports.open.size, [...b.server.machines.values()].filter((machine) => machine.state === "running").length], [0, 0], where);
+    assert.ok(["off", "none"].includes(b.host.report(id)!.seen), where);
+    // And on again.
+    assert.equal((await done(b, id, 1, { lease_generation: 3 })).seen, "awake", where);
+  }
+});
+
+test("new rules don't open a machine that can reach something else by now", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1);
+  [...b.server.machines.values()][0]!.may_reach = "something";
+  const report = await done(b, id, 1, { rules: { sites: ["pypi.org"], keys: [] } });
+  assert.deepEqual([report.operation?.state, report.problem?.code, b.ports.open.size, [...b.server.machines.values()][0]!.state], ["failed", "COMPUTER_RULES_DIFFER", 0, "stopped"]);
+});
+
+test("an error nobody thought of is tried again with pauses, and then given up", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  let tries = 0;
+  b.ports.gateway.open = async () => { tries++; throw new TypeError("fetch failed"); };
+  const operation = b.ensure(id, 1);
+  b.host.accept("ensure", operation);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(tries, 1, "it didn't wait");
+  await b.settle();
+  assert.deepEqual([tries, b.host.report(id, operation.op_id)!.operation?.state], [8, "failed"]);
+  assert.equal((await done(b, id, 1, { wanted: "off", lease_generation: 2 })).seen, "off");
+});
+
+test("a workspace that was only half put back is not kept", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  b.ports.fill = async (target) => { await b.host.provider.files.write(target, "/workspace/a.txt", Buffer.from("a")); throw new ProviderError("unreachable"); };
+  assert.equal((await done(b, id, 1, { workspace: { from: "saved", saved_copy: saved } })).operation?.state, "failed");
+  assert.throws(() => b.host.accept("ensure", b.ensure(id, 2, KEEP)), refusal("COMPUTER_REQUEST_INVALID"));
+  b.ports.fill = null;
+  assert.equal((await done(b, id, 2, { workspace: { from: "saved", saved_copy: saved } })).seen, "awake");
+  assert.equal((await done(b, id, 3, KEEP)).seen, "awake");
+});
+
+test("off stops the old machine too, when the new one was never made", async (t) => {
+  for (const wanted of ["off", "asleep"] as const) {
+    const b = bench(t), id = newId("cmp");
+    await done(b, id, 1); await write(b, id);
+    during(b, "ensure", async (go, nth) => { if (nth <= 8) throw new ProviderError("unreachable"); return go(); });
+    await done(b, id, 2, KEEP);
+    const report = await done(b, id, 2, { ...KEEP, wanted, lease_generation: 2 });
+    assert.deepEqual([report.operation?.state, report.seen, [...b.server.machines.values()][0]!.state], ["done", "off", "stopped"]);
+    await b.host.look();
+    assert.equal(b.host.report(id)!.seen, "off");
+    assert.equal((await done(b, id, 2, { ...KEEP, lease_generation: 3 })).seen, "awake");
+    assert.equal(await read(b, id, 2), "mine");
+  }
+});
+
+test("a reset of a failed computer is answered as what it is: taken in", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  b.ports.agentAnswers = [false, false];
+  assert.equal((await done(b, id, 1)).seen, "failed");
+  const report = b.host.accept("ensure", b.ensure(id, 2, KEEP));
+  assert.deepEqual([report.generation, report.seen, report.operation?.state], [2, "preparing", "accepted"]);
+  await b.settle();
+  assert.equal(b.host.report(id)!.seen, "awake");
+  // One that isn't to run keeps saying what was wrong.
+  b.ports.agentAnswers = [false, false];
+  await done(b, id, 3, KEEP);
+  assert.deepEqual([b.host.accept("ensure", b.ensure(id, 4, { ...KEEP, wanted: "off" })).problem?.code], ["COMPUTER_IDENTITY_NOT_RENEWED"]);
+});
+
+test("a machine that is awake says nothing about the one that is to replace it", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1);
+  const report = b.host.accept("ensure", b.ensure(id, 2, KEEP));
+  assert.deepEqual([report.generation, report.seen, report.lease_generation], [2, "preparing", 0]);
+  await b.settle();
+});
+
+test("a restart is done only when the machine was restarted", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  await done(b, id, 1);
+  const machine = [...b.server.machines.values()][0]!, boots = machine.boots;
+  // It hangs, so it gives no mark at first, and the first stop isn't answered.
+  during(b, "observe", async (go, nth) => { const view = await go() as Record<string, unknown>; return nth === 1 ? { ...view, boot: null } : view; });
+  during(b, "stop", async (go, nth) => { if (nth === 1) throw new ProviderError("unreachable"); return go(); });
+  assert.equal((await done(b, id, 1, { restart: true })).operation?.state, "done");
+  assert.equal(machine.boots, boots + 1);
+});
+
+test("an operation of a kind it doesn't know is refused, and a machine that was taken away stays away", async (t) => {
+  const b = bench(t), id = newId("cmp"), other = newId("cmp");
+  await done(b, id, 1); const elsewhere = await done(b, other, 1);
+  assert.throws(() => b.host.accept("fly", b.ensure(id, 1) as never), refusal("COMPUTER_REQUEST_INVALID"));
+  assert.equal(b.host.report(id, elsewhere.operation!.op_id)!.operation, null, "another computer's operation");
+  await done(b, id, 1, { wanted: "removed" });
+  for (const wanted of ["awake", "off"] as const) assert.throws(() => b.host.accept("ensure", b.ensure(id, 1, { wanted })), refusal("COMPUTER_GENERATION_STALE"));
+  assert.equal((await done(b, id, 1, { wanted: "removed" })).operation?.state, "done");
+  assert.equal((await done(b, id, 2)).seen, "awake");
+});
+
+test("a machine without an identity is replaced once, also when the first word about that was lost", async (t) => {
+  const b = bench(t), id = newId("cmp");
+  b.ports.agentAnswers = [false, false];
+  during(b, "discard", async (go, nth) => { if (nth === 1) throw new ProviderError("unclear"); return go(); });
+  assert.equal((await done(b, id, 1)).seen, "awake");
+});
+
 /** Each story is told once without a fault, and then once for every step at which the host can die. */
 const STORIES: Record<string, { before: [number, Partial<DesiredComputer>][]; then: [number, Partial<DesiredComputer>]; seen: string }> = {
   make: { before: [], then: [1, {}], seen: "awake" },
@@ -258,6 +465,31 @@ for (const [name, story] of Object.entries(STORIES)) {
       await b.host.sweep();
       const things = [b.server.machines.size, b.server.disks.size, b.server.networks.size];
       assert.deepEqual(things, story.seen === "removed" ? [0, 0, 0] : [1, 2, 1], where);
+      if (name === "restart") assert.equal([...b.server.machines.values()][0]!.boots, boots + 1, where);
+      if (name === "replace") assert.equal((await b.host.provider.files.stat({ ...kept, generation: 2 }, "/workspace/kept.txt"))?.bytes, 4, where);
+    }
+  });
+}
+for (const [name, story] of Object.entries(STORIES)) {
+  test(`a look and a sweep at any step of "${name}" do no harm`, async (t) => {
+    for (let at = 1; ; at++) {
+      const b = bench(t), id = newId("cmp"), kept: Target = { computer_id: id, generation: 1 };
+      for (const [generation, over] of story.before) await done(b, id, generation, over);
+      if (story.before.length === 1) await b.host.provider.files.write(kept, "/workspace/kept.txt", Buffer.from("kept"));
+      b.ms += SWEEP_MS;
+      const boots = [...b.server.machines.values()][0]?.boots ?? 0, step = b.ports.step, between = b.server.between;
+      let steps = 0, work: Promise<unknown> | null = null;
+      const meet = () => { if (!work && ++steps === at) work = Promise.all([b.host.look(), b.host.sweep()]); };
+      b.ports.step = () => { step(); meet(); };
+      b.server.between = (call, when) => { between(call, when); meet(); };
+      const report = await done(b, id, ...story.then);
+      if (!work) { assert.ok(at > 2, `only ${at} steps`); break; }
+      await work; await b.host.idle();
+      const where = `at step ${at}`, after = b.host.report(id)!;
+      assert.deepEqual([report.operation?.state, after.seen, b.ports.open.has(id)], ["done", story.seen, story.seen === "awake"], where);
+      await b.host.look(); b.ms += SWEEP_MS; await b.host.sweep();
+      assert.equal(b.host.report(id)!.seen, story.seen, where);
+      assert.deepEqual([b.server.machines.size, b.server.disks.size, b.server.networks.size], story.seen === "removed" ? [0, 0, 0] : [1, 2, 1], where);
       if (name === "restart") assert.equal([...b.server.machines.values()][0]!.boots, boots + 1, where);
       if (name === "replace") assert.equal((await b.host.provider.files.stat({ ...kept, generation: 2 }, "/workspace/kept.txt"))?.bytes, 4, where);
     }

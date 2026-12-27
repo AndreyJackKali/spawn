@@ -15,10 +15,14 @@ export interface ComputerEntry {
   seen_ms: number;
   /** The room lease that the way out was opened with. 0 while it is closed. */
   open_lease: number;
+  /** The newest room lease SPAWN ever named for it. Nothing is opened under an older one. */
+  newest_lease: number;
   /** The generation whose machine took on an identity of its own. */
   identity_generation: number;
   /** The generation whose workspace was filled from a saved copy, or needed none. */
   filled_generation: number;
+  /** The generation whose workspace a saved copy was being put into. Newer than the filled one while that is half done. */
+  filling_generation: number;
   /** Whether this generation's machine was made on this server. */
   made: boolean;
   /** The provider's mark of the last start it saw, to notice one that nobody asked for. */

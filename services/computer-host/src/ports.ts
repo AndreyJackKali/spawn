@@ -18,7 +18,8 @@ export interface RoomAgentPort {
   renew(target: Target): Promise<boolean>;
 }
 
-/** Puts a saved copy into the empty workspace of a new machine. */
+/** Puts a saved copy into the workspace of a new machine. After a try that broke
+ * off it is called again, and starts by emptying what that one left. */
 export interface RestorePort {
   restore(target: Target, copy: Pick<SavedCopyPin, "id" | "digest">): Promise<void>;
 }

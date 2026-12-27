@@ -18,6 +18,8 @@ The service that will run beside virtax and give every Backroom a computer. [The
 - **An operation is written down before anything is done.** After a crash the host looks at what is there and goes on to what is wanted.
 - **A computer is shut first and opened last.** Between the two it gets its own identity, and its network, disks and tool set are read back and compared with what was asked. Any difference keeps it shut.
 - **Lost answers are looked up.** After eight tries the host gives the operation back to SPAWN.
+- **The newest room lease wins.** Nothing is opened under an older one, and turning a room off takes the place of a wake that is still under way.
+- **A clean-up never takes what may be the only files.** It leaves a computer alone while anything is under way, until its own machine has its workspace, and when the journal doesn't know it.
 - **Nothing opens by itself.** After a power cut or a lost journal, machines are taken in shut, and SPAWN's next operation opens them.
 
 The contract with SPAWN is not copied here: [`src/contract.ts`](src/contract.ts) loads [`room-computer.ts`](../../protocol/spawn-backend/src/core/room-computer.ts), so there is one.
