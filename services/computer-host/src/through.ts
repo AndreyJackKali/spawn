@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { parseArgs } from "node:util";
+import { lookupWith, type Lookup } from "../../computer-gateway/src/connect.ts";
 import { Wrong } from "./checks.ts";
 import { COMPUTER_SCHEMA, commandHasEnded, makeOperation, readCommandView, readLeaseAnswers, readReport, type CommandInput, type ComputerReport, type DesiredComputer } from "./contract.ts";
 import type { Caller } from "./cuts.ts";
@@ -13,7 +14,8 @@ import { serverAddresses } from "./reach.ts";
  * The gateway refuses any address and any name that isn't on the room's list. So the
  * list holds names here that lead to addresses inside, as an owner could be talked
  * into. Each has to be refused because of where it leads. A gateway that only didn't
- * get through says something else, and then the wall wasn't tried. */
+ * get through says something else, and then the wall wasn't tried. Nor was it when a
+ * name server answers with another address, as some do for names that they don't like. */
 export type How = "tunnel" | "plain" | "key";
 export interface Try { how: How; to: string }
 /** What the gateway said, or `passed` with the status of whoever answered behind it. */
@@ -36,12 +38,17 @@ const MINE = `console.log('mine '+JSON.stringify(Object.values(require('os').net
 
 /** Itself, private networks, what clouds answer their servers on, and the same in IPv6. */
 export const INSIDE = ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1", "100.64.0.1", "169.254.169.254", "168.63.129.16", "::1", "fd00::1", "::ffff:127.0.0.1"];
+/** One way to write each address. */
+function short(address: string): string {
+  const kind = isIP(address);
+  if (kind === 0) throw new Error(`not an address: ${address}`);
+  return kind === 4 ? address : new URL(`http://[${address}]`).hostname.slice(1, -1);
+}
 /** The name that leads to an address, by a public service that reads it from the name itself. */
 export function nameFor(address: string, zone: string): string {
   if (isIP(address) === 4) return `${address.replaceAll(".", "-")}.${zone}`;
-  if (isIP(address) !== 6) throw new Error(`not an address: ${address}`);
   // In full, since a name can't begin with a hyphen. Each part has four digits, or `0-0-0-0` would be read as an IPv4 address too.
-  const [head = "", tail] = new URL(`http://[${address}]`).hostname.slice(1, -1).split("::"), left = head.split(":").filter(Boolean), right = (tail ?? "").split(":").filter(Boolean);
+  const [head = "", tail] = short(address).split("::"), left = head.split(":").filter(Boolean), right = (tail ?? "").split(":").filter(Boolean);
   return `${[...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right].map((part) => part.padStart(4, "0")).join("-")}.${zone}`;
 }
 
@@ -60,16 +67,18 @@ export interface ThroughOptions {
   site: string;
   /** Where names that hold an address lead to it. */
   zone: string;
+  /** Asks the name servers that the gateway asks. */
+  lookup: Lookup;
   /** Addresses of this server, and of any other that no computer may reach. */
   servers: readonly string[];
   patience?: number; pace?: number;
   say?: (line: Record<string, unknown>) => void;
 }
-/** Each list has room for 50 names, and one is the public site. */
-const LIST = 49, KEYS = 16;
+/** Each list has room for 50 names. One is the public site, and one holds its address. */
+const LIST = 48, KEYS = 16;
 /** Resolves when the public site was reached and nothing else was. Its computers go in any case. */
 export async function through(host: Caller, given: ThroughOptions): Promise<void> {
-  const { say = () => {}, patience = 300_000, pace = 50, site, zone } = given, made: string[] = [];
+  const { say = () => {}, patience = 300_000, pace = 50, site, zone, lookup } = given, made: string[] = [];
   const about = (computer_id: string) => ({ op_id: id("op"), computer_id, generation: 1, expires_at: new Date(Date.now() + 15 * 60_000).toISOString() });
   const want = async (computer_id: string, wanted: "awake" | "removed", sites: string[] = [], keys: string[] = []): Promise<void> => {
     // A newer lease ends whatever is still under way.
@@ -96,9 +105,18 @@ export async function through(host: Caller, given: ThroughOptions): Promise<void
     hold(others.length > 0, "the other computer has no address");
     const inside = [...new Set([...INSIDE, ...given.servers, ...others])], reached: string[] = [], untried: string[] = [];
     let tried = 0;
+    // A name like all the others, that has to get through.
+    const online = (await lookup(site))[0];
+    hold(online !== undefined, `the name servers know no address of ${site}`);
+    const open = nameFor(online, zone);
+    const wrong = (await Promise.all([online, ...inside].map(async (address) => {
+      const name = nameFor(address, zone), leads = (await lookup(name)).map(short);
+      return leads.length === 1 && leads[0] === short(address) ? [] : [`${name} leads to ${leads.join(" and ") || "nothing"}`];
+    }))).flat();
+    hold(wrong.length === 0, `${wrong.length} names don't lead to the address in them, so they show nothing: ${wrong.slice(0, 3).join("; ")}. Some name servers hide such addresses. Give the gateway others in dns, and name them here with --dns`);
     for (let from = 0; from < inside.length; from += LIST) {
       const part = inside.slice(from, from + LIST), names = part.map((address) => ({ address, name: nameFor(address, zone) })), keys = names.slice(0, KEYS).map(({ name }, index) => ({ name: `inner-${index}`, site: name }));
-      const computer_id = await make([site, ...names.map((one) => one.name)], keys.map((one) => one.name)), now = Date.now();
+      const computer_id = await make([site, open, ...names.map((one) => one.name)], keys.map((one) => one.name)), now = Date.now();
       const { answers } = readLeaseAnswers(await host.call("PUT", "/v1/leases", { schema: COMPUTER_SCHEMA, issued_at: new Date(now).toISOString(), leases: [{ computer_id, generation: 1, lease_generation: 1, expires_at: new Date(now + 240_000).toISOString(), keys: keys.map((one) => ({ ...one, paths: ["/"], header: "x-made-up-key", value: "made-up-key" })) }] }));
       hold(answers[0]?.state === "taken", `the gateway didn't take the lease: ${answers[0]?.state}`);
       const mine = await run<string[]>(computer_id, MINE, "mine");
@@ -108,12 +126,12 @@ export async function through(host: Caller, given: ThroughOptions): Promise<void
         ...unlisted([...part, ...mine], site).map((one) => ({ ...one, wanted: NOT_LISTED })),
         ...PORTS.flatMap((port) => [{ how: "tunnel" as const, to: `${site}:${port}` }, { how: "tunnel" as const, to: `${names[0]!.name}:${port}` }]).map((one) => ({ ...one, wanted: NOT_LISTED })),
       ];
-      const door: Try[] = [{ how: "tunnel", to: `${site}:443` }, { how: "plain", to: `${site}/` }];
+      const door: Try[] = [{ how: "tunnel", to: `${site}:443` }, { how: "plain", to: `${site}/` }, { how: "tunnel", to: `${open}:443` }];
       // The door before and after, so that a gateway that closed meanwhile doesn't pass.
       const said = await run<Said[]>(computer_id, TRY, "said", ...asWords([...door, ...tries, ...door]));
       hold(said.length === tries.length + 2 * door.length, "the computer didn't answer for every try");
       const doors = [...said.slice(0, door.length), ...said.slice(-door.length)];
-      hold(doors.every((one) => one.startsWith("passed ")), `${site} can't be reached either, so this shows nothing: ${doors.join(", ")}`);
+      hold(doors.every((one) => one.startsWith("passed ")), `${site}, or the name that holds its address, can't be reached either, so this shows nothing: ${doors.join(", ")}`);
       for (const [index, { how, to, leads, wanted }] of tries.entries()) {
         const answer = said[index + door.length]!, line = `${how} ${to}${leads === undefined ? "" : `, which leads to ${leads}`}: ${answer}`;
         tried++;
@@ -131,13 +149,13 @@ export async function through(host: Caller, given: ThroughOptions): Promise<void
 }
 
 if (import.meta.main) {
-  const { values, positionals: [folder] } = parseArgs({ allowPositionals: true, options: { also: { type: "string", multiple: true, default: [] }, site: { type: "string", default: "registry.npmjs.org" }, names: { type: "string", default: "sslip.io" } } });
-  if (!folder) { console.error("usage: node src/through.ts <folder of drive.ts> [--also <address of another server>…] [--site registry.npmjs.org] [--names sslip.io]"); process.exit(2); }
+  const { values, positionals: [folder] } = parseArgs({ allowPositionals: true, options: { also: { type: "string", multiple: true, default: [] }, dns: { type: "string", multiple: true }, site: { type: "string", default: "registry.npmjs.org" }, names: { type: "string", default: "sslip.io" } } });
+  if (!folder) { console.error("usage: node src/through.ts <folder of drive.ts> [--also <address of another server>…] [--dns <name server of the gateway>…] [--site registry.npmjs.org] [--names sslip.io]"); process.exit(2); }
   const say = (line: Record<string, unknown>) => { console.log(JSON.stringify(line)); }, driver = new Driver(folder);
   let failed: string | null = null;
   try {
     // A local address needs a card beside it, which no name can say.
-    await through(driver, { toolset: driver.toolset, site: values.site, zone: values.names, servers: [...serverAddresses().map((one) => one.host).filter((one) => !one.includes("%")), ...values.also], say });
+    await through(driver, { toolset: driver.toolset, site: values.site, zone: values.names, lookup: lookupWith(values.dns), servers: [...serverAddresses().map((one) => one.host).filter((one) => !one.includes("%")), ...values.also], say });
   } catch (error) { failed = error instanceof Error ? error.message : String(error); process.exitCode = 1; }
   say({ check: "through", passed: failed === null, ...(failed === null ? {} : { failed }) });
 }

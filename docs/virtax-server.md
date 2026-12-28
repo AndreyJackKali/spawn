@@ -256,13 +256,17 @@ Remove what you made: `$D remove lobby`.
 node src/through.ts $HOME/drive        # and --also <address> for each other server of SPAWN
 ```
 
-A room gets a list with names that lead inside: to this server, to another computer, to private networks and to what clouds answer their servers on. A program in it asks the gateway for each of them, as a tunnel, as a plain request and with a key, and for addresses that aren't on any list. The names come from [sslip.io](https://sslip.io), a public service that reads an address from the name itself. `--names` takes another one of that kind.
+A room gets a list with names that lead inside: to this server, to another computer, to private networks and to what clouds answer their servers on. A program in it asks the gateway for each of them, as a tunnel, as a plain request and with a key, and for addresses that aren't on any list. The names come from [sslip.io](https://sslip.io), a public service that reads an address from the name itself. `--names` takes another one of that kind. It learns the addresses that are asked for.
+
+- **A server behind address translation** doesn't see its own public address. Name that one with `--also` too.
+- **When the gateway has name servers of its own** in `dns`, name each here with `--dns`. Every name is looked up first and has to lead to the address in it, since some name servers answer with another one.
 
 | It says | It means |
 | --- | --- |
 | `"passed":true` | Everything inside was refused because of where it leads, and the one public site answered before and after |
 | `a computer got through the gateway` | **This stops everything.** When the name leads to this server or another one, its address is missing in `refuse` in [`cluster.toml`](#5-the-gateway-first-time) |
-| `… so they show nothing: … SITE_UNREACHABLE` | The gateway found no address for a name, or tried to connect to it. Some name servers hide private addresses: give the gateway others in `dns` |
+| `… names don't lead to the address in them` | The name servers hide such addresses. Give the gateway others in `dns` |
+| `… so they show nothing: … SITE_UNREACHABLE` | The gateway found no address for a name, or tried to connect to it. |
 
 **Look for a key,** the third of the [ten checks](backroom-computers.md#tests). A room gets a made-up key, and a program in it uses the key through the gateway. Then the computer sleeps, so that its memory lies on the disk too, and everything there is searched for the key, also in Base64 and hex. Logs that are packed are unpacked first, and the journal is read with `journalctl`, because it packs what is longer than 512 bytes.
 

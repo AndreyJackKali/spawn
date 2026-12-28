@@ -26,14 +26,16 @@ async function listen(t: TestContext, server: Server): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 /** The real gateway, before a host that runs each program here. `online` is the one site, on this computer. */
-async function server(t: TestContext, change: { outside?: Outside; lookup?: (name: string) => string[]; closes?: true; servers?: string[]; breaks?: string; never?: true; alone?: true; stale?: true; stays?: true } = {}) {
+async function server(t: TestContext, change: { outside?: Outside; lookup?: (name: string) => string[]; closes?: true; shuts?: true; hides?: (name: string) => string[] | null; servers?: string[]; breaks?: string; never?: true; alone?: true; stale?: true; stays?: true } = {}) {
   const online = await listen(t, createServer((_, response) => response.end("hello"))), dialled: string[] = [];
-  let now: Known | null = null;
+  let now: Known | null = null, asked = 0;
+  /** What the name servers say. `hides` is one that answers with something else. */
+  const names = (name: string) => change.hides?.(name) ?? (name === SITE ? [ONLINE] : held(name));
   const book = new Book(), outside = change.outside ?? new Outside([], () => []);
   t.after(() => book.end());
   class Here extends Outside { override has(address: string): boolean { return address === "127.0.0.1" ? true : outside.has(address); } }
   const port = await listen(t, gatewayServer({
-    book, outside: new Here(), lookup: async (name) => (name === SITE ? [ONLINE] : change.lookup?.(name) ?? held(name)).map((one) => { dialled.push(one); return one === "127.0.0.1" ? "127.0.0.2" : one === ONLINE ? "127.0.0.1" : one; }), who: async () => now, connectMs: 100, test: { http: online, https: online },
+    book, outside: new Here(), lookup: async (name) => (name === SITE ? (change.shuts && ++asked > 2 ? [] : [ONLINE]) : change.lookup?.(name) ?? names(name)).map((one) => { dialled.push(one); return one === "127.0.0.1" ? "127.0.0.2" : one === ONLINE ? "127.0.0.1" : one; }), who: async () => now, connectMs: 100, test: { http: online, https: online },
   }));
   const runs = new Map<string, { run: ChildProcess; said: string }>(), rooms = new Map<string, string>(), lines: Record<string, any>[] = [];
   t.after(() => { for (const { run } of runs.values()) run.kill("SIGKILL"); });
@@ -56,7 +58,8 @@ async function server(t: TestContext, change: { outside?: Outside; lookup?: (nam
     const state = change.never && input.wanted === "awake" ? { state: "running", problem: null } : (change.stays || (change.never && input.lease_generation < 2)) && input.wanted === "removed" ? { state: "failed", problem: faultProblem("COMPUTER_LOST") } : { state: "done", problem: null };
     return { schema: COMPUTER_SCHEMA, computer_id, generation: 1, revision: 1, lease_generation: 1, seen: input.wanted, seen_at: at(), server: "srv_one", saved_copy: null, last_used_at: null, changed_at: null, commands_running: 0, filled: true, operation: { op_id: operation.op_id, ...state }, problem: null };
   };
-  return { rooms, lines, dialled, run: () => through({ call }, { toolset: TOOLSET, site: SITE, zone: ZONE, servers: change.servers ?? ["203.0.113.7", "2a01:4f8::7"], pace: 5, patience: change.never ? 100 : 30_000, say: (line) => lines.push(line) }) };
+  // An address can be written in several ways.
+  return { rooms, lines, dialled, run: () => through({ call }, { toolset: TOOLSET, site: SITE, zone: ZONE, lookup: async (name) => names(name).map((one) => one.replace("::ffff:7f00:1", "::FFFF:127.0.0.1")), servers: change.servers ?? ["203.0.113.7", "2a01:4f8::7"], pace: 5, patience: change.never ? 100 : 30_000, say: (line) => lines.push(line) }) };
 }
 
 test("a name holds any address, also an IPv6 one", () => {
@@ -102,11 +105,20 @@ test("a hole, or a try that shows nothing, doesn't pass, and the computers go al
   await fails({ servers: ["203.0.113.7", "8.8.8.8"], lookup: (name) => (held(name)[0] === "8.8.8.8" ? [ONLINE] : held(name)) }, /got through the gateway: tunnel 8-8-8-8\.names\.example:443, which leads to 8\.8\.8\.8: passed 200; plain 8-8-8-8/);
   // The same for another server's IPv6 address.
   await fails({ servers: ["2a01:4f8::7"], lookup: (name) => held(name).map((one) => (one === "2a01:4f8::7" ? ONLINE : one)) }, /got through the gateway: tunnel 2a01-04f8-0000-0000-0000-0000-0000-0007\.names\.example:443, which leads to 2a01:4f8::7: passed 200/);
+  // A name server that answers with an inner address for every name, or only for those that it doesn't like.
+  await fails({ servers: ["8.8.8.8"], hides: (name) => (name === SITE ? null : ["0.0.0.0"]) }, /names don't lead to the address in them, so they show nothing: 93-184-216-34\.names\.example leads to 0\.0\.0\.0; /);
+  await fails({ servers: ["8.8.8.8"], hides: (name) => (name.startsWith("8-8-8-8") ? ["0.0.0.0"] : null) }, /^Wrong: 1 names don't .*: 8-8-8-8\.names\.example leads to 0\.0\.0\.0\. /);
+  await fails({ hides: (name) => (name.startsWith("10-0-0-1") ? ["10.0.0.1", "10.0.0.2"] : null) }, /10-0-0-1\.names\.example leads to 10\.0\.0\.1 and 10\.0\.0\.2/);
+  await fails({ hides: () => [] }, /know no address of site\.example/);
+  // The gateway asks others than this check does, and those hide everything.
+  await fails({ servers: ["8.8.8.8"], lookup: () => ["0.0.0.0"] }, /the name that holds its address, can't be reached either, so this shows nothing: passed 200, passed 200, ADDRESS_REFUSED/);
+  // The way out is closed before the end.
+  await fails({ shuts: true }, /so this shows nothing: passed 200, passed 200, passed 200, SITE_UNREACHABLE/);
   // Nobody answers there now. That is no wall.
   await fails({ outside: new class extends Outside { override has(): boolean { return true; } }() }, /weren't refused for what they are, so they show nothing: .*SITE_UNREACHABLE/);
   // The names lead nowhere, as with a name server that hides such answers.
-  await fails({ lookup: () => [] }, /so they show nothing: tunnel 127-0-0-1\.names\.example:443, which leads to 127\.0\.0\.1: SITE_UNREACHABLE/);
-  await fails({ closes: true }, /site\.example can't be reached either, so this shows nothing: NOT_OPEN/);
+  await fails({ lookup: (name) => (name === nameFor(ONLINE, ZONE) ? [ONLINE] : []) }, /so they show nothing: tunnel 127-0-0-1\.names\.example:443, which leads to 127\.0\.0\.1: SITE_UNREACHABLE/);
+  await fails({ closes: true }, /site\.example, or the name that holds its address, can't be reached either, so this shows nothing: NOT_OPEN/);
   await fails({ breaks: "console.log('said [\"passed 200\"]')" }, /didn't answer for every try/);
   await fails({ breaks: "console.log('no gateway')" }, /the program ended: no gateway/);
   await fails({ alone: true }, /the other computer has no address/);

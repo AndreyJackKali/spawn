@@ -76,7 +76,8 @@ test("the tool set's programs are ended and started anew, and one that doesn't r
   assert.deepEqual([alive(first), alive(second), started().length], [false, true, 2]);
   assert.equal(await agent.start(target, ["spawn-test-none"]), false);
   // One that ended, and whose parent doesn't look after it, keeps its name.
-  const parent = spawn("sh", ["-c", `${program} -c 'exit 0' & echo $!; exec sleep 30`]);
+  // It ends a little later: a shell that is still one looks after what has ended already.
+  const parent = spawn("sh", ["-c", `${program} -c 'sleep 0.3' & echo $!; exec sleep 30`]);
   t.after(() => { parent.kill(); });
   const zombie = Number(await new Promise((resolve) => parent.stdout.once("data", resolve)));
   for (let tries = 0; tries < 100 && !/\) Z /.test(readFileSync(`/proc/${zombie}/stat`, "utf8")); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
