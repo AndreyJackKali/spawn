@@ -118,6 +118,7 @@ async function readJson(request) {
 }
 
 function authorized(request, secret) {
+  if (!isToken(secret)) return false; // This world has no key of its own.
   const auth = request.headers.get("authorization") ?? "";
   if (!auth.startsWith("Bearer ") || auth.length !== 7 + secret.length)
     return false;

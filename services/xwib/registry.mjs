@@ -63,7 +63,8 @@ export function registry(env, local = false) {
   )
     throw Error("Invalid portal configuration");
 
-  // Two worlds with one key could act for each other, so neither may admit.
+  // Two worlds with one key could act for each other. Neither server is trusted
+  // until the keys differ again, not even for visits that already exist.
   const uses = new Map();
   for (const secret of secrets.values()) uses.set(secret, (uses.get(secret) ?? 0) + 1);
   const routes = new Map();
@@ -88,7 +89,9 @@ export function registry(env, local = false) {
     // A route without a usable key is reserved and closed, whatever it asks.
     // Paired closed routes remain available for existing visits to return.
     const secret = secrets.get(row.world);
-    if (secret) routes.set(row.world, { ...row, secret, admit: row.admit && uses.get(secret) === 1 });
+    if (!secret) continue;
+    const own = uses.get(secret) === 1;
+    routes.set(row.world, { ...row, secret: own ? secret : null, admit: row.admit && own });
   }
   return { origin, routes };
 }
