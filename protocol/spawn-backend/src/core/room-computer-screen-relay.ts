@@ -90,7 +90,7 @@ export class ScreenRelay {
 
   private async run(mine: Room): Promise<void> {
     const { options, ports } = this, { signal } = mine.stop;
-    let failed = 0, look: Promise<ScreenFrame | null> | null = null, looked = 0, next = 0;
+    let failed = 0, look: Promise<ScreenFrame | null> | null = null, hand = new AbortController(), looked = 0, next = 0;
     try {
       while (!signal.aborted) {
         const asked = ports.now();
@@ -114,17 +114,21 @@ export class ScreenRelay {
           const { computer } = source;
           if (!computer) { this.forget(mine); this.finish(mine, "off"); }
           else if (computer.seen !== "awake" && computer.seen !== "preparing") {
-            mine.frame = null; look = null; failed = 0;
+            // What was asked before is about a time that is over. Its answer must not come after a newer one.
+            hand.abort(); mine.frame = null; look = null; failed = 0;
             mine.view = quietView({ seen: computer.seen, seen_at: computer.seen_at, at: new Date(now).toISOString(), stand_in: false });
           } else if (!look && now >= next && mine.watchers.size > 0) {
             looked = now;
             const about = computer, after = mine.frame?.computer_id === about.computer_id ? mine.frame.mark : null;
-            const mark = look = ports.look(about.computer_id, after, signal).then((frame) => {
+            const asking = hand = new AbortController(), over = asking.signal;
+            const mark = look = ports.look(about.computer_id, after, AbortSignal.any([signal, over])).then((frame) => {
+              if (over.aborted) return null;
               if (frame.computer_id !== about.computer_id) throw new Error("another computer's screen");
               failed = 0; mine.frame = frame;
               return frame;
-            }).catch(() => { failed += 1; return null; });
+            }).catch(() => { if (!over.aborted) failed += 1; return null; });
             void look.then(async (frame) => {
+              if (over.aborted) return;
               if (look === mark) look = null;
               next = Math.max(looked + options.frameEveryMs, frame ? 0 : ports.now() + options.againMs[Math.min(failed - 1, options.againMs.length - 1)]!);
               if (frame?.picture && mine.picture?.sha256 !== frame.picture.sha256 && [...mine.watchers].some((one) => one.owner !== null)) {
@@ -171,7 +175,11 @@ export class ScreenRelay {
       const own = one.owner !== null, view = known ? (own ? mine.view : mine.visitor) : own && mine.view === null && one.told !== null ? quietView({ seen: "unknown", seen_at: new Date(mine.unsure_since ?? now).toISOString(), at: new Date(now).toISOString(), stand_in: false }) : null;
       if (view) {
         const about = essence(view);
-        if (about !== one.told) { one.told = about; one.heard = now; tell(one, { type: "view", view }); }
+        if (about !== one.told) {
+          one.told = about; one.heard = now; tell(one, { type: "view", view });
+          // Whoever watches lets go of a picture that the view doesn't name, so the same one has to be sent again later.
+          if (own && view.picture?.sha256 !== one.pictured) one.pictured = null;
+        }
         if (known && own && view.picture && mine.picture?.sha256 === view.picture.sha256 && one.pictured !== view.picture.sha256) { one.pictured = view.picture.sha256; tell(one, mine.picture); }
       }
       if (now - one.heard >= this.options.stillMs) { one.heard = now; tell(one, { type: "still" }); }

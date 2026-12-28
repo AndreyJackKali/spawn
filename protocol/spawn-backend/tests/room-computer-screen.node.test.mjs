@@ -214,6 +214,31 @@ test("a host that doesn't answer shows as unknown and is asked less and less, un
   await until(() => owner.views().at(-1)?.seen === "awake");
 });
 
+test("an answer from before a sleep never replaces a newer one", async (t) => {
+  const waiting = [], { state, relay, watch } = bench({}, { look: (_computer, _after, signal) => new Promise((resolve) => waiting.push({ resolve, signal })) }); t.after(() => relay.close());
+  const say = (serial, text) => frame({ mark: String(serial).padStart(32, "0"), commands: [command({ untrusted_lines: [text] })] }), owner = watch();
+  await until(() => waiting.length === 1);
+  state.source.computer.seen = "asleep"; relay.changed("room_1");
+  await until(() => owner.views().at(-1)?.seen === "asleep");
+  assert.equal(waiting[0].signal.aborted, true, "the old question still runs");
+  state.source.computer.seen = "awake"; relay.changed("room_1");
+  await until(() => waiting.length === 2);
+  waiting[1].resolve(say(2, "new")); await until(() => lines(owner.views().at(-1))?.[0] === "new");
+  waiting[0].resolve(say(1, "old")); await tick(40);
+  assert.doesNotMatch(JSON.stringify(owner.events), /"old"/);
+  assert.equal(lines(owner.views().at(-1))[0], "new");
+});
+
+test("a picture that a sleep took away is sent again when the computer wakes with the same one", async (t) => {
+  const { state, relay, watch, write } = bench(); t.after(() => relay.close());
+  write(["shown"], { picture: { type: "image/png", width: 4, height: 4, sha256: "sha256:" + "9".repeat(64) } });
+  const owner = watch(), pictures = () => owner.events.filter((one) => one.type === "picture").length;
+  await until(() => pictures() === 1); await tick(40); assert.equal(pictures(), 1, "sent more than once");
+  state.source.computer.seen = "asleep"; relay.changed("room_1"); await until(() => owner.views().at(-1)?.seen === "asleep");
+  state.source.computer.seen = "awake"; relay.changed("room_1"); await until(() => pictures() === 2);
+  assert.equal(state.pictures, 1, "fetched again from the host");
+});
+
 test("a frame of an older machine, or of another computer, is never shown", async (t) => {
   const { state, relay, watch, write } = bench(); t.after(() => relay.close());
   state.source.computer.generation = 2; write(["old machine"]);

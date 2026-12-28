@@ -124,6 +124,17 @@ test("a screen in a room listens when somebody comes near, draws only what chang
   const before = asked.length; screen.update(camera(2), 9); assert.equal(asked.length, before);
 });
 
+test("a screen that ended comes back: a full room by itself, a long look after a step, and any after a walk away", () => {
+  const now = { view: null, picture: null, end: null, live: false, skew: 0 }, feed = { now, starts: 0, start() { this.starts++; now.end = null; }, stop() {}, close() {} };
+  const T = threeStub(), camera = (z) => ({ getWorldPosition: (into) => { into.set(0, 0, z); return into; } });
+  const screen = createRoomScreen({ T, address: () => "", room: "LATCH-03", canvas: { getContext: () => sheet() }, feed: () => feed, now: () => Date.parse(at) });
+  const starts = (end, ...steps) => { now.end = end; feed.starts = 0; for (const [z, seconds] of steps) screen.update(camera(z), seconds); return feed.starts; };
+  assert.equal(starts("full", [5, 100], [5, 129]), 0); assert.equal(starts("full", [5, 131]), 1);
+  assert.equal(starts("time", [5, 200], [5, 900], [5.3, 901]), 0); assert.equal(starts("time", [5.6, 902]), 1);
+  assert.equal(starts("off", [5, 1000], [9, 5000]), 0, "nobody who may not look asks again and again");
+  assert.equal(starts("off", [40, 5001]), 0); assert.equal(starts("off", [5, 5002]), 1);
+});
+
 test("nothing in the browser's part can send, run or write markup", () => {
   for (const name of ["feed.mjs", "view.mjs", "paint.mjs", "hologram.mjs", "page.mjs"]) {
     const source = readFileSync(new URL(name, import.meta.url), "utf8");
