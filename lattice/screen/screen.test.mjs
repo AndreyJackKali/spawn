@@ -133,6 +133,8 @@ test("a screen that ended comes back: a full room by itself, a long look after a
   assert.equal(starts("time", [5, 200], [5, 900], [5.3, 901]), 0); assert.equal(starts("time", [5.6, 902]), 1);
   assert.equal(starts("off", [5, 1000], [9, 5000]), 0, "nobody who may not look asks again and again");
   assert.equal(starts("off", [40, 5001]), 0); assert.equal(starts("off", [5, 5002]), 1);
+  // The room is kept for later, and whoever comes back stands where they stood.
+  for (const end of ["off", "time", "full"]) { assert.equal(starts(end, [5, 6000]), 0); screen.pause(); assert.equal(starts(end, [5, 6001]), 1, end); }
 });
 
 test("nothing in the browser's part can send, run or write markup", () => {

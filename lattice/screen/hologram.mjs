@@ -49,6 +49,7 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
     ended ??= { stood, seconds };
     return (end === "full" && seconds - ended.seconds >= SEAT_AGAIN_S) || (end === "time" && stood.distanceTo(ended.stood) >= STEP);
   }
+  function leave() { feed.stop(); ended = null; left = true; }
   redraw();
   return {
     object,
@@ -57,7 +58,7 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
       if (gone) return;
       object.getWorldPosition(place);
       const stood = camera.getWorldPosition(new T.Vector3()), away = stood.distanceTo(place), near = away <= listenWithin * (feed.now.live ? 1.15 : 1);
-      if (!near) { feed.stop(); ended = null; left = true; }
+      if (!near) leave();
       else if (!feed.now.end || left || anew(stood, seconds)) { feed.start(); ended = null; left = false; }
       // Not at one line but between two, so that somebody who stands there doesn't see it switch.
       const next = far ? away > readWithin : away > readWithin * 1.2;
@@ -68,7 +69,7 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
     again() { feed.start(); },
     get state() { return { live: feed.now.live, end: feed.now.end, far }; },
     /** The room is left. A room that is kept for later must call `pause` instead. */
-    pause() { feed.stop(); },
+    pause() { leave(); },
     dispose() {
       gone = true; feed.close(); object.removeFromParent(); texture.dispose();
       for (const one of object.children) { one.geometry.dispose(); one.material.dispose(); }
