@@ -5,7 +5,7 @@ import {
 } from './monid-contracts.ts';
 import { monidMoneyMinor, monidWorstCaseLiability } from './monid-cost-bound.ts';
 import type { MonidQualifiedEndpointRecord } from './monid-endpoint-registry.ts';
-import { canonicalJson, sha256Digest, type MonidRunInput } from './monid-http-adapter.ts';
+import { canonicalJson, MONID_ADAPTER_REVISION, sha256Digest, type MonidRunInput } from './monid-http-adapter.ts';
 
 /**
  * How a room picks a tool for one stage (Monid program M04, Spawn issue #1125).
@@ -291,7 +291,18 @@ export function monidRouteOption(input: {
     // A budget problem shows as a cost below, which a person can lift.
     else if (executable.reason !== 'MONID_BUDGET_EXCEEDED') blockers.add(executable.reason);
   }
-  if (record.providerId !== route.providerId || record.endpointId !== route.endpointId || record.adapterRevision !== route.adapterRevision) blockers.add('MONID_ROUTE_REVIEW_MISMATCH');
+  if (record.routeId !== route.routeId) blockers.add('MONID_PROPOSAL_ROUTE_MISMATCH');
+  if (record.lifecycle === 'retired' || (record.deprecation?.sunsetAt !== undefined && !(nowMs < Date.parse(record.deprecation.sunsetAt)))) blockers.add('MONID_PROPOSAL_ROUTE_RETIRED');
+  if (record.lifecycle === 'invalidated') blockers.add(record.invalidationReason ?? 'MONID_PROPOSAL_ROUTE_INVALIDATED');
+  if (record.requiresRemoteImmutability) blockers.add('MONID_PROPOSAL_REMOTE_IMMUTABILITY_REQUIRED');
+  if (record.qualificationReceipt.kind === 'fixture') blockers.add('MONID_PROPOSAL_FIXTURE_ONLY');
+  if (record.providerId !== route.providerId || record.endpointId !== route.endpointId ||
+    record.adapterRevision !== route.adapterRevision || route.adapterRevision !== MONID_ADAPTER_REVISION ||
+    route.inspectedMetadataDigest !== record.reviewedMetadataDigest ||
+    !route.effectClasses.every((effect) => effect === record.effectClass) ||
+    route.priceBound.maxCostMinor !== record.billingBounds.maxCostMinor) {
+    blockers.add('MONID_ROUTE_REVIEW_MISMATCH');
+  }
   const cost = monidWorstCaseLiability(input.costBound, record, input.runInput, input.maxAttempts, nowMs);
   if (!cost.bounded) blockers.add(cost.reason);
   else if (BigInt(cost.liability.attemptMinor) > BigInt(route.priceBound.maxCostMinor)) blockers.add('MONID_ROUTE_BOUND_EXCEEDED');
