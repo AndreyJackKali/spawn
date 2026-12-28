@@ -298,11 +298,17 @@ export function monidRouteOption(input: {
   // Admission compares the route's whole price bound with the stage, so show the larger.
   const dearest = !cost.bounded ? null
     : BigInt(cost.liability.totalMinor) > BigInt(route.priceBound.maxCostMinor) ? cost.liability.totalMinor : route.priceBound.maxCostMinor;
+  const extraBounds = [
+    input.binding?.expiresAt === undefined ? null : Date.parse(input.binding.expiresAt),
+    record.deprecation?.sunsetAt === undefined ? null : Date.parse(record.deprecation.sunsetAt),
+    cost.bounded && typeof (input.costBound as { validUntilMs?: unknown })?.validUntilMs === 'number'
+      ? (input.costBound as { validUntilMs: number }).validUntilMs : null,
+  ].filter((ms): ms is number => ms !== null && Number.isSafeInteger(ms) && ms >= 0);
   return parse(monidToolOptionSchema, {
     optionId: route.routeId, kind: 'provider-tool', capabilities: input.capabilities, outputContract: record.outputContract,
     effects: [...route.effectClasses], destinations: [input.monidHost, route.providerId],
     costBoundMinor: dearest, authority, ready: true, readyAtMs: null, blockers: [...blockers],
-    observedAtMs: input.observedAtMs, validUntilMs: Math.min(input.validUntilMs, Date.parse(route.validUntil)),
+    observedAtMs: input.observedAtMs, validUntilMs: Math.min(input.validUntilMs, Date.parse(route.validUntil), ...extraBounds),
     completesInMs: input.completesInMs, evidence: input.evidence, outcomes: input.outcomes, commission: null,
   }, 'MONID_OPTION_INVALID');
 }
