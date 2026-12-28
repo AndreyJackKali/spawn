@@ -5,6 +5,11 @@ import { createFeed } from "./feed.mjs";
 import { ENDS, blank, describe } from "./view.mjs";
 import { HEIGHT, WIDTH, paint } from "./paint.mjs";
 
+/** A full room is asked again this often while somebody stands before its screen. */
+const SEAT_AGAIN_S = 30;
+/** A step that answers `Still watching?`, in metres. */
+const STEP = 0.5;
+
 /** @param {object} given `T` is three.js, `address` answers the feed's address, and `room` is the name on the screen. */
 export function createRoomScreen({ T, address, room, theme, width = 2.4, listenWithin = 14, readWithin = 5, canvas = document.createElement("canvas"), feed: make = createFeed, now = Date.now, image = () => new Image() }) {
   canvas.width = WIDTH; canvas.height = HEIGHT;
@@ -20,7 +25,7 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
   ring.rotation.x = -Math.PI / 2; ring.position.y = -height / 2 - 0.52; beam.position.y = -height / 2 - 0.27; beam.scale.z = ring.scale.y = 0.35;
   object.add(face, ring, beam);
 
-  let drawn = "", far = true, picture = null, pictured = null, gone = false;
+  let drawn = "", far = true, picture = null, pictured = null, gone = false, left = false;
   const place = new T.Vector3(), feed = make({ address, onChange: () => { drawn = drawn && "again"; } });
 
   function redraw() {
@@ -37,7 +42,14 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
     paint(ctx, model, { theme, far, picture });
     texture.needsUpdate = true;
   }
-  let due = 0;
+  let due = 0, ended = null;
+  /** Whether a screen that ended may listen again. Whoever went away and came back always may. */
+  function anew(stood, seconds) {
+    const { end } = feed.now;
+    ended ??= { stood, seconds };
+    return (end === "full" && seconds - ended.seconds >= SEAT_AGAIN_S) || (end === "time" && stood.distanceTo(ended.stood) >= STEP);
+  }
+  function leave() { feed.stop(); ended = null; left = true; }
   redraw();
   return {
     object,
@@ -45,8 +57,9 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
     update(camera, seconds) {
       if (gone) return;
       object.getWorldPosition(place);
-      const away = camera.getWorldPosition(new T.Vector3()).distanceTo(place), near = away <= listenWithin * (feed.now.live ? 1.15 : 1);
-      if (near && !feed.now.end) feed.start(); else if (!near) feed.stop();
+      const stood = camera.getWorldPosition(new T.Vector3()), away = stood.distanceTo(place), near = away <= listenWithin * (feed.now.live ? 1.15 : 1);
+      if (!near) leave();
+      else if (!feed.now.end || left || anew(stood, seconds)) { feed.start(); ended = null; left = false; }
       // Not at one line but between two, so that somebody who stands there doesn't see it switch.
       const next = far ? away > readWithin : away > readWithin * 1.2;
       if (next !== far) { far = next; due = 0; }
@@ -56,7 +69,7 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
     again() { feed.start(); },
     get state() { return { live: feed.now.live, end: feed.now.end, far }; },
     /** The room is left. A room that is kept for later must call `pause` instead. */
-    pause() { feed.stop(); },
+    pause() { leave(); },
     dispose() {
       gone = true; feed.close(); object.removeFromParent(); texture.dispose();
       for (const one of object.children) { one.geometry.dispose(); one.material.dispose(); }
