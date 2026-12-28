@@ -19,6 +19,13 @@ const short = shorten({ broker: [["VISIT_MS = 30 * 60_000", "VISIT_MS = 1_500"]]
 const page = new Response("<h1>Room 002</h1>");
 const assets = { fetch: async () => page.clone() };
 
+// The local rate limiter starts every count again at the full minute. A test
+// that counts requests needs to stay inside one.
+async function withinOneMinute() {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < 10_000) await wait(left + 50);
+}
+
 let kit;
 before(async () => (kit = await installKit()));
 after(() => kit.remove());
@@ -127,6 +134,7 @@ for (const [host, start] of [["Workers", startWorker], ["Node", startNode]]) {
   // uses up what the world may start in a minute: here four visits.
   test(host + ": while someone floods a world, nobody else is left paused", async (t) => {
     const { visitor: inside, arrive, begin, lose } = await rehearse(t, start, { limits: { partner: 20 } });
+    await withinOneMinute();
     const room = inside.room(await (await begin()).press("confirm"));
     await room("activate", 0);
     const leaver = arrive();
@@ -233,6 +241,7 @@ test("rate limits stop a flood from one address and leave others alone", async (
     { limits: { visitor: 3, partner: 12 } },
   );
   t.after(() => service.close());
+  await withinOneMinute();
   const from = (address, path = "/xwib/start?world=north-garden", init = {}) =>
     edge.fetch(
       new Request(spawn + path, {
@@ -263,6 +272,7 @@ test("nobody can use up a project's limit and leave its guests stuck", async (t)
     { limits: { visitor: 3, partner: 12 } },
   );
   t.after(() => service.close());
+  await withinOneMinute();
   const call = async (op, visit, { world = route.world, key = keys[world], ...fields } = {}) => {
     const reply = await edge.fetch(
       new Request(spawn + "/xwib/v1/" + op, {
