@@ -215,3 +215,22 @@ test('public counts describe no single room', async () => {
   b.h.w.sql.exec(`INSERT INTO monid_originals SELECT 'original-2', owner_id, 'room-02', stage_id, operation_id, attempt, 'admission-2', scope_json, request_json, request_digest, 'key-2', key_expires_ms, state, sends, fence, lease_until_ms, provider_run_id, last_code FROM monid_originals WHERE original_id = ?`, id);
   assert.deepEqual(Object.keys(b.ops.publicCounts(2)!), ['rooms', 'runs', 'accepted', 'openItems']);
 });
+
+test('a required artifact still wanted after collection gives up is listed as lost-file', async () => {
+  const b = await bench();
+  b.h.artifacts = [{ name: 'report', url: 'https://files.example.com/r', required: true, types: ['application/pdf'], maxBytes: 1000, license: null, retainable: true }];
+  b.h.w.response = reply('RUNNING');
+  const id = await b.run();
+  b.h.w.response = reply('COMPLETED', DONE);
+  b.h.w.now += 10_000;
+  await b.h.w.driver.tick();
+  // Accounting access allows settling the bill, while refusing artifact import so the file stays wanted.
+  b.h.w.reconciliation = 'accounting';
+  for (let tick = await b.h.tools.tick(); tick.nextWakeMs !== null; ) {
+    b.h.w.now = tick.nextWakeMs;
+    tick = await b.h.tools.tick();
+  }
+  assert.deepEqual(b.h.tools.givenUp(), [{ originalId: id, owed: ['files'] }]);
+  assert.equal(b.h.evidence.load(id)!.artifacts[0]!.state, 'wanted');
+  assert.deepEqual(items(b), [['lost-file', 'FILES_NOT_COPIED', 'judge-without-the-file', 0]]);
+});

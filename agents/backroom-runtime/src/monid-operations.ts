@@ -106,7 +106,17 @@ export class MonidOperations {
       const reason = run.state.attention.find((item) => RUN_REASONS.has(item));
       if (reason !== undefined && run.taken === null) about('run-overdue', run.originalId, reason, 'recheck-the-run');
     }
-    for (const item of this.parts.tools.givenUp()) if (item.owed.includes('result')) about('output-changed', item.originalId, 'RESULT_NOT_TAKEN', 'review-the-output-contract');
+    for (const item of this.parts.tools.givenUp()) {
+      if (item.owed.includes('result')) about('output-changed', item.originalId, 'RESULT_NOT_TAKEN', 'review-the-output-contract');
+      if (item.owed.includes('files')) {
+        const evidence = this.parts.evidence.load(item.originalId);
+        if (evidence !== null && evidence.review === null && !evidence.erased &&
+          evidence.artifacts.some((file) => file.required && file.state === 'wanted') &&
+          !evidence.artifacts.some((file) => file.required && file.state === 'missing')) {
+          about('lost-file', item.originalId, 'FILES_NOT_COPIED', 'judge-without-the-file');
+        }
+      }
+    }
     for (const bill of this.parts.settlement.openObligations(ALL)) {
       // A run still going, or whose start is lost, has its own item.
       const run = this.parts.runs.load(bill.originalId);
