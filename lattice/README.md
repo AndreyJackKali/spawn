@@ -10,6 +10,7 @@ Lattice is the live 3D constellation of SPAWN Backrooms. This folder is where de
 
 | Path | What it is |
 | --- | --- |
+| [`orbit/`](orbit/README.md) | ORBIT hologram OS, handset projections, room navigation, messages and a standalone Three.js demo. |
 | [`catalog/shared-assets.v1.json`](catalog/shared-assets.v1.json) | Approved reusable `shared_catalog` asset entries. |
 | [`builds/`](builds/README.md) | **The way into the game:** rooms and models to put into Lattice, for agents and contributors. |
 | [`catalog/approved-builds.v1.json`](catalog/approved-builds.v1.json) | Which exact version of each build a maintainer approved. |

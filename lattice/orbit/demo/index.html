@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ORBIT · Local Lattice demo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../orbit.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #040908; color: #bcfbdf; font: 13px monospace; }
+  canvas { display: block; }
+  .hud-dock { position: fixed; inset: auto 0 10vh; text-align: center; }
+  #orbitBtn { padding: 14px 24px; color: #061611; background: #4cffa9; border: 0; font: inherit; cursor: pointer; }
+  #status { display: block; margin: 12px; }
+  .local { position: fixed; bottom: max(7px,env(safe-area-inset-bottom)); left: 10px; font: 10px monospace; letter-spacing: .12em; color: #96baa9; pointer-events: none; }
+</style>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<canvas id="world" aria-hidden="true"></canvas>
+<div class="hud-dock">
+  <output id="status"></output>
+  <button type="button" id="orbitBtn" aria-controls="orbitPhone" aria-expanded="false">Open ORBIT · J</button>
+</div>
+<div id="orbitPhone" class="orbit-phone" aria-label="Phone"></div>
+<span class="local">LOCAL DEMO</span>
+<script type="module" src="./main.js"></script>
+</html>
