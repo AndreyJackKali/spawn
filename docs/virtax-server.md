@@ -205,7 +205,7 @@ $C sleeps $A | tee sleeps.jsonl                  # 1,000 times. The line after 5
 | `crowd` | Lets one computer use up its memory, disk, processors and output, one after another, while its neighbour works | A neighbour whose work is wrong, or takes more than twice as long, also once the other one is gone. `--slower` sets another limit, a number over 1. It fails too when the greedy one took too little or stopped early, because then it shows nothing |
 | `sleeps` | Sleeps and wakes, and tells a program something new each time | A file or a byte of memory that isn't as it was, or a program that started anew |
 
-**One that fails keeps strangers off this server.** The fifth comes with [the host](#8-the-host), whose power is cut again and again. The others need more than a program: 1 through the gateway, 3, 4, 6 and 10.
+**One that fails keeps strangers off this server.** The third and the fifth come with [the host](#8-the-host). The others need more than a program: 1 through the gateway, 4, 6 and 10.
 
 ## 8. The host
 
@@ -251,7 +251,26 @@ It gives a lease of four minutes at `new` and `wake`. `$D leases` in a second te
 
 Remove what you made: `$D remove lobby`, `$D remove inner`.
 
-**Pull the plug,** the fifth of the [ten checks](backroom-computers.md#tests). `cuts.ts` asks the host as SPAWN does. Four rooms are made, used, saved, put to sleep, stored, restored and removed, again and again, and each request is on the disk in `~/drive/cuts.jsonl` before it goes out. Then the power goes. Run the same line again when the server is back: it sends what had no answer once more, looks at every room, and works on.
+**Look for a key,** the third of the [ten checks](backroom-computers.md#tests). A room gets a made-up key, and a program in it uses the key through the gateway. Then the computer sleeps, so that its memory lies on the disk too, and everything there is searched for the key, also in Base64 and hex. Logs that are packed are unpacked first, and the journal is read with `journalctl`, because it packs what is longer than 512 bytes.
+
+```sh
+# This program knows the key too, so its own memory may not go to the server's swap.
+sudo systemd-run --pipe --wait --quiet -p MemorySwapMax=0 -p WorkingDirectory=$PWD \
+  /opt/spawn/node/bin/node src/planted.ts $HOME/drive --look /var/lib/virtax --look /var/lib/spawn-host --look /var/log
+```
+
+Add `--look` for virtax's pool when it isn't under `/var/lib/virtax`. The server's swap is searched by itself. A pool of 400 GiB takes a while, and it says every 20 GiB how far it is.
+
+| It says | It means |
+| --- | --- |
+| `"passed":true` | The key is nowhere. There were three marks, one only on the computer's disk, one only in its memory and one in a long line of the server's log, and each was found where it belongs |
+| `the key is in …` | **This stops everything.** The file and the place in it say who wrote it down |
+| `… wasn't found`, or `both marks are only in …` | The search can't see what is on a computer's disk or in its memory, because virtax packs or encrypts it, or because it lies elsewhere. It shows nothing about the key |
+| `"links_not_followed":[…]` | Links that lead out of what was searched. Add `--look` for each that leads to logs or disks |
+
+The site gets the made-up key in a header, `x-made-up-key`, twice.
+
+**Pull the plug,** the fifth check. `cuts.ts` asks the host as SPAWN does. Four rooms are made, used, saved, put to sleep, stored, restored and removed, again and again, and each request is on the disk in `~/drive/cuts.jsonl` before it goes out. Then the power goes. Run the same line again when the server is back: it sends what had no answer once more, looks at every room, and works on.
 
 ```sh
 sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=localhost \
@@ -292,7 +311,7 @@ Before a room comes, delete `~/drive`, `copies.conf` and the two files of the co
 
 ## 9. Before the first room
 
-- [ ] All of steps 6, 7 and 8 passed, the four checks at the end of 7 and the power cuts of 8 too, and the files are kept
+- [ ] All of steps 6, 7 and 8 passed, the four checks at the end of 7, the key and the power cuts of 8 too, and the files are kept
 - [ ] The host has SPAWN's signing key, and yours is out of `host.json`
 - [ ] Its certificate is one that SPAWN trusts, and something renews it. The host reads it when it starts
 - [ ] Only SSH and 8443 answer from outside. Look from another computer
