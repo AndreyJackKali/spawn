@@ -373,3 +373,24 @@ test('re-reserving an existing hold refuses when a scope balance is negative and
   assert.equal(book.balance('work').heldMinor, '0');
   assert.throws(() => book.claim('r1', D('1'), 200), ledgerCode('MONID_RESERVATION_NOT_HELD'));
 });
+
+test('retrying an existing reservation does not clobber a lowered stage limit', () => {
+  const book = ledger();
+  const stage60 = { stageRef: 'stage-1', limitMinor: '60' };
+  const stage20 = { stageRef: 'stage-1', limitMinor: '20' };
+  assert.equal(book.reserve(ask('r1', 'room-a', '50', { stage: stage60, claimByMs: 100 }), 0).status, 'held');
+  // A newer reservation lowers the stage policy limit to 20, leaving stage-1 negative (-30).
+  assert.equal(book.reserve(ask('r2', 'room-a', '10', { stage: stage20, claimByMs: 100 }), 0).status, 'insufficient');
+  assert.deepEqual([book.balance('stage-1').limitMinor, book.balance('stage-1').availableMinor], ['20', '-30']);
+
+  // Retrying expired r1 with its pinned old stage limit must not overwrite 20 back to 60.
+  assert.equal(book.reserve(ask('r1', 'room-a', '50', { stage: stage60, claimByMs: 300 }), 200).status, 'insufficient');
+  assert.deepEqual([book.balance('stage-1').limitMinor, book.balance('stage-1').heldMinor], ['20', '0']);
+
+  // Filling the lowered 20 cap and re-reserving released r1 must still be refused.
+  assert.equal(book.reserve(ask('r3', 'room-a', '20', { stage: stage20, claimByMs: 300 }), 200).status, 'held');
+  book.claim('r3', D('1'), 200);
+  book.settle('r3', { actualMinor: '20', evidenceRef: 'bill-r3' });
+  assert.equal(book.reserve(ask('r1', 'room-a', '50', { stage: stage60, claimByMs: 400 }), 250).status, 'insufficient');
+  assert.equal(book.balance('stage-1').limitMinor, '20');
+});
