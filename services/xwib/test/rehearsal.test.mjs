@@ -47,11 +47,14 @@ async function rehearse(t, start, { routes = [route], keys = {}, plugins, partne
   };
   const home = await start(kit, { secret, reach, ...partner });
   t.after(() => home.close());
-  const visitor = createVisitor({
-    [spawn]: (url, init) => site(new Request(url, init)),
-    [world]: (url, init) => home.fetch(url, init),
-  });
-  return { visitor, home, lose, calls, begin: () => visitor.open(spawn + "/xwib/start?world=north-garden") };
+  const arrive = () =>
+    createVisitor({
+      [spawn]: (url, init) => site(new Request(url, init)),
+      [world]: (url, init) => home.fetch(url, init),
+    });
+  const visitor = arrive();
+  const begin = (who = visitor) => who.open(spawn + "/xwib/start?world=north-garden");
+  return { visitor, arrive, home, lose, calls, begin };
 }
 
 for (const [host, start] of [["Workers", startWorker], ["Node", startNode]]) {
@@ -118,6 +121,39 @@ for (const [host, start] of [["Workers", startWorker], ["Node", startNode]]) {
     assert.equal(refused.status, 403);
     assert.equal(refused.title, "SPAWN isn’t open yet");
     assert.equal((await visitor.open(world + "/xwib/resume")).url, world + "/");
+  });
+
+  // One player starts and cancels nonstop through the world's own pages. That
+  // uses up what the world may start in a minute: here four visits.
+  test(host + ": while someone floods a world, nobody else is left paused", async (t) => {
+    const { visitor: inside, arrive, begin, lose } = await rehearse(t, start, { limits: { partner: 20 } });
+    const room = inside.room(await (await begin()).press("confirm"));
+    await room("activate", 0);
+    const leaver = arrive();
+    assert.equal((await (await begin(leaver)).press("confirm")).url.split("?")[0], spawn + "/world/portal");
+    const unsure = arrive();
+    lose.set("prepare", "reply");
+    const lost = await (await begin(unsure)).press("confirm");
+    assert.equal(lost.title, "Visit unconfirmed");
+
+    const rude = arrive();
+    let last;
+    for (let i = 0; i < 6; i++) {
+      last = await (await begin(rude)).press("confirm");
+      if (last.status === 200) assert.equal((await (await rude.open(world + "/xwib/resume")).press("abort")).url, world + "/");
+    }
+    assert.equal(last.title, "SPAWN is busy");
+
+    const fresh = arrive();
+    const refused = await (await begin(fresh)).press("confirm");
+    assert.equal(refused.status, 429);
+    assert.equal(refused.title, "SPAWN is busy");
+    assert.equal((await fresh.open(world + "/xwib/resume")).url, world + "/", "a new player carries on at home");
+    assert.equal((await lost.press("retry")).title, "SPAWN is busy", "so does one whose start was never confirmed");
+    assert.equal((await unsure.open(world + "/xwib/resume")).url, world + "/");
+    const prepared = await leaver.open(world + "/xwib/resume");
+    assert.equal((await prepared.press("abort")).url, world + "/", "a visit that exists can be cancelled");
+    assert.equal((await inside.open((await room("leave", 1)).returnUrl)).url, world + "/", "and returned from");
   });
 }
 
@@ -264,9 +300,12 @@ test("nobody can use up a project's limit and leave its guests stuck", async (t)
   assert.equal(await call("status", away), 200, "a flood about another visit");
   assert.equal((await times(4, () => prepare(random()))).at(-1), 429);
   assert.equal(await call("status", away), 200, "a flood of new visits");
-  assert.equal(await call("abort", away), 200, "cancelling has its own allowance");
-  assert.deepEqual((await times(4, () => call("abort", random()))).at(-1), 429);
-  assert.equal(await call("status", away), 200, "a flood of cancelled visits");
+  assert.equal((await times(4, () => call("abort", random()))).at(-1), 429);
+  assert.equal(await call("status", away), 200, "a flood of unknown cancellations");
+  assert.equal(await call("abort", away), 200, "cancelling a visit that exists creates nothing");
+  const unseen = random();
+  assert.equal(await call("abort", unseen), 429);
+  assert.equal(await call("status", unseen), 404, "a refused cancellation leaves no record");
   assert.equal(await prepare(random(), south.world), 200, "another world is not affected");
 });
 

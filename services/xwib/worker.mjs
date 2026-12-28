@@ -51,12 +51,12 @@ async function allowed(limiter, key, delta = 1) {
     return true;
   }
 }
-// These two can create a record, so each has an allowance per world. Everything
-// else is counted per visit: whoever floods one visit, or starts too many, must
-// not hold up the guests of that world who are on their way home.
-const creates = new Set(["prepare", "abort"]);
-const allowance = ({ action, world, visit }) =>
-  creates.has(action) ? [action + ":" + world, 5] : ["visit:" + world + "/" + visit, 1];
+// Creating a record counts per world: starting a visit, or cancelling one that
+// never reached this service. Everything else counts per visit, so whoever
+// starts and cancels nonstop does not hold up the other guests of that world.
+const creating = ({ action, world }) => [action + ":" + world, 5];
+const using = ({ world, visit }) => ["visit:" + world + "/" + visit, 1];
+const slow = { status: 429, body: { error: "slow_down" } };
 // A project's server is never counted by address. All Cloudflare Workers share
 // one, so strangers could use up its limit. The broker checks the key first,
 // and a request without the right key reaches neither a limit nor a visit.
@@ -72,19 +72,24 @@ export default {
       if (!backchannel.test(path) && !(await allowed(env.VISITOR_LIMIT, "from:" + from)))
         return refuse(path, "slow_down", 429);
       const broker = createBroker(env, async (cmd) => {
-        if (
-          !cmd.browser &&
-          cmd.action !== "arrive" &&
-          !(await allowed(env.PARTNER_LIMIT, ...allowance(cmd)))
-        )
-          return { status: 429, body: { error: "slow_down" } };
-        const id = env.VISITS.idFromName(cmd.world + "/" + cmd.visit);
-        const reply = await env.VISITS.get(id).fetch("https://visit.internal/", {
-          method: "POST",
-          body: JSON.stringify(cmd),
-        });
-        if (!reply.ok) throw Error("visit unavailable");
-        return reply.json();
+        const send = async (command) => {
+          const id = env.VISITS.idFromName(cmd.world + "/" + cmd.visit);
+          const reply = await env.VISITS.get(id).fetch("https://visit.internal/", {
+            method: "POST",
+            body: JSON.stringify(command),
+          });
+          if (!reply.ok) throw Error("visit unavailable");
+          return reply.json();
+        };
+        // Browser requests were counted by address.
+        if (cmd.browser || cmd.action === "arrive") return send(cmd);
+        if (cmd.action !== "prepare") {
+          if (!(await allowed(env.PARTNER_LIMIT, ...using(cmd)))) return slow;
+          if (cmd.action !== "abort") return send(cmd);
+          const result = await send({ ...cmd, known: true });
+          if (result.body.error !== "unknown_visit") return result;
+        }
+        return (await allowed(env.PARTNER_LIMIT, ...creating(cmd))) ? send(cmd) : slow;
       });
       return await broker(request);
     } catch {

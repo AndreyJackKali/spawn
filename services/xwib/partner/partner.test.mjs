@@ -202,13 +202,13 @@ test('a lost prepare can retry the exact same grant or abort, even after a resta
 });
 
 test('an explicit refusal releases an unconfirmed guest and discards the grant', async () => {
-  for (const [status, error] of [[401, 'unauthorized'], [403, 'admission_closed']]) {
+  for (const [status, error] of [[401, 'unauthorized'], [403, 'admission_closed'], [429, 'slow_down']]) {
     const f = fixture();
     const refuse = () => Response.json({ error }, { status });
     f.reply = refuse;
     const response = await f.submit(await f.grant());
-    assert.equal(response.status, 403);
-    assert.match(await response.text(), /SPAWN isn’t open yet/);
+    assert.equal(response.status, status === 429 ? 429 : 403);
+    assert.match(await response.text(), status === 429 ? /SPAWN is busy/ : /SPAWN isn’t open yet/);
     assert.equal((await f.adapter.readGuest(f.get('/'))).writable, true);
     // The key was replaced while a prepare reply was lost.
     f.reply = () => new Response(null, { status: 502 });
@@ -225,7 +225,8 @@ test('a refusal without the exact error, or after SPAWN confirmed the visit, kee
     () => Response.json({ error: 'blocked' }, { status: 403 }),
     () => Response.json({ error: 'admission_closed' }, { status: 401 }),
     () => new Response('<h1>Forbidden</h1>', { status: 403, headers: { 'content-type': 'text/html' } }),
-    () => Response.json({ error: 'slow_down' }, { status: 429 }),
+    () => Response.json({ error: 'slow_down' }, { status: 403 }),
+    () => new Response('Too many requests', { status: 429 }),
   ]) {
     const f = fixture();
     f.reply = reply;
@@ -234,9 +235,11 @@ test('a refusal without the exact error, or after SPAWN confirmed the visit, kee
   }
   const f = fixture();
   await f.visit();
-  f.reply = () => Response.json({ error: 'unauthorized' }, { status: 401 });
-  assert.equal((await f.open('/xwib/resume')).status, 503);
-  assert.equal((await f.adapter.readGuest(f.get('/'))).writable, false);
+  for (const [status, error] of [[401, 'unauthorized'], [429, 'slow_down']]) {
+    f.reply = () => Response.json({ error }, { status });
+    assert.equal((await f.open('/xwib/resume')).status, 503);
+    assert.equal((await f.adapter.readGuest(f.get('/'))).writable, false);
+  }
 });
 
 test('the Back button cannot pause a guest for a launch that was already used', async () => {

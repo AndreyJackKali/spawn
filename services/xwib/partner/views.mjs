@@ -81,7 +81,11 @@ export function views(label, spawnOrigin, links) {
       return page('Visit unconfirmed', 'We couldn’t verify your visit. Your guest remains paused. Check again using the original browser.',
         link('/xwib/resume', 'Check visit', true) + retry, 503);
     },
-    refused() {
+    refused(busy) {
+      if (busy) {
+        return page('SPAWN is busy', 'Too many visits are starting at once, so nobody travelled. Your guest is active here again. Try once more in a minute.',
+          link('/', 'Carry on here', true), 429);
+      }
       return page('SPAWN isn’t open yet', 'SPAWN didn’t accept a visit from this world, so nobody travelled. Your guest is active here again.',
         link('/', 'Carry on here', true), 403);
     },

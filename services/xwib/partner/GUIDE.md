@@ -138,6 +138,7 @@ You should be back in your own world each time, with nothing lost.
 | --- | --- |
 | This portal is closed | SPAWN hasn't opened your world, or has paused it. |
 | SPAWN isn't open yet | The key or the short name doesn't match, or your world is paused. The player keeps playing. |
+| SPAWN is busy | Your world started more than 240 visits in a minute. The player keeps playing and can try again a minute later. |
 | Visit unconfirmed | The connection dropped. **Check visit** sorts it out. |
 | Guest in SPAWN | They are still away. **Reopen SPAWN** takes them back to return. A visit ends by itself 30 minutes after they entered. |
 

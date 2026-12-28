@@ -45,7 +45,8 @@ export function transition(previous, cmd, now) {
   if (v) advanceClock(v, now);
   // A dropped prepare may still be in flight. Fence even an unseen visit
   // before the partner releases its guest. A delayed prepare must lose.
-  if (!v && cmd.action === "abort") {
+  // The worker first asks for an abort of a known visit, which creates nothing.
+  if (!v && cmd.action === "abort" && !cmd.known) {
     v = {
       visit: cmd.visit,
       world: cmd.world,
