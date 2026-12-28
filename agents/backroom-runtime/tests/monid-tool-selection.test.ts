@@ -235,3 +235,24 @@ test('a route whose endpoint record is fixture-only, invalidated, retired, or dr
     await assert.rejects(w.gate.admit(w.principal, RUN), name);
   }
 });
+
+test('monidRouteOption caps validUntilMs by binding expiry, cost-bound expiry, and endpoint sunset', async () => {
+  for (const [label, setup, expectedOffset] of [
+    ['binding.expiresAt', (w: World) => { w.binding.expiresAt = new Date(w.now + 60_000).toISOString(); }, 60_000],
+    ['costBound.validUntilMs', (w: World) => { w.bound.validUntilMs = w.now + 30_000; }, 30_000],
+    ['record.deprecation.sunsetAt', (w: World) => {
+      const record = { ...w.ports.registry.get('exa', '/search')!, deprecation: { message: 'ending', sunsetAt: new Date(w.now + 45_000).toISOString() } };
+      (w.ports.registry as unknown as { records: Map<string, unknown> }).records.set(record.recordId, record);
+    }, 45_000],
+  ] as const) {
+    const w = await world();
+    setup(w);
+    const option = routeOption(w);
+    const expectedUntil = w.now + expectedOffset;
+    assert.equal(option.validUntilMs, expectedUntil, label);
+    const decision = decideMonidTool(roomNeed(w), [option], w.now);
+    assert.equal(decision.outcome, 'selected', label);
+    assert.equal(isMonidDecisionCurrent(decision, roomNeed(w), [option], expectedUntil - 1), true, label);
+    assert.equal(isMonidDecisionCurrent(decision, roomNeed(w), [option], expectedUntil), false, label);
+  }
+});
