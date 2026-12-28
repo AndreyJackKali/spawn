@@ -1,7 +1,9 @@
 name: xwib-partner-release
 
-# Started by hand on main only. It tests the kit, packs it and publishes that
-# exact file as a GitHub release. No npm account or stored secret is involved.
+# Started by hand on main only. One job tests the kit. Another packs it without
+# installing anything, so no test dependency can touch the file. The last one
+# publishes that exact file as a GitHub release and is the only one that can
+# write. No npm account or stored secret is involved.
 on:
   workflow_dispatch:
     inputs:
@@ -16,18 +18,33 @@ permissions:
 concurrency:
   group: xwib-partner-release
 
+env:
+  VERSION: ${{ inputs.version }}
+
 jobs:
-  release:
+  test:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
     defaults:
       run:
         working-directory: services/xwib
-    env:
-      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  pack:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,19 +53,39 @@ jobs:
         with:
           node-version: 24
       - name: The version is the one in the package
-        run: test "$VERSION" = "$(node -p 'require("./partner/package.json").version')"
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - name: Pack
+        run: test "$VERSION" = "$(node -p 'require("./services/xwib/partner/package.json").version')"
+      - id: pack
         run: |
-          npm pack ./partner --pack-destination "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP"
-          sha256sum "xwib-partner-$VERSION.tgz" > SHA256SUMS
+          mkdir "$RUNNER_TEMP/kit"
+          npm pack ./services/xwib/partner --ignore-scripts --pack-destination "$RUNNER_TEMP/kit"
+          cd "$RUNNER_TEMP/kit"
+          sha256sum "xwib-partner-$VERSION.tgz" | tee SHA256SUMS
+          echo "sha256=$(cut -d ' ' -f 1 SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: xwib-partner
+          path: ${{ runner.temp }}/kit
+          if-no-files-found: error
+
+  release:
+    needs: [test, pack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA256: ${{ needs.pack.outputs.sha256 }}
+    steps:
+      - name: Fetch the packed kit
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name xwib-partner --dir kit
+          echo "$SHA256  kit/xwib-partner-$VERSION.tgz" | sha256sum --check --strict
+          cd kit && sha256sum --check --strict SHA256SUMS
       - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "xwib-partner-v$VERSION" "$RUNNER_TEMP/xwib-partner-$VERSION.tgz" "$RUNNER_TEMP/SHA256SUMS" \
+          gh release create "xwib-partner-v$VERSION" "kit/xwib-partner-$VERSION.tgz" kit/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
             --title "Partner kit $VERSION" \
             --notes "Connect your world to SPAWN. Follow the [one-page guide](https://github.com/$GITHUB_REPOSITORY/blob/xwib-partner-v$VERSION/services/xwib/partner/GUIDE.md)."

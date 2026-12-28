@@ -4,6 +4,7 @@ import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { random } from "../broker.mjs";
 import edge from "./edge.mjs";
@@ -211,16 +212,62 @@ test("rate limits stop a flood from one address and leave others alone", async (
   assert.match(await stopped.text(), /Please wait a minute/);
   assert.equal((await from("2001:db8:1:3::1")).status, 303);
   assert.equal((await from("192.0.2.7")).status, 303);
-  // Creating visits costs a world five units each, wherever they come from.
-  const prepare = (address) =>
-    from(address, "/xwib/v1/abort", {
-      method: "POST",
-      headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
-      body: JSON.stringify({ world: route.world, visit: random() }),
-    });
-  const codes = [];
-  for (let i = 0; i < 4; i++) codes.push((await prepare("198.51.100." + i)).status);
-  assert.deepEqual(codes, [200, 200, 200, 429]);
+});
+
+// Every Cloudflare Worker reaches SPAWN from the same address, so a project's
+// server shares its address with strangers.
+test("nobody can use up a project's limit and leave its guests stuck", async (t) => {
+  const south = { world: "south-garden", label: "South Garden", origin: "https://south.example", admit: true };
+  const keys = { [route.world]: random(), [south.world]: random() };
+  const service = await startRuntime(
+    {
+      XWIB_ORIGIN: spawn, XWIB_ROUTES: JSON.stringify([route, south]),
+      XWIB_KEY_NORTH_GARDEN: keys[route.world], XWIB_KEY_SOUTH_GARDEN: keys[south.world],
+    },
+    { limits: { visitor: 3, partner: 12 } },
+  );
+  t.after(() => service.close());
+  const call = async (op, visit, { world = route.world, key = keys[world], ...fields } = {}) => {
+    const reply = await edge.fetch(
+      new Request(spawn + "/xwib/v1/" + op, {
+        method: "POST",
+        headers: {
+          "cf-connecting-ip": "2001:db8:cf::1", "content-type": "application/json",
+          ...(key && { authorization: "Bearer " + key }),
+        },
+        body: JSON.stringify({ world, visit, ...fields }),
+      }),
+      { XWIB: service },
+    );
+    return reply.status;
+  };
+  const prepare = (visit, world) =>
+    call("prepare", visit, { world, state: random(), challenge: random(), codeHash: random(), returnChallenge: random() });
+  const times = async (n, run) => {
+    const codes = [];
+    for (let i = 0; i < n; i++) codes.push(await run());
+    return codes;
+  };
+  const away = random();
+  assert.equal(await prepare(away), 200);
+
+  // Without the key, or with a wrong one.
+  assert.deepEqual(new Set(await times(20, () => call("status", away, { key: null }))), new Set([401]));
+  assert.deepEqual(new Set(await times(20, () => call("abort", away, { key: random() }))), new Set([401]));
+  assert.equal(await call("status", away), 200, "a flood without the key");
+
+  // Through the project's own pages: one player asks about one visit nonstop,
+  // then starts as many as the world may, then cancels as many.
+  const rude = random();
+  assert.equal(await prepare(rude), 200);
+  assert.equal((await times(20, () => call("status", rude))).at(-1), 429);
+  assert.equal(await call("status", away), 200, "a flood about another visit");
+  assert.equal((await times(4, () => prepare(random()))).at(-1), 429);
+  assert.equal(await call("status", away), 200, "a flood of new visits");
+  assert.equal(await call("abort", away), 200, "cancelling has its own allowance");
+  assert.deepEqual((await times(4, () => call("abort", random()))).at(-1), 429);
+  assert.equal(await call("status", away), 200, "a flood of cancelled visits");
+  assert.equal(await prepare(random(), south.world), 200, "another world is not affected");
 });
 
 test("without its rate limits the visit service stays closed", async () => {
@@ -250,6 +297,23 @@ test("the packed kit holds what a partner needs and nothing else", async () => {
   for (const file of ["GUIDE.md", "README.md"]) {
     assert.doesNotMatch(await readFile(root + "partner/" + file, "utf8"), /spawn\.example/, file + " has the real address");
   }
+});
+
+// Nobody owns the kit's names on npm. A command that looks one up there could
+// download a stranger's program and hand it the key.
+test("the guide's check runs the installed kit and never looks for a program on npm", async () => {
+  for (const file of ["GUIDE.md", "README.md", "PROTOCOL.md"]) {
+    const text = await readFile(resolve(kit.dir, "node_modules/@xwib/partner", file), "utf8");
+    const fetched = [...text.matchAll(/\b(?:npx|npm exec|bunx|(?:npm|pnpm|yarn) (?:dlx|add|i|install)) +(\S+)/g)].map((m) => m[1]);
+    for (const name of fetched) assert.match(name, /^(?:wrangler$|https:\/\/github\.com\/Spawn-Backrooms\/|\.\/)/, file);
+  }
+  const { bin } = JSON.parse(await readFile(resolve(kit.dir, "node_modules/@xwib/partner/package.json"), "utf8"));
+  assert.equal(bin, undefined, "no command name that people would try with npx");
+  const guide = await readFile(resolve(kit.dir, "node_modules/@xwib/partner/GUIDE.md"), "utf8");
+  const [, settings, path] = /^((?:XWIB_\w+=\S+ )+)node (\S+\.mjs)$/m.exec(guide);
+  const env = Object.fromEntries(settings.trim().split(" ").map((pair) => pair.split("=")));
+  // "your-key" is refused before anything is sent.
+  await assert.rejects(kit.node([path], { env }), ({ code, stderr }) => code === 1 && /^The key must be 43 characters/.test(stderr));
 });
 
 test("the setup check names the one thing to fix and never prints the key", async (t) => {

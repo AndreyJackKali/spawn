@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Checks a partner's setup against SPAWN before any player is involved.
 // Reads XWIB_WORLD and XWIB_SECRET from the environment, starts no visit and
 // never prints the key.

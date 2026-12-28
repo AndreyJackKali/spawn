@@ -51,8 +51,15 @@ async function allowed(limiter, key, delta = 1) {
     return true;
   }
 }
-// These two can create a record. Count them more heavily.
+// These two can create a record, so each has an allowance per world. Everything
+// else is counted per visit: whoever floods one visit, or starts too many, must
+// not hold up the guests of that world who are on their way home.
 const creates = new Set(["prepare", "abort"]);
+const allowance = ({ action, world, visit }) =>
+  creates.has(action) ? [action + ":" + world, 5] : ["visit:" + world + "/" + visit, 1];
+// A project's server is never counted by address. All Cloudflare Workers share
+// one, so strangers could use up its limit. The broker checks the key first,
+// and a request without the right key reaches neither a limit nor a visit.
 const backchannel = /^\/xwib\/v1\/(?:prepare|abort|status|redeem)$/;
 
 export default {
@@ -62,14 +69,13 @@ export default {
         throw Error("Rate limits are required");
       const from = network(request.headers.get("x-xwib-client"));
       const path = new URL(request.url).pathname;
-      const limiter = backchannel.test(path) ? env.PARTNER_LIMIT : env.VISITOR_LIMIT;
-      if (!(await allowed(limiter, "from:" + from))) return refuse(path, "slow_down", 429);
+      if (!backchannel.test(path) && !(await allowed(env.VISITOR_LIMIT, "from:" + from)))
+        return refuse(path, "slow_down", 429);
       const broker = createBroker(env, async (cmd) => {
-        // One partner cannot use up another partner's allowance.
         if (
           !cmd.browser &&
           cmd.action !== "arrive" &&
-          !(await allowed(env.PARTNER_LIMIT, "world:" + cmd.world, creates.has(cmd.action) ? 5 : 1))
+          !(await allowed(env.PARTNER_LIMIT, ...allowance(cmd)))
         )
           return { status: 429, body: { error: "slow_down" } };
         const id = env.VISITS.idFromName(cmd.world + "/" + cmd.visit);
