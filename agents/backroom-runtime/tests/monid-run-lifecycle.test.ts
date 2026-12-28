@@ -465,6 +465,45 @@ test('a withheld completed run keeps retrying when recheck hits a transient erro
   assert.equal(w.runs.take(originalId).status, 'taken');
 });
 
+test('non-observation events keep a pending recheck schedule and active retry backoff intact', async () => {
+  const { w, originalId } = await started();
+  w.reconciliation = 'accounting';
+  w.response = COMPLETED;
+  await next(w);
+  assert.deepEqual(w.runs.take(originalId), { status: 'result-unavailable' });
+
+  w.reconciliation = 'result';
+  w.runs.recheck(originalId);
+  const due = w.runs.nextWakeMs();
+  assert.equal(due, w.now);
+  await w.driver.stop(w.principal, originalId);
+  w.runs.apply(originalId, { kind: 'attention', reason: 'result-too-large' });
+  assert.equal(w.runs.nextWakeMs(), due);
+
+  w.response = COMPLETED;
+  await next(w);
+  assert.equal(w.runs.take(originalId).status, 'taken');
+
+  const active = await started();
+  active.w.response = failing(429, { 'retry-after': '60' });
+  await next(active.w);
+  const retryAt = active.w.runs.nextWakeMs();
+  assert.equal(retryAt, active.w.now + 60_000);
+  active.w.runs.apply(active.originalId, { kind: 'attention', reason: 'overdue' });
+  active.w.runs.apply(active.originalId, { kind: 'stop-answered', answer: 'accepted' });
+  assert.equal(active.w.runs.nextWakeMs(), retryAt);
+
+  for (const answer of ['accepted', 'refused'] as const) {
+    const { w: s, originalId: id } = await started();
+    s.response = failing(429, { 'retry-after': '60' });
+    await next(s);
+    assert.equal(s.runs.load(id)!.nextCheckAtMs! - s.now, 60_000, answer);
+    s.response = answer === 'accepted' ? () => reply('STOPPING', {}, 202) : failing(409);
+    assert.equal((await s.driver.stop(s.principal, id)).stop, answer);
+    assert.equal(s.runs.load(id)!.nextCheckAtMs! - s.now, 60_000, `${answer} stop must keep Retry-After`);
+  }
+});
+
 test('a denied, foreign or oversized answer does not become a result', async () => {
   const denied = await started();
   denied.w.reconciliation = 'denied';
