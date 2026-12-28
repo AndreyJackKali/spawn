@@ -15,7 +15,9 @@ const HOUR = 3600_000;
 const CONSENT_MS = 120_000;
 const MAX_RETRY_MS = 120_000;
 class UnknownVisit extends Error {}
-class Refused extends Error {}
+class Refused extends Error {
+  constructor(busy) { super('Refused'); this.busy = busy; }
+}
 // Some hosts send no User-Agent on server requests and some firewalls block
 // requests without one. Name the kit and nothing about the world.
 const agent = 'xwib-partner/0.3 (+https://github.com/Spawn-Backrooms/spawn)';
@@ -94,7 +96,7 @@ export function createPartner(options) {
       headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json', 'user-agent': agent },
       body: JSON.stringify({ world, visit: row.visit, ...fields }),
     });
-    if (![200, 401, 403, 404].includes(response.status) || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+    if (![200, 401, 403, 404, 429].includes(response.status) || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
       void response.body?.cancel().catch(() => {});
       throw new Error('Decision unavailable');
     }
@@ -103,12 +105,14 @@ export function createPartner(options) {
       throw new UnknownVisit();
     }
     // The arrival code has not left this server while a row is still preparing,
-    // so nobody can enter SPAWN with it. An explicit refusal (a wrong key or a
-    // closed route) is final, and holding the guest would strand them here.
-    if (row.phase === 'preparing' && ['prepare', 'abort', 'status'].includes(action) &&
-        ((response.status === 401 && decision?.error === 'unauthorized') ||
-         (response.status === 403 && decision?.error === 'admission_closed'))) {
-      throw new Refused();
+    // so nobody can enter SPAWN with it. An explicit refusal (a wrong key, a
+    // closed route or too many visits at once) is final. Holding the guest
+    // would strand them here, for as long as someone keeps SPAWN busy.
+    const busy = response.status === 429 && decision?.error === 'slow_down';
+    if (row.phase === 'preparing' && ['prepare', 'abort', 'status'].includes(action) && (busy ||
+        (response.status === 401 && decision?.error === 'unauthorized') ||
+        (response.status === 403 && decision?.error === 'admission_closed'))) {
+      throw new Refused(busy);
     }
     if (response.status !== 200 || !checkDecision(decision, row, world, origin)) throw new Error('Invalid decision');
     return decision;
@@ -176,7 +180,7 @@ export function createPartner(options) {
     } catch (error) {
       if (error instanceof Refused) {
         if (!await release(key, row)) return redirect('/xwib/resume');
-        return action === 'abort' ? redirect('/') : show.refused();
+        return action === 'abort' ? redirect('/') : show.refused(error.busy);
       }
       // Always clean the callback URL even when redemption failed.
       return action === 'redeem' ? redirect('/xwib/resume') : show.unavailable(row);
