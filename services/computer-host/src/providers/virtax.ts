@@ -2,7 +2,7 @@ import type { Arrival, Client, Described, Device, Disk, Network, OciMachine, Oci
 import { COMPUTER_SIZES, type ComputerSize, type ToolsetPin } from "../contract.ts";
 import {
   ProviderError, isFault, type CommandEnd, type CommandSpec, type CommandStream, type Pipe, type PipeSpec, type ComputerProvider, type FileEntry, type MachineSpec, type MachineView, type ProviderFault, type ProviderFiles,
-  type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines,
+  type Target, type TemplateSpec, type TemplateTrial, type TemplateView, templateMachines, type OnServer,
 } from "../provider.ts";
 import { Turns, strays, type SweepRule, type Thing } from "../sweep.ts";
 import { COMPUTER_LABEL, GENERATION_LABEL } from "./virtax-labels.ts";
@@ -434,6 +434,16 @@ export class VirtaxProvider implements ComputerProvider {
     const views: MachineView[] = [], left = [...newest.values()];
     await Promise.all(Array.from({ length: 8 }, async () => { for (let next = left.shift(); next; next = left.shift()) views.push(await this.view(next)); }));
     return views.sort((a, b) => (a.computer_id < b.computer_id ? -1 : 1));
+  }
+
+  /** Every machine there is, also a second one of the same computer and those that nobody labelled, and every workspace. */
+  async onServer(): Promise<OnServer[]> {
+    const { client } = this, [machines, disks] = await say(Promise.all([client.machine.list() as Promise<OciMachine[]>, client.disk.list({ frozen: false })]));
+    const own = (one: Labelled) => ({ id: one.id, computer_id: labelOf(one, L.computer), generation: generationOf(one) });
+    return [
+      ...machines.map((one): OnServer => ({ kind: "machine", ...own(one), state: one.phase, worked_in: false })),
+      ...disks.filter((one) => labelOf(one, L.part) === "workspace").map((one): OnServer => ({ kind: "workspace", ...own(one), state: "there", worked_in: labelOf(one, L.used) !== "" })),
+    ];
   }
 
   async sweep(rule: SweepRule, olderThanMs: number): Promise<number> {

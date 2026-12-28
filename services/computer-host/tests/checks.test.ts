@@ -132,9 +132,11 @@ test("crowd: it passes only beside one that really used something up", { skip },
   for (const what of ["memory", "disk", "processes", "output"]) {
     await fails("crowd", greedy(() => "raise SystemExit(3)"), { ...one, hogs: { [what]: 1 } }, new RegExp(`^${what}: it ended with \\{"code":3\\}, and had 0\\. Less than 1 shows nothing`));
     // It took enough, and was gone before its neighbour was measured.
-    const gone = greedy(() => "print('has 2000', flush=True); raise SystemExit(3)"), hogs = { [what]: MANY };
-    if (what === "memory") assert.equal((await run("crowd", gone, { ...one, settle: 60_000, hogs })).passed, true);
-    else await fails("crowd", gone, { ...one, settle: 60_000, hogs }, new RegExp(`^${what}: it ended with \\{"code":3\\}, and its neighbour was alone$`));
+    const gone = greedy(() => "print('has 2000', flush=True); raise SystemExit(3)"), killed = greedy(() => "import os; print('has 2000', flush=True); os.kill(os.getpid(),9)"), hogs = { [what]: MANY };
+    // Only Linux may end one, and only the one that takes the memory.
+    if (what === "memory") assert.equal((await run("crowd", killed, { ...one, settle: 60_000, hogs })).passed, true);
+    else await fails("crowd", killed, { ...one, settle: 60_000, hogs }, /it ended with \{"signal":"SIGKILL"\}, and its neighbour was alone$/);
+    await fails("crowd", gone, { ...one, settle: 60_000, hogs }, new RegExp(`^${what}: it ended with \\{"code":3\\}, and its neighbour was alone$`));
   }
   await fails("crowd", greedy(() => "import time; time.sleep(60)"), { ...one, patience: 2_000, hogs: { output: 1 } }, /^output: taking 1 took more than 2000 ms$/);
 

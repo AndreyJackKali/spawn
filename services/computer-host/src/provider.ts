@@ -240,3 +240,6 @@ export class ProviderError extends Error {
 }
 export const isFault = (error: unknown, ...faults: ProviderFault[]): error is ProviderError =>
   error instanceof ProviderError && (faults.length === 0 || faults.includes(error.fault));
+
+/** A machine or a workspace as it is on the server, whoever made it. For the checks that count: `list` tells of the newest one of each computer alone. */
+export interface OnServer { kind: "machine" | "workspace"; id: string; /** Empty when it isn't SPAWN's. */ computer_id: string; generation: number; state: string; /** A workspace that a computer worked in. */ worked_in: boolean }

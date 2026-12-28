@@ -39,6 +39,7 @@ export class Driver {
     writeFileSync(join(folder, "signing-key.json"), JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey)), { mode: 0o600, flag: "wx" });
     return Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url");
   }
+  get toolset(): DesiredComputer["toolset"] { return this.place.toolset; }
   room(name: string): Room { const room = this.rooms[name]; if (!room) throw new Error(`there is no ${name}`); return room; }
   keep(): void { writeFileSync(join(this.folder, "rooms.json"), JSON.stringify(this.rooms, null, 2)); }
 

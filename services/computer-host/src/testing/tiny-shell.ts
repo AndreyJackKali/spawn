@@ -111,6 +111,11 @@ export function runTinyShell(words: readonly string[], world: TinyWorld): TinyPr
     if ((match = /^echo out; echo err >&2$/.exec(script))) return program.write("out\n"), program.write("err\n"), done(), program;
     // Adds one line to a file each time it runs, so that a second run shows.
     if ((match = /^echo ran >> ([\w./-]+)$/.exec(script))) return put(match[1]!, Buffer.concat([file(match[1]!)?.bytes ?? Buffer.alloc(0), Buffer.from("ran\n")])), done(), program;
+    // Adds a line of its own, with the machine's start, and shows all of them (`src/cuts.ts`).
+    if ((match = /^echo "\$0 \$\(cat \/proc\/sys\/kernel\/random\/boot_id\)" >> (\w+) && sync \1 \. && cat \1$/.exec(script))) {
+      const all = Buffer.concat([file(match[1]!)?.bytes ?? Buffer.alloc(0), Buffer.from(`${given[2]} ${world.boot ?? "none"}\n`)]);
+      return put(match[1]!, all), program.write(all), done(), program;
+    }
     if ((match = /^echo (\w+) > \/run\/(\w+)$/.exec(script))) return world.user === "root" ? (world.memory[match[2]!] = match[1]!, done()) : done(2), program;
     if ((match = /^echo start; sleep (\d+(?:\.\d+)?); echo finish$/.exec(script))) {
       program.write("start\n");

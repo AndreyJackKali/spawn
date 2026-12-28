@@ -229,7 +229,7 @@ export class MemoryProvider implements ComputerProvider {
     const program = await this.change("command.start", () => {
       if (command.boot !== undefined && this.view(machine).boot !== command.boot) throw new ProviderError("stale", "the machine started again");
       if (machine.programs.has(command.command_id)) throw new ProviderError("taken");
-      const started = runTinyShell(command.words, { cwd: command.cwd, user: command.user, env: command.env ?? {}, files: this.disk(machine), memory: machine.memory, now: this.server.now });
+      const started = runTinyShell(command.words, { cwd: command.cwd, user: command.user, env: command.env ?? {}, files: this.disk(machine), memory: machine.memory, now: this.server.now, boot: `${machine.name}:${machine.boots}` });
       machine.programs.set(command.command_id, started);
       this.server.ran(command.command_id);
       return started;

@@ -205,7 +205,7 @@ $C sleeps $A | tee sleeps.jsonl                  # 1,000 times. The line after 5
 | `crowd` | Lets one computer use up its memory, disk, processors and output, one after another, while its neighbour works | A neighbour whose work is wrong, or takes more than twice as long, also once the other one is gone. `--slower` sets another limit, a number over 1. It fails too when the greedy one took too little or stopped early, because then it shows nothing |
 | `sleeps` | Sleeps and wakes, and tells a program something new each time | A file or a byte of memory that isn't as it was, or a program that started anew |
 
-**One that fails keeps strangers off this server.** The other checks need the host, a second server or somebody who pulls the plug: 1 through the gateway, 3 to 6, and 10.
+**One that fails keeps strangers off this server.** The fifth comes with [the host](#8-the-host), whose power is cut again and again. The others need more than a program: 1 through the gateway, 3, 4, 6 and 10.
 
 ## 8. The host
 
@@ -249,11 +249,50 @@ It gives a lease of four minutes at `new` and `wake`. `$D leases` in a second te
 2. The same, then `sudo pkill -u virtax-gateway`. `curl` in the computer is refused until the next lease, and works after it.
 3. `$D sleep lobby`, then `sudo reboot`. Afterwards `$D wake lobby`, and the count goes on.
 
-Remove what you made (`$D remove lobby`, `$D remove inner`) and delete `~/drive` before a room comes.
+Remove what you made: `$D remove lobby`, `$D remove inner`.
+
+**Pull the plug,** the fifth of the [ten checks](backroom-computers.md#tests). `cuts.ts` asks the host as SPAWN does. Four rooms are made, used, saved, put to sleep, stored, restored and removed, again and again, and each request is on the disk in `~/drive/cuts.jsonl` before it goes out. Then the power goes. Run the same line again when the server is back: it sends what had no answer once more, looks at every room, and works on.
+
+```sh
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=localhost \
+  -addext subjectAltName=DNS:localhost -keyout /root/copies-key.pem -out /etc/spawn/copies-cert.pem
+# The host has to trust the place where this check keeps its copies. Take this out again afterwards.
+sudo mkdir -p /etc/systemd/system/spawn-host.service.d
+printf '[Service]\nEnvironment=NODE_EXTRA_CA_CERTS=/etc/spawn/copies-cert.pem\n' | sudo tee /etc/systemd/system/spawn-host.service.d/copies.conf
+sudo systemctl daemon-reload && sudo systemctl restart spawn-host
+P="sudo /opt/spawn/node/bin/node src/cuts.ts $HOME/drive --endpoint $ADDRESS --api-key-file $HOME/virtax/.virtax-state/api-key --copies-key /root/copies-key.pem --copies-cert /etc/spawn/copies-cert.pem"
+$P --minutes 5              # does it work at all?
+```
+
+The next line is on its own on purpose. **The server restarts at once,** in the middle of putting a room to sleep, and nothing is written out first:
+
+```sh
+$P --cut sleep
+```
+
+When it is back, the same line looks at everything, works on, and cuts again. Do the same with the other steps. At the end:
+
+```sh
+$P --minutes 1              # looks after the last cut
+$P --minutes 0 --end        # takes all of it away, also after a failure
+```
+
+| It says | It means |
+| --- | --- |
+| `"right_after_a_cut_in":["sleep","note",…]` | What each room was in the middle of. Every note that the disk was said to have is there once, each room has exactly one machine and one workspace, and who slept went on where it was |
+| `"so_far":{"sleep":3,…}` | How many cuts each step has behind it. **Three in each of `make`, `save`, `sleep`, `store` and `restore` are the least** |
+| `"passed":false` | What is lost or doubled, and in which room. Its computers stay, so that you can look at them. **It stays failed:** the check goes no further with these rooms, whatever a second look would find |
+| `"restarted":"in the ordinary way…"` | Somebody restarted the server. Then everything was written out, so it doesn't count |
+
+It looks right before each cut whether the server is alone with this check. It cuts nothing where the host or virtax knows any other computer, where the host's journal isn't on this very server, or where virtax doesn't know the check's rooms.
+
+A disk can also lie about what it has written, and only a real plug shows that. Where you can switch the server off from outside, do so for some of the cuts, and add `--plug-was-pulled` to the first line after it. Cuts in the middle of publishing come with [C25](backroom-computers.md#tickets).
+
+Before a room comes, delete `~/drive`, `copies.conf` and the two files of the copies' certificate, and restart the host.
 
 ## 9. Before the first room
 
-- [ ] All of steps 6, 7 and 8 passed, the four checks at the end of 7 too, and the files are kept
+- [ ] All of steps 6, 7 and 8 passed, the four checks at the end of 7 and the power cuts of 8 too, and the files are kept
 - [ ] The host has SPAWN's signing key, and yours is out of `host.json`
 - [ ] Its certificate is one that SPAWN trusts, and something renews it. The host reads it when it starts
 - [ ] Only SSH and 8443 answer from outside. Look from another computer

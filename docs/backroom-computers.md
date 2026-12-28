@@ -664,7 +664,7 @@ A computer moves between providers through its tool set, saved copy and recipe. 
 
 A result names its level. Level 1 or 2 never supports a claim about speed or safety.
 
-**Checks that must pass before any stranger uses it** (level 3). For 1, 2, 7, 8 and 9 there are programs, and [the runbook](virtax-server.md#does-it-hold) says how to run them. Of 1 they try the machines themselves. The part through the gateway is tried by hand:
+**Checks that must pass before any stranger uses it** (level 3). For 1, 2, 5, 7, 8 and 9 there are programs, and [the runbook](virtax-server.md#does-it-hold) says how to run them. Of 1 they try the machines themselves, and the part through the gateway is tried by hand. Of 5 they leave out publishing:
 
 1. Machine A can't reach machine B, the server, the host's API, virtax's API or a private address, by any port tried, also through the gateway and with a name that points to an internal address.
 2. 100 machines from one point have 100 different machine ids, tokens and random numbers, and none sent anything before its identity was new.
