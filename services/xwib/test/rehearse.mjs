@@ -95,7 +95,9 @@ const scenarios = {
       return route.abort("connectionreset");
     });
     await t.button("Return to world").click();
-    await expect.poll(() => dropped).toBe(true);
+    // Wait for the browser's own error page, or it interrupts the next step.
+    await expect.poll(() => t.page.url()).toMatch(/^chrome-error:/);
+    assert.ok(dropped);
     await t.page.goto(world.origin + "/xwib/resume");
     await t.title("Return in progress");
     await t.page.getByRole("link", { name: "Reopen SPAWN" }).click();

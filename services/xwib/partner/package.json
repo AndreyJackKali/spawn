@@ -20,9 +20,6 @@
   "publishConfig": {
     "access": "public"
   },
-  "bin": {
-    "xwib-check": "check.mjs"
-  },
   "type": "module",
   "exports": {
     ".": {

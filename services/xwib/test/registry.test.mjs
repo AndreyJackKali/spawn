@@ -142,8 +142,8 @@ test("one secret per world, so adding or removing a partner never touches anothe
     { XWIB_KEY_LAKE: undefined, "XWIB_KEY_LAKE-": both.lake },
   ])
     assert.deepEqual(read({ ...keys, ...wrong }), [home]);
-  // A shared key admits nobody new, and guests already away can still return.
-  assert.deepEqual(read({ ...keys, XWIB_KEY_LAKE: first.garden }).map((r) => r[2]), [false, false]);
+  // A shared key identifies nobody.
+  assert.deepEqual(read({ ...keys, XWIB_KEY_LAKE: first.garden }), [["garden", null, false], ["lake", null, false]]);
   // Moving off the older JSON object: a world's own key wins and never falls back.
   const own = random();
   assert.deepEqual(read({ XWIB_SECRETS, XWIB_KEY_LAKE: both.lake }), [home, ["lake", both.lake, true]]);
@@ -151,4 +151,66 @@ test("one secret per world, so adding or removing a partner never touches anothe
   assert.deepEqual(read({ XWIB_SECRETS, XWIB_KEY_GARDEN: "typo" }), []);
   // Nothing configured is a valid, closed service.
   assert.equal(registry({ XWIB_ORIGIN: open.XWIB_ORIGIN, XWIB_ROUTES: "[]" }).routes.size, 0);
+});
+
+test("a key shared by two worlds opens neither, at any point of a visit that already exists", async () => {
+  const { XWIB_SECRETS, ...open } = env([garden, { ...lake, admit: true }], first);
+  const config = { ...open, XWIB_KEY_GARDEN: first.garden, XWIB_KEY_LAKE: both.lake };
+  const records = new Map();
+  const act = async (cmd) => {
+    const id = cmd.world + "/" + cmd.visit;
+    const { record, ...result } = transition(records.get(id), cmd, 1_000);
+    if (record) records.set(id, record);
+    return result;
+  };
+  const send = (path, headers, body) =>
+    createBroker(config, act)(
+      new Request(origin + "/xwib/v1/" + path, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }),
+    );
+  for (const reach of ["prepared", "active", "returning"]) {
+    const visit = random(), code = random(), returnVerifier = random();
+    const state = random();
+    const proof = ["garden", state, random()].join(".");
+    const cookie = "__Host-xwib-" + visit + "=" + proof;
+    const server = (op, key, extra = {}) =>
+      send(op, { authorization: "Bearer " + key }, { world: "garden", visit, ...extra });
+    const guest = async (action, generation) =>
+      (await send("session", { origin, cookie }, { visit, action, generation })).json();
+    const prepare = {
+      state, challenge: await digest(proof), codeHash: await digest(code), returnChallenge: await digest(returnVerifier),
+    };
+    assert.equal((await server("prepare", first.garden, prepare)).status, 200);
+    const arrive = "/xwib/arrive?" + new URLSearchParams({ world: "garden", visit, state, code });
+    await createBroker(config, act)(new Request(origin + arrive, { headers: { cookie } }));
+    if (reach !== "prepared") await guest("activate", 0);
+    let returnUrl;
+    if (reach === "returning") ({ returnUrl } = await guest("leave", 1));
+    const before = structuredClone(records.get("garden/" + visit));
+    assert.equal(before.phase, reach);
+
+    // The operator stores the lake's key for the garden too.
+    config.XWIB_KEY_GARDEN = both.lake;
+    const redeem = { code: returnUrl ? new URL(returnUrl).searchParams.get("code") : code, returnVerifier };
+    for (const key of [both.lake, first.garden, "null"])
+      for (const [op, extra] of [["status"], ["abort"], ["prepare", prepare], ["redeem", redeem]])
+        assert.equal((await server(op, key, extra)).status, 401, reach + " " + op);
+    const own = { world: "lake", visit: random() };
+    assert.equal((await send("status", { authorization: "Bearer " + both.lake }, own)).status, 401);
+    assert.deepEqual(records.get("garden/" + visit), before, "nobody moved the visit");
+    // The visitor's own browser still knows where they are.
+    assert.equal((await guest("status")).phase, reach);
+
+    // With its own key back, the garden finishes the same visit.
+    config.XWIB_KEY_GARDEN = first.garden;
+    if (reach === "prepared") assert.equal((await (await server("abort", first.garden)).json()).phase, "aborted");
+    else {
+      if (reach === "active") ({ returnUrl } = await guest("leave", 1));
+      const last = { code: new URL(returnUrl).searchParams.get("code"), returnVerifier };
+      assert.equal((await (await server("redeem", first.garden, last)).json()).phase, "returned");
+    }
+  }
 });

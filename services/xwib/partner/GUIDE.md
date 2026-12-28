@@ -120,7 +120,7 @@ If your game saves progress, stop saving while the player is away. `portal.readG
 ## 6. Check it
 
 ```sh
-XWIB_WORLD=north-garden XWIB_ORIGIN=https://north.example XWIB_SECRET=your-key npx xwib-check
+XWIB_WORLD=north-garden XWIB_ORIGIN=https://north.example XWIB_SECRET=your-key node node_modules/@xwib/partner/check.mjs
 ```
 
 It says what to fix, starts no visit and never prints the key. Then make these four visits yourself:
