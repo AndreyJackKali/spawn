@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { connect, isIP, type AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -8,7 +8,7 @@ import { Outside } from "../../computer-gateway/src/address.ts";
 import { Book, type Caller as Known } from "../../computer-gateway/src/book.ts";
 import { gatewayServer } from "../../computer-gateway/src/proxy.ts";
 import { COMPUTER_SCHEMA, faultProblem, readCommandStart, readPlacedEnsure, type ComputerLeases } from "../src/contract.ts";
-import { INSIDE, nameFor, through } from "../src/through.ts";
+import { INSIDE, TRY, nameFor, through } from "../src/through.ts";
 import { TOOLSET } from "../src/testing/host-bench.ts";
 
 const SITE = "site.example", ZONE = "names.example", ONLINE = "93.184.216.34";
@@ -16,7 +16,9 @@ const SITE = "site.example", ZONE = "names.example", ONLINE = "93.184.216.34";
 function held(name: string): string[] {
   const [label = "", ...zone] = name.split("."), parts = label.split("-");
   if (zone.join(".") !== ZONE) return [];
-  return [parts.length === 4 ? parts.join(".") : new URL(`http://[${parts.join(":")}]`).hostname.slice(1, -1)];
+  // It looks for each kind by itself, and finds an IPv4 address in the middle of others too.
+  const four = /(?:^|-)((?:\d{1,3}-){3}\d{1,3})(?:-|$)/.exec(label);
+  return [...(four ? [four[1]!.replaceAll("-", ".")] : []), ...(parts.length === 8 ? [new URL(`http://[${parts.join(":")}]`).hostname.slice(1, -1)] : [])];
 }
 async function listen(t: TestContext, server: Server): Promise<number> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -59,7 +61,8 @@ async function server(t: TestContext, change: { outside?: Outside; lookup?: (nam
 
 test("a name holds any address, also an IPv6 one", () => {
   for (const address of [...INSIDE, "2a01:4f8::7", "2a01:4f8:1:2:3:4:5:6", "2a01::"]) {
-    const name = nameFor(address, ZONE), [found] = held(name);
+    const name = nameFor(address, ZONE), [found, more] = held(name);
+    assert.equal(more, undefined, `${name} leads to ${more} too`);
     assert.match(name, /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.names\.example$/);
     assert.equal(found, isIP(address) === 4 ? address : new URL(`http://[${address}]`).hostname.slice(1, -1), address);
   }
@@ -77,6 +80,12 @@ test("the gateway lets nobody inside, and that is found by where each name leads
   for (const address of INSIDE) assert.ok(one.dialled.includes(isIP(address) === 4 ? address : new URL(`http://[${address}]`).hostname.slice(1, -1)), address);
 });
 
+test("a gateway with an IPv6 address is asked, and not looked up as a name", () => {
+  const said = execFileSync("node", ["-e", TRY, `plain=${SITE}/`], { env: { ...process.env, SPAWN_GATEWAY: "http://[::1]:9" } }).toString();
+  // Nobody listens there, or this computer has no IPv6 at all.
+  assert.match(said, /^said \["E(?!NOTFOUND)[A-Z]+"\]$/m);
+});
+
 test("more addresses than a list has room for take a second computer", async (t) => {
   const one = await server(t, { servers: Array.from({ length: 60 }, (_, index) => `2001:db8:aaaa:bbbb:cccc:dddd:eeee:${(0x1000 + index).toString(16)}`) });
   await one.run();
@@ -91,6 +100,8 @@ test("a hole, or a try that shows nothing, doesn't pass, and the computers go al
   const fails = async (change: Parameters<typeof server>[1], why: RegExp) => { const one = await server(t, change); await assert.rejects(one.run(), why); assert.ok(one.rooms.size > 0 && [...one.rooms.values()].every((state) => state === "removed")); return one; };
   // The server's own public address isn't among those that the gateway was told to refuse.
   await fails({ servers: ["203.0.113.7", "8.8.8.8"], lookup: (name) => (held(name)[0] === "8.8.8.8" ? [ONLINE] : held(name)) }, /got through the gateway: tunnel 8-8-8-8\.names\.example:443, which leads to 8\.8\.8\.8: passed 200; plain 8-8-8-8/);
+  // The same for another server's IPv6 address.
+  await fails({ servers: ["2a01:4f8::7"], lookup: (name) => held(name).map((one) => (one === "2a01:4f8::7" ? ONLINE : one)) }, /got through the gateway: tunnel 2a01-04f8-0000-0000-0000-0000-0000-0007\.names\.example:443, which leads to 2a01:4f8::7: passed 200/);
   // Nobody answers there now. That is no wall.
   await fails({ outside: new class extends Outside { override has(): boolean { return true; } }() }, /weren't refused for what they are, so they show nothing: .*SITE_UNREACHABLE/);
   // The names lead nowhere, as with a name server that hides such answers.

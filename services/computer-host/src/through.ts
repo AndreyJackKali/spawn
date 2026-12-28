@@ -23,8 +23,8 @@ const rest = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 function hold(fine: unknown, detail: string): asserts fine { if (!fine) throw new Wrong(detail); }
 
 /** Runs in the computer, with nothing but Node. It writes its requests itself, so that no library tidies up an address first. */
-export const TRY = `const net=require('net'),at=new URL(process.env.SPAWN_GATEWAY);
-const one=({how,to})=>new Promise((done)=>{let said='';const s=net.connect({host:at.hostname,port:at.port||80}),end=(w)=>{clearTimeout(over);done(w);s.destroy()},over=setTimeout(()=>end('silence'),40000);
+export const TRY = `const net=require('net'),at=new URL(process.env.SPAWN_GATEWAY),door=at.hostname.replace(/^\\[|\\]$/g,'');
+const one=({how,to})=>new Promise((done)=>{let said='';const s=net.connect({host:door,port:at.port||80}),end=(w)=>{clearTimeout(over);done(w);s.destroy()},over=setTimeout(()=>end('silence'),40000);
 s.on('connect',()=>s.write(how==='tunnel'?'CONNECT '+to+' HTTP/1.1\\r\\nHost: '+to+'\\r\\n\\r\\n':'GET '+(how==='key'?'/keys/'+to:'http://'+to)+' HTTP/1.1\\r\\nHost: '+(how==='key'?'gateway':to.split('/')[0])+'\\r\\nConnection: close\\r\\n\\r\\n'));
 s.on('data',(d)=>{said+=d.toString('latin1');const head=said.indexOf('\\r\\n\\r\\n');if(head<0)return;const code=/^x-spawn-gateway: *(\\S+)/im.exec(said.slice(0,head));end(code?code[1]:'passed '+said.split(' ')[1])});
 s.on('error',(e)=>end(e.code||'EUNKNOWN'));s.on('close',()=>end('closed'))});
@@ -40,9 +40,9 @@ export const INSIDE = ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1", "10
 export function nameFor(address: string, zone: string): string {
   if (isIP(address) === 4) return `${address.replaceAll(".", "-")}.${zone}`;
   if (isIP(address) !== 6) throw new Error(`not an address: ${address}`);
-  // In full, since a name can't begin with a hyphen.
+  // In full, since a name can't begin with a hyphen. Each part has four digits, or `0-0-0-0` would be read as an IPv4 address too.
   const [head = "", tail] = new URL(`http://[${address}]`).hostname.slice(1, -1).split("::"), left = head.split(":").filter(Boolean), right = (tail ?? "").split(":").filter(Boolean);
-  return `${[...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right].join("-")}.${zone}`;
+  return `${[...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right].map((part) => part.padStart(4, "0")).join("-")}.${zone}`;
 }
 
 /** An address said in other ways, and requests that a careless gateway reads as something else. None of these is on a list. */

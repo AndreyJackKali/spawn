@@ -56,6 +56,11 @@ test("what can't be read is never taken for clean", async (t) => {
   // A place that may be empty or missing. What lies there counts all the same.
   const maybe = async (...if_there: string[]) => (await search([far], needles, { if_there })).found.length;
   assert.deepEqual([await maybe(none, join(dir, "nowhere")), await maybe(far)], [1, 2]);
+  // A crash report hides the memory in it, so one from this check is no clean file. An older one can't hold what was made since.
+  const report = join(folder(t), "_usr_bin_node.0.crash");
+  writeFileSync(report, "ProblemType: Crash\nCoreDump: base64\n H4sICAAAAAAC/0NvcmVEdW1wAA==\n");
+  await assert.rejects(search([far], needles, { if_there: [report], since: Date.now() - 60_000 }), /crash is the report of a program that crashed during this check/);
+  assert.equal((await search([far], needles, { if_there: [report], since: Date.now() + 60_000 })).found.length, 1);
   // One that opens and can't be read, and one that doesn't open.
   await assert.rejects(found("/proc/self/mem"), /EIO|EFAULT/);
   if (process.getuid!() !== 0) { chmodSync(join(dir, "file"), 0); await assert.rejects(found(dir), /EACCES/); }
