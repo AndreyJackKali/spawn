@@ -131,12 +131,19 @@ const plainText = (text: string): string => text.replace(/&(?:#x([0-9a-f]+)|#([0
 /** Whether anything in this SVG text could run, load or change an address. */
 function moves(text: string): boolean {
   if (/<\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|object|embed|audio|video|handler|listener)\b/i.test(text)) return true;
-  if (/[\s/"']on[a-z]+\s*=/i.test(text) || /attributeName\s*=\s*["']?\s*(?:on|(?:[\w.-]+:)?href)/i.test(text)) return true;
+  if (/[\s/"']on[a-z]+\s*=/i.test(text) || /attributeName\s*=\s*["']?\s*(?:on|style|src|(?:[\w.-]+:)?href)/i.test(text)) return true;
   const inside = /^(?:#|data:image\/(?:png|jpeg|gif|webp);base64,)/i;
   for (const [, double, single, bare] of text.matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) if (!inside.test((double ?? single ?? bare ?? '').trim())) return true;
   for (const [, address] of text.matchAll(/url\(\s*(?:["']|&quot;|&apos;)?([^)]*)/gi)) if (!inside.test(address!.trim())) return true;
   // `image-set("https://…")` loads an address without `url(`. An escape inside a style could spell any of the above.
-  return /@import|image-set\(|style\s*=\s*(?:"[^"]*\\|'[^']*\\)/i.test(text) || (text.includes('\\') && /<(?:[\w.-]+:)?style\b/i.test(text));
+  if (/@import|image-set\(/i.test(text)) return true;
+  for (const [, double, single] of text.matchAll(/[\s/"']style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    if (plainText(double ?? single ?? '').includes('\\')) return true;
+  }
+  for (const [, css] of text.matchAll(/<(?:[\w.-]+:)?style\b[^>]*>([\s\S]*?)(?:<\/(?:[\w.-]+:)?style\s*>|$)/gi)) {
+    if (plainText(css!).includes('\\')) return true;
+  }
+  return false;
 }
 
 /** The headers a host must send with a stored file. An SVG opened by itself is a page, so it may load and run nothing. */
