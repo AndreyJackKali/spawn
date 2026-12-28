@@ -254,6 +254,7 @@ Remove what you made: `$D remove lobby`, `$D remove inner`.
 **Look for a key,** the third of the [ten checks](backroom-computers.md#tests). A room gets a made-up key, and a program in it uses the key through the gateway. Then the computer sleeps, so that its memory lies on the disk too, and everything there is searched for the key, also in Base64 and hex. Logs that are packed are unpacked first, and the journal is read with `journalctl`, because it packs what is longer than 512 bytes.
 
 ```sh
+sudo apt-get install -y zstd xz-utils   # what logs can be packed with
 # This program knows the key too, so its own memory may not go to the server's swap.
 sudo systemd-run --pipe --wait --quiet -p MemorySwapMax=0 -p WorkingDirectory=$PWD \
   /opt/spawn/node/bin/node src/planted.ts $HOME/drive --look /var/lib/virtax --look /var/lib/spawn-host --look /var/log

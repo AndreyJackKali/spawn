@@ -7,11 +7,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { gzipSync, zstdCompressSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { formsOf } from "../../computer-gateway/src/hide.ts";
 import { COMPUTER_SCHEMA, faultProblem, type ComputerLeases } from "../src/contract.ts";
 import { JOURNAL, NAME, output, planted, search, swaps, type Needle, type Searched } from "../src/planted.ts";
-import { TOOLSET } from "../src/testing/host-bench.ts";
+import type { Caller } from "../src/cuts.ts";
+import { computerRoutes } from "../src/server.ts";
+import { HostBench, TOOLSET } from "../src/testing/host-bench.ts";
 
 const program = (name: string) => { try { execFileSync(name, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } }, python = program("python3");
 const skip = !python && !process.env["CI"] ? "there is no python3 here" : false;
@@ -63,7 +65,8 @@ test("what can't be read is never taken for clean", async (t) => {
 
 test("it looks into packed logs", async (t) => {
   const dir = folder(t), needles: Needle[] = [{ what: "mark", forms: [Buffer.from("mark-1234")] }], text = Buffer.from(`${randomBytes(3_000).toString("hex")} mark-1234 ${randomBytes(3_000).toString("hex")}`), at = 6_001;
-  const packs = { gz: gzipSync, zst: zstdCompressSync, ...(program("xz") || process.env["CI"] ? { xz: (bytes: Buffer) => execFileSync("xz", ["-c"], { input: bytes }) } : {}) };
+  const by = (name: string) => (program(name) || process.env["CI"] ? { [name.slice(0, 3)]: (bytes: Buffer) => execFileSync(name, ["-cq"], { input: bytes }) } : {});
+  const packs: Record<string, (bytes: Buffer) => Buffer> = { gz: gzipSync, ...by("zstd"), ...by("xz") };
   for (const [kind, pack] of Object.entries(packs)) {
     const path = join(dir, `syslog.${kind}`);
     // The second time as two that were written one after the other.
@@ -72,8 +75,10 @@ test("it looks into packed logs", async (t) => {
       assert.equal(bytes.indexOf("mark-1234"), -1);
       assert.deepEqual((await search([dir], needles)).found.map(({ file }) => file), [`${path}, unpacked`]);
     }
-    writeFileSync(path, pack(text).subarray(0, -20));
-    await assert.rejects(search([dir], needles), new RegExp(`syslog.${kind} can't be unpacked`));
+    for (const broken of [pack(text).subarray(0, -20), Buffer.concat([pack(text), Buffer.from("something else")])]) {
+      writeFileSync(path, broken);
+      await assert.rejects(search([dir], needles), new RegExp(`syslog.${kind} can't be unpacked`));
+    }
     rmSync(path);
   }
   writeFileSync(join(dir, "one.gz"), gzipSync(text));
@@ -167,4 +172,14 @@ test("a key that is somewhere, or a search that proves nothing, doesn't pass, an
   await assert.rejects((await server(t, { stays: true })).run(), /^Wrong: cmp_\w+ is still on the server/);
   await fails({ refuses: "KEY_NOT_ALLOWED" }, /the gateway refused the key: KEY_NOT_ALLOWED, KEY_NOT_ALLOWED/);
   await fails({ says: "print('no gateway')" }, /the program ended: no gateway/);
+});
+test("a computer that is still being made is taken away all the same", async (t) => {
+  const bench = new HostBench(), open = bench.ports.gateway.open.bind(bench.ports.gateway);
+  t.after(() => bench.close());
+  bench.ms = Date.now();
+  bench.ports.gateway.open = async (...words) => { await new Promise((resolve) => setTimeout(resolve, 300)); return open(...words); };
+  const route = (method: string, path: string) => computerRoutes(bench.host).find((one) => one.method === method && one.path.test(path))!;
+  const call: Caller["call"] = async (method, path, value) => route(method, path).handle({ parts: route(method, path).path.exec(path)!.slice(1), query: new URLSearchParams(), body: value } as never);
+  await assert.rejects(planted({ call }, { toolset: TOOLSET, site: "registry.npmjs.org", path: "/left-pad", pace: 5, patience: 100, log: () => {}, look: async () => { throw new Error("it never slept"); } }), /^Wrong: it isn't awake in time$/);
+  assert.equal(bench.server.machines.size, 0);
 });

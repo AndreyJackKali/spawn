@@ -4,7 +4,7 @@ import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, r
 import { join } from "node:path";
 import { pipeline, Readable, type Transform } from "node:stream";
 import { parseArgs } from "node:util";
-import { createGunzip, createZstdDecompress } from "node:zlib";
+import { createGunzip } from "node:zlib";
 import { formsOf } from "../../computer-gateway/src/hide.ts";
 import { Wrong } from "./checks.ts";
 import { COMPUTER_SCHEMA, commandHasEnded, makeOperation, readCommandView, readLeaseAnswers, readReport, type CommandInput, type ComputerReport, type DesiredComputer } from "./contract.ts";
@@ -56,7 +56,8 @@ const through = (path: string, unpack: Transform): Bytes => pipeline(Readable.fr
 /** What logs are packed with, by how such a file begins. */
 const PACKED: readonly { begins: Buffer; unpack: (path: string) => Bytes }[] = [
   { begins: Buffer.from("1f8b08", "hex"), unpack: (path) => through(path, createGunzip()) },
-  { begins: Buffer.from("28b52ffd", "hex"), unpack: (path) => through(path, createZstdDecompress()) },
+  // Not Node's own: some versions of it stop after the first of several frames, and don't say so.
+  { begins: Buffer.from("28b52ffd", "hex"), unpack: (path) => output("zstd", ["-dcq", "--long=31", "--", path]) },
   { begins: Buffer.from("fd377a585a00", "hex"), unpack: (path) => output("xz", ["-dc", "--", path]) },
 ];
 /** All that a program says. One that fails didn't say all of it. */
@@ -146,8 +147,9 @@ export async function planted(host: Caller, given: PlantOptions): Promise<void> 
   const { say = () => {}, patience = 300_000, pace = 50 } = given, computer_id = id("cmp"), generation = 1, path = `/v1/computers/${computer_id}`, value = `key-${randomBytes(24).toString("base64url")}`;
   const mark = () => `mark-${randomBytes(16).toString("hex")}`, onDisk = mark(), inMemory = mark(), inLog = mark(), back = (word: string) => [...word].reverse().join("");
   const about = () => ({ op_id: id("op"), computer_id, generation, expires_at: new Date(Date.now() + 15 * 60_000).toISOString() });
+  // Taking it away is asked under a newer lease, so that it ends whatever is still under way.
   const want = async (wanted: DesiredComputer["wanted"], from: "empty" | "keep"): Promise<void> => {
-    const operation = makeOperation<DesiredComputer>("ensure", { ...about(), input: { wanted, restart: false, lease_generation: 1, toolset: given.toolset, size: "small", rules: { sites: [], keys: [NAME] }, workspace: { from, saved_copy: null }, cloned_from: null, lose_unsaved: true, only_idle: false } }), until = performance.now() + patience;
+    const operation = makeOperation<DesiredComputer>("ensure", { ...about(), input: { wanted, restart: false, lease_generation: wanted === "removed" ? 2 : 1, toolset: given.toolset, size: "small", rules: { sites: [], keys: [NAME] }, workspace: { from, saved_copy: null }, cloned_from: null, lose_unsaved: true, only_idle: false } }), until = performance.now() + (wanted === "removed" ? 300_000 : patience);
     let report: ComputerReport;
     while (!["done", "failed", "refused"].includes((report = readReport(await host.call("PUT", path, { operation, place: null }))).operation?.state ?? "")) { hold(performance.now() < until, `it isn't ${wanted} in time`); await rest(pace); }
     hold(report.operation!.state === "done" && report.seen === wanted, `it is ${report.seen}, and not ${wanted}: ${report.operation!.problem?.code}`);
