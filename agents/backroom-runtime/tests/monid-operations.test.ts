@@ -266,3 +266,32 @@ test('a required artifact still wanted after collection gives up is listed as lo
   assert.equal(b.h.evidence.load(id)!.artifacts[0]!.state, 'wanted');
   assert.deepEqual(items(b), [['lost-file', 'FILES_NOT_COPIED', 'judge-without-the-file', 0]]);
 });
+
+test('a resource obligation that moves directly to a later deadline escalates anew', async () => {
+  const b = await bench();
+  let duty = { resourceRef: 'resource-01', ownerId: 'owner-01', roomId: 'room-01', role: 'resource-role', action: 'await-provision' as const, deadlineMs: b.h.w.now + HOUR };
+  const ops = new MonidOperations(b.h.w.sql, {
+    gate: b.h.w.gate, store: b.h.w.store, runs: b.h.w.runs, evidence: b.h.evidence, settlement: b.h.settlement, tools: b.h.tools, queue: b.queue,
+    resources: { obligations: () => [duty], held: () => [] } as never,
+    endpointOf: () => null, mayReport: () => true, overheads: () => [],
+  }, POLICY, { now: () => b.h.w.now });
+
+  // First obligation escalates all the way to MONID_MAX_ESCALATION.
+  b.h.w.now += HOUR * (MONID_MAX_ESCALATION + 1);
+  assert.deepEqual(ops.escalations().map((item) => [item.reason, item.level]), [['await-provision', MONID_MAX_ESCALATION]]);
+  assert.deepEqual(ops.escalations(), []);
+
+  // Resource transitions directly to a new obligation with a later deadline (no closed gap).
+  const firstDeadline = duty.deadlineMs;
+  duty = { ...duty, action: 'find-out-if-created' as never, deadlineMs: b.h.w.now + 2 * HOUR };
+  assert.deepEqual(ops.refresh().map((item) => [item.reason, item.level]), [['find-out-if-created', 0]]);
+  // If a temporary retry reverts back to the earlier deadline, its already-emitted watermark is preserved.
+  duty = { ...duty, action: 'await-provision', deadlineMs: firstDeadline };
+  assert.deepEqual(ops.escalations(), []);
+
+  // Returning to the new later deadline escalates anew once that deadline arrives.
+  duty = { ...duty, action: 'find-out-if-created' as never, deadlineMs: b.h.w.now + 2 * HOUR };
+  assert.deepEqual(ops.refresh().map((item) => [item.reason, item.level]), [['find-out-if-created', 0]]);
+  b.h.w.now += 2 * HOUR;
+  assert.deepEqual(ops.escalations().map((item) => [item.reason, item.level]), [['find-out-if-created', 1]]);
+});

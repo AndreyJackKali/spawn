@@ -82,6 +82,8 @@ export class MonidOperations {
     this.now = options.now ?? Date.now;
     sql.exec(`CREATE TABLE IF NOT EXISTS monid_recovery (
       item_ref TEXT PRIMARY KEY, kind TEXT NOT NULL, item_json TEXT NOT NULL, closed_ms INTEGER, told_level INTEGER NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS monid_recovery_told (
+      item_ref TEXT NOT NULL, deadline_ms INTEGER NOT NULL, told_level INTEGER NOT NULL, PRIMARY KEY (item_ref, deadline_ms))`);
   }
   private rows(query: string, ...bindings: Array<string | number | null>) { return Array.from(this.sql.exec(query, ...bindings)); }
   private scope(originalId: string): MonidRetainedScope | null {
@@ -149,11 +151,15 @@ export class MonidOperations {
         const again = known === undefined || known['closed_ms'] !== null;
         const openedMs = again ? nowMs : (JSON.parse(known['item_json'] as string) as MonidRecoveryItem).openedMs;
         const full = { ...item, itemRef, role: v.parse(identifier, this.policy.roles[item.kind]), openedMs, deadlineMs: item.deadlineMs ?? openedMs + this.policy.dueWithinMs[item.kind] };
+        if (again) this.sql.exec('DELETE FROM monid_recovery_told WHERE item_ref = ?', itemRef);
         this.sql.exec(`INSERT INTO monid_recovery VALUES (?, ?, ?, NULL, 0) ON CONFLICT (item_ref) DO UPDATE SET item_json = excluded.item_json,
           told_level = CASE WHEN closed_ms IS NULL THEN told_level ELSE 0 END, closed_ms = NULL`, itemRef, item.kind, canonicalJson(full));
       }
       for (const row of this.rows('SELECT item_ref FROM monid_recovery WHERE closed_ms IS NULL')) {
-        if (!open.has(row['item_ref'] as string)) this.sql.exec('UPDATE monid_recovery SET closed_ms = ? WHERE item_ref = ?', nowMs, row['item_ref'] as string);
+        if (!open.has(row['item_ref'] as string)) {
+          this.sql.exec('UPDATE monid_recovery SET closed_ms = ? WHERE item_ref = ?', nowMs, row['item_ref'] as string);
+          this.sql.exec('DELETE FROM monid_recovery_told WHERE item_ref = ?', row['item_ref'] as string);
+        }
       }
       return this.open();
     });
@@ -170,8 +176,10 @@ export class MonidOperations {
   /** Items that reached a new level since this was last asked. Each level is told once. */
   escalations(): MonidRecoveryItem[] {
     return this.sql.transaction(() => this.refresh().filter((item) => {
-      const [row] = this.rows('SELECT told_level FROM monid_recovery WHERE item_ref = ?', item.itemRef);
-      if (item.level <= (row!['told_level'] as number)) return false;
+      const [row] = this.rows('SELECT told_level FROM monid_recovery_told WHERE item_ref = ? AND deadline_ms = ?', item.itemRef, item.deadlineMs);
+      const told = (row?.['told_level'] as number | undefined) ?? 0;
+      if (item.level <= told) return false;
+      this.sql.exec('INSERT INTO monid_recovery_told VALUES (?, ?, ?) ON CONFLICT (item_ref, deadline_ms) DO UPDATE SET told_level = excluded.told_level', item.itemRef, item.deadlineMs, item.level);
       this.sql.exec('UPDATE monid_recovery SET told_level = ? WHERE item_ref = ?', item.level, item.itemRef);
       return true;
     }));
