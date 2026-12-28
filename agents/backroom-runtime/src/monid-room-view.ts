@@ -99,7 +99,7 @@ const SETTLING: Record<string, string> = { 'not-read': 'Bill not read yet', 'ref
 export function roomToolView(facts: RoomToolViewFacts): RoomToolView {
   const { place, stage, viewer, options, operation, queue, tool } = facts;
   const base = { version: ROOM_TOOL_VIEW_VERSION, synthetic: (operation ?? options)?.mode === 'synthetic', by: facts.attribution === null ? null : `${facts.attribution.agent}, ${facts.attribution.entry === 'native' ? 'a room agent' : 'a connected agent'}` };
-  const about: RoomToolAction['about'] = { ...pick(place), optionId: tool?.optionId ?? null, operationRef: operation?.operation_ref ?? null, entryRef: queue?.entryRef ?? null, subjectDigest: operation?.result?.subject_digest ?? null };
+  const about: RoomToolAction['about'] = { ...pick(place), optionId: tool?.optionId ?? null, operationRef: operation?.operation_ref ?? null, entryRef: queue?.entryRef ?? null, subjectDigest: viewer.sees === 'result' ? (operation?.result?.subject_digest ?? null) : null };
   const act = (id: RoomToolActionId, label: string, why: string | null = null): RoomToolAction => ({ id, label, enabled: why === null, why, about });
   if (viewer.sees === 'nothing') {
     // Not even that work exists.
@@ -160,12 +160,12 @@ export function roomToolView(facts: RoomToolViewFacts): RoomToolView {
       { about: 'review', label: 'Room review', value: reviewSays, tone: outdated ? 'quiet' : op.status === 'accepted' ? 'good' : op.status === 'in-review' ? 'busy' : op.status === 'rejected' || op.status === 'revision-needed' ? 'warn' : 'quiet' },
       { about: 'payment', label: 'Payment', value: op.status === 'refused' ? 'Nothing charged' : op.status === 'unknown' ? 'May have been charged' : !ended ? 'Decided when the run ends' : charged && op.cost.unsettled === null ? 'Settled' : SETTLING[op.cost.unsettled ?? ''] ?? 'Not settled yet', tone: charged && op.cost.unsettled === null || op.status === 'refused' ? 'quiet' : ended || op.status === 'unknown' ? 'warn' : 'busy' },
     ];
-    const details = [{ label: 'Operation', value: op.operation_ref }, { label: 'Stage', value: place.stageId }, { label: 'Made for workflow revision', value: facts.madeFor?.workflowRevision ?? 'unknown' },
-      ...(op.code === null ? [] : [{ label: 'Last code', value: op.code }]), ...(op.cost.unsettled === null ? [] : [{ label: 'Payment state', value: op.cost.unsettled }]), ...(op.result === null ? [] : [{ label: 'Result digest', value: op.result.subject_digest }])];
     const shown = op.result === null || viewer.sees !== 'result' ? null : {
       valid: op.result.valid, empty: op.result.empty, text: op.result.untrusted_text, cut: op.result.truncated, gaps: [...(op.result.problem === null ? [] : ['The result is not in the form this stage expects.']), ...op.result.limitations],
       files: op.result.artifacts.map((file) => ({ name: file.name, note: file.state === 'stored' ? `Saved, ${file.bytes ?? 0} bytes` : file.state === 'wanted' ? 'Being copied' : file.state === 'erased' ? 'Deleted' : 'Not available' })),
     };
+    const details = [{ label: 'Operation', value: op.operation_ref }, { label: 'Stage', value: place.stageId }, { label: 'Made for workflow revision', value: facts.madeFor?.workflowRevision ?? 'unknown' },
+      ...(op.code === null ? [] : [{ label: 'Last code', value: op.code }]), ...(op.cost.unsettled === null ? [] : [{ label: 'Payment state', value: op.cost.unsettled }]), ...(shown === null ? [] : [{ label: 'Result digest', value: op.result!.subject_digest }])];
     const show = (state: RoomToolViewState, title: string, message: string, actions: RoomToolAction[], more: Partial<RoomToolView> = {}) => make(state, title, message, actions, { progress, money, details, result: shown, ...more });
     const name = tool?.name ?? 'The tool';
     const cost = charged ? `It still cost ${dollars(op.cost.net_minor!)}.` : 'What it cost is not settled yet.';
@@ -180,8 +180,8 @@ export function roomToolView(facts: RoomToolViewFacts): RoomToolView {
           : op.stop === 'refused' ? 'The provider would not stop it just then. You can ask again.' : op.stop === 'unanswered' ? 'The provider did not answer the request to stop. You can ask again.' : 'You can leave this page.', [stopAction(), act('check-again', 'Check now')]);
       }
       case 'finished': return show('running', 'Preparing the result', 'It finished. The result is being checked and copied.', [act('check-again', 'Check now')]);
-      case 'in-review': return show('awaiting-review', op.result?.valid === false ? 'It finished, but the result looks wrong' : 'Ready for review', viewer.sees === 'result' ? `Accept it only if: ${stage.acceptance}` : 'You cannot see the result, only what it cost.',
-        [act('review', 'Review the result', !viewer.mayReview ? 'You are not a reviewer of this stage.' : viewer.sees !== 'result' ? 'You cannot see the result.' : null)], { announce: op.result?.valid === false ? 'assertive' : 'polite' });
+      case 'in-review': return show('awaiting-review', shown?.valid === false ? 'It finished, but the result looks wrong' : 'Ready for review', viewer.sees === 'result' ? `Accept it only if: ${stage.acceptance}` : 'You cannot see the result, only what it cost.',
+        [act('review', 'Review the result', !viewer.mayReview ? 'You are not a reviewer of this stage.' : viewer.sees !== 'result' ? 'You cannot see the result.' : null)], { announce: shown?.valid === false ? 'assertive' : 'polite' });
       case 'accepted': return show('accepted', 'Accepted', current ? 'This stage can use the result.' : 'It was accepted for an earlier version of this stage.', []);
       case 'revision-needed': return show('changes-needed', 'The reviewer asked for changes', `${cost} A new run is a new cost.`, [act('choose-another', 'Plan the next step', start)]);
       case 'rejected': return show('rejected', 'Rejected', `${cost} This stage does not use it.`, [act('choose-another', 'See other ways', start)]);

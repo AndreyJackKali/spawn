@@ -124,6 +124,15 @@ test('a viewer sees and may do only what the host says', async () => {
   assert.deepEqual([none.state, none.actions, none.money, none.details, none.result, none.by, none.plan, none.synthetic], ['access-denied', [], [], [], null, null, [], false]);
   const money = await reload(h, id, { viewer: { ...facts().viewer, sees: 'accounting' } });
   assert.deepEqual([money.result, enabled(money), money.money.length > 0], [null, [], true]);
+  assert.equal(money.actions[0]!.about.subjectDigest, null);
+  assert.ok(!money.details.some((item) => item.label === 'Result digest'));
+
+  const bad = await toolHost();
+  bad.w.response = reply('COMPLETED', { ...DONE, output: 'not-an-object' });
+  const badId = await start(bad);
+  const accountingBad = await reload(bad, badId, { viewer: { ...facts().viewer, sees: 'accounting' } });
+  assert.deepEqual([accountingBad.result, accountingBad.title, accountingBad.announce, accountingBad.actions[0]!.about.subjectDigest], [null, 'Ready for review', 'polite', null]);
+  assert.ok(!accountingBad.details.some((item) => item.label === 'Result digest'));
   const looker = await reload(h, id, { viewer: { ...facts().viewer, mayReview: false } });
   assert.deepEqual([enabled(looker), looker.actions[0]!.why], [[], 'You are not a reviewer of this stage.']);
 });
