@@ -53,6 +53,14 @@ test("what can't be read is never taken for clean", async (t) => {
   const none = folder(t); writeFileSync(join(none, "empty"), "");
   await assert.rejects(found(none), /has nothing to search/);
   await assert.rejects(found("/dev/null"), /has nothing to search/);
+  // A place that may be empty or missing. What lies there counts all the same.
+  const maybe = async (...if_there: string[]) => (await search([far], needles, { if_there })).found.length;
+  assert.deepEqual([await maybe(none, join(dir, "nowhere")), await maybe(far)], [1, 2]);
+  // A crash report hides the memory in it, so one from this check is no clean file. An older one can't hold what was made since.
+  const report = join(folder(t), "_usr_bin_node.0.crash");
+  writeFileSync(report, "ProblemType: Crash\nCoreDump: base64\n H4sICAAAAAAC/0NvcmVEdW1wAA==\n");
+  await assert.rejects(search([far], needles, { if_there: [report], since: Date.now() - 60_000 }), /crash is the report of a program that crashed during this check/);
+  assert.equal((await search([far], needles, { if_there: [report], since: Date.now() + 60_000 })).found.length, 1);
   // One that opens and can't be read, and one that doesn't open.
   await assert.rejects(found("/proc/self/mem"), /EIO|EFAULT/);
   if (process.getuid!() !== 0) { chmodSync(join(dir, "file"), 0); await assert.rejects(found(dir), /EACCES/); }
@@ -65,17 +73,18 @@ test("what can't be read is never taken for clean", async (t) => {
 
 test("it looks into packed logs", async (t) => {
   const dir = folder(t), needles: Needle[] = [{ what: "mark", forms: [Buffer.from("mark-1234")] }], text = Buffer.from(`${randomBytes(3_000).toString("hex")} mark-1234 ${randomBytes(3_000).toString("hex")}`), at = 6_001;
-  const by = (name: string) => (program(name) || process.env["CI"] ? { [name.slice(0, 3)]: (bytes: Buffer) => execFileSync(name, ["-cq"], { input: bytes }) } : {});
-  const packs: Record<string, (bytes: Buffer) => Buffer> = { gz: gzipSync, ...by("zstd"), ...by("xz") };
+  const by = (name: string) => (program(name) || process.env["CI"] ? { [name]: (bytes: Buffer) => execFileSync(name, ["-cq"], { input: bytes }) } : {});
+  const packs: Record<string, (bytes: Buffer) => Buffer> = { gz: gzipSync, ...by("zstd"), ...by("xz"), ...by("bzip2"), ...by("lz4") };
   for (const [kind, pack] of Object.entries(packs)) {
     const path = join(dir, `syslog.${kind}`);
     // The second time as two that were written one after the other.
     for (const bytes of [pack(text), Buffer.concat([pack(Buffer.from("old")), pack(text)])]) {
       writeFileSync(path, bytes);
-      assert.equal(bytes.indexOf("mark-1234"), -1);
-      assert.deepEqual((await search([dir], needles)).found.map(({ file }) => file), [`${path}, unpacked`]);
+      const found = (await search([dir], needles)).found.map(({ file }) => file);
+      // lz4 leaves what doesn't repeat as it is, so there the file shows it too.
+      if (kind === "lz4") assert.ok(found.includes(`${path}, unpacked`)); else assert.deepEqual([bytes.indexOf("mark-1234"), found], [-1, [`${path}, unpacked`]]);
     }
-    for (const broken of [pack(text).subarray(0, -20), Buffer.concat([pack(text), Buffer.from("something else")])]) {
+    for (const broken of [pack(text).subarray(0, -20), ...(kind === "bzip2" ? [] : [Buffer.concat([pack(text), Buffer.from("something else")])])]) { // bzip2 only warns of it. What comes after is searched as it lies there.
       writeFileSync(path, broken);
       await assert.rejects(search([dir], needles), new RegExp(`syslog.${kind} can't be unpacked`));
     }

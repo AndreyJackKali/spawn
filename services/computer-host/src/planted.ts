@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pipeline, Readable, type Transform } from "node:stream";
 import { parseArgs } from "node:util";
@@ -59,6 +59,8 @@ const PACKED: readonly { begins: Buffer; unpack: (path: string) => Bytes }[] = [
   // Not Node's own: some versions of it stop after the first of several frames, and don't say so.
   { begins: Buffer.from("28b52ffd", "hex"), unpack: (path) => output("zstd", ["-dcq", "--long=31", "--", path]) },
   { begins: Buffer.from("fd377a585a00", "hex"), unpack: (path) => output("xz", ["-dc", "--", path]) },
+  { begins: Buffer.from("BZh"), unpack: (path) => output("bzip2", ["-dc", "--", path]) },
+  { begins: Buffer.from("04224d18", "hex"), unpack: (path) => output("lz4", ["-dcq", "--", path]) },
 ];
 /** All that a program says. One that fails didn't say all of it. */
 export async function* output(program: string, words: readonly string[]): AsyncIterable<Buffer> {
@@ -80,7 +82,7 @@ function* read(path: string, part = 4 * 1024 * 1024): Iterable<Buffer> {
 }
 
 /** Looks for all of them in every file and disk under these paths, and in what these programs say. What can't be read is an error, not a clean file. */
-export async function search(paths: readonly string[], needles: readonly Needle[], { also = {}, say = () => {}, part }: { also?: Record<string, Bytes>; say?: (bytes: number) => void; part?: number } = {}): Promise<Searched> {
+export async function search(paths: readonly string[], needles: readonly Needle[], { also = {}, if_there = [], since = 0, say = () => {}, part }: { also?: Record<string, Bytes>; /** Searched too, and nobody minds when they are empty or missing. */ if_there?: readonly string[]; /** When the needles were made. What is older can't hold them. */ since?: number; say?: (bytes: number) => void; part?: number } = {}): Promise<Searched> {
   const longest = Math.max(...needles.flatMap((one) => one.forms.map((form) => form.byteLength))), found: Found[] = [], out: string[] = [], named = paths.map((path) => realpathSync(path));
   let files = 0, bytes = 0, told = 0;
   const scan = async (file: string, parts: Bytes, disk = false): Promise<void> => {
@@ -108,6 +110,8 @@ export async function search(paths: readonly string[], needles: readonly Needle[
       const parts = read(path, part);
       await scan(path, (function* () { for (const one of parts) { if (begins.byteLength === 0) begins = Buffer.from(one.subarray(0, 8)); yield one; } })(), about.isBlockDevice());
       files++;
+      // Its memory is packed and written as text, line by line. Nothing here can look into that.
+      if (about.isFile() && begins.equals(REPORT) && about.mtimeMs >= since) throw new Wrong(`${path} is the report of a program that crashed during this check, and its memory can't be searched`);
       const packed = about.isFile() && PACKED.find((one) => begins.subarray(0, one.begins.byteLength).equals(one.begins));
       if (packed) try { await scan(`${path}, unpacked`, packed.unpack(path)); } catch (error) { throw new Error(`${path} can't be unpacked: ${error instanceof Error ? error.message : "unknown"}`); }
     } catch (error) {
@@ -120,15 +124,20 @@ export async function search(paths: readonly string[], needles: readonly Needle[
     await look(path);
     if (bytes === before) throw new Error(`${paths[index]} has nothing to search`);
   }
+  for (const path of if_there) if (existsSync(path)) await look(realpathSync(path));
   for (const [name, parts] of Object.entries(also)) await scan(name, parts);
   return { found, files, bytes, out };
 }
+/** How a crash report of Ubuntu begins. */
+const REPORT = Buffer.from("ProblemT");
 /** Most of a disk was never written. */
 const EMPTY = Buffer.alloc(4 * 1024 * 1024);
 function blank(all: Buffer): boolean { return all.byteLength <= EMPTY.byteLength && all.equals(EMPTY.subarray(0, all.byteLength)); }
 /** Where Linux puts memory that it has no room for, going by `/proc/swaps`. */
 export function swaps(text: string): string[] { return text.split("\n").slice(1).filter(Boolean).map((line) => line.split(/\s/)[0]!.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8)))); }
 
+/** Where the memory of a program lies that crashed. */
+const DUMPS = ["/var/lib/systemd/coredump", "/var/crash"];
 /** What the server's journal says, read by the program that can. Its files pack what is long. */
 export const JOURNAL = "the journal";
 export interface PlantOptions {
@@ -198,7 +207,7 @@ if (import.meta.main) {
   if (!folder || !values.look) { console.error("usage: node src/planted.ts <folder of drive.ts> --look <path> [--look <path>…] [--site registry.npmjs.org] [--path /left-pad]"); process.exit(2); }
   // Whoever can't read everything can't say that it is nowhere.
   if (process.getuid?.() !== 0) throw new Error("only root can read all of it");
-  const say = (line: Record<string, unknown>) => { console.log(JSON.stringify(line)); }, driver = new Driver(folder), since = Math.floor(Date.now() / 1000) - 1;
+  const say = (line: Record<string, unknown>) => { console.log(JSON.stringify(line)); }, driver = new Driver(folder), since = Math.floor(Date.now() / 1000) - 1; // A second early, since files tell the time less exactly.
   let failed: string | null = null;
   try {
     await planted(driver, { toolset: driver.toolset, site: values.site, path: values.path, say,
@@ -207,7 +216,7 @@ if (import.meta.main) {
         // What Linux and the journal still hold back goes to the disk first.
         execFileSync("journalctl", ["--sync"]); execFileSync("sync");
         const also = { [JOURNAL]: output("journalctl", ["--no-pager", "--output=export", "--namespace=*", `--since=@${since}`]) };
-        return search([...values.look!, ...swaps(readFileSync("/proc/swaps", "utf8"))], needles, { also, say: (bytes) => say({ check: "planted", gib_so_far: Math.round(bytes / 1024 ** 3) }) });
+        return search([...values.look!, ...swaps(readFileSync("/proc/swaps", "utf8"))], needles, { also, if_there: DUMPS, since: since * 1000, say: (bytes) => say({ check: "planted", gib_so_far: Math.round(bytes / 1024 ** 3) }) });
       },
     });
   } catch (error) { failed = error instanceof Error ? error.message : String(error); process.exitCode = 1; }

@@ -205,7 +205,7 @@ $C sleeps $A | tee sleeps.jsonl                  # 1,000 times. The line after 5
 | `crowd` | Lets one computer use up its memory, disk, processors and output, one after another, while its neighbour works | A neighbour whose work is wrong, or takes more than twice as long, also once the other one is gone. `--slower` sets another limit, a number over 1. It fails too when the greedy one took too little or stopped early, because then it shows nothing |
 | `sleeps` | Sleeps and wakes, and tells a program something new each time | A file or a byte of memory that isn't as it was, or a program that started anew |
 
-**One that fails keeps strangers off this server.** The third and the fifth come with [the host](#8-the-host). The others need more than a program: 1 through the gateway, 4, 6 and 10.
+**One that fails keeps strangers off this server.** The third, the fifth and the part of the first that goes through the gateway come with [the host](#8-the-host). The others need more than a program: 4, 6 and 10.
 
 ## 8. The host
 
@@ -238,7 +238,6 @@ $D new lobby registry.npmjs.org
 $D run lobby curl -sS -o /dev/null -w '%{http_code}\n' https://registry.npmjs.org/left-pad      # 200: on its list
 $D run lobby curl -sS https://example.com                                                       # refused: not on it
 $D sleep lobby && $D wake lobby
-$D new inner localtest.me && $D run inner curl -sS http://localtest.me     # ADDRESS_REFUSED, though it is on the list: that name leads to 127.0.0.1
 ```
 
 It gives a lease of four minutes at `new` and `wake`. `$D leases` in a second terminal keeps renewing it.
@@ -249,18 +248,36 @@ It gives a lease of four minutes at `new` and `wake`. `$D leases` in a second te
 2. The same, then `sudo pkill -u virtax-gateway`. `curl` in the computer is refused until the next lease, and works after it.
 3. `$D sleep lobby`, then `sudo reboot`. Afterwards `$D wake lobby`, and the count goes on.
 
-Remove what you made: `$D remove lobby`, `$D remove inner`.
+Remove what you made: `$D remove lobby`.
+
+**Go through the gateway,** the part of the first of the [ten checks](backroom-computers.md#tests) that needs the host. Run it on the server itself, since it reads there which addresses the server has.
+
+```sh
+node src/through.ts $HOME/drive        # and --also <address> for each other server of SPAWN
+```
+
+A room gets a list with names that lead inside: to this server, to another computer, to private networks and to what clouds answer their servers on. A program in it asks the gateway for each of them, as a tunnel, as a plain request and with a key, and for addresses that aren't on any list. The names come from [sslip.io](https://sslip.io), a public service that reads an address from the name itself. `--names` takes another one of that kind. It learns the addresses that are asked for.
+
+- **A server behind address translation** doesn't see its own public address. Name that one with `--also` too.
+- **When the gateway has name servers of its own** in `dns`, name each here with `--dns`. Every name is looked up first and has to lead to the address in it, since some name servers answer with another one.
+
+| It says | It means |
+| --- | --- |
+| `"passed":true` | Everything inside was refused because of where it leads, and the one public site answered before and after |
+| `a computer got through the gateway` | **This stops everything.** When the name leads to this server or another one, its address is missing in `refuse` in [`cluster.toml`](#5-the-gateway-first-time) |
+| `… names don't lead to the address in them` | The name servers hide such addresses. Give the gateway others in `dns` |
+| `… so they show nothing: … SITE_UNREACHABLE` | The gateway found no address for a name, or tried to connect to it. |
 
 **Look for a key,** the third of the [ten checks](backroom-computers.md#tests). A room gets a made-up key, and a program in it uses the key through the gateway. Then the computer sleeps, so that its memory lies on the disk too, and everything there is searched for the key, also in Base64 and hex. Logs that are packed are unpacked first, and the journal is read with `journalctl`, because it packs what is longer than 512 bytes.
 
 ```sh
-sudo apt-get install -y zstd xz-utils   # what logs can be packed with
+sudo apt-get install -y zstd xz-utils bzip2 lz4   # what logs can be packed with
 # This program knows the key too, so its own memory may not go to the server's swap.
 sudo systemd-run --pipe --wait --quiet -p MemorySwapMax=0 -p WorkingDirectory=$PWD \
   /opt/spawn/node/bin/node src/planted.ts $HOME/drive --look /var/lib/virtax --look /var/lib/spawn-host --look /var/log
 ```
 
-Add `--look` for virtax's pool when it isn't under `/var/lib/virtax`. The server's swap is searched by itself. A pool of 400 GiB takes a while, and it says every 20 GiB how far it is.
+Add `--look` for virtax's pool when it isn't under `/var/lib/virtax`. The server's swap is searched by itself, and so are the memories of programs that crashed, in `/var/lib/systemd/coredump` and `/var/crash`. A pool of 400 GiB takes a while, and it says every 20 GiB how far it is.
 
 | It says | It means |
 | --- | --- |
