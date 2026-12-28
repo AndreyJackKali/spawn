@@ -120,7 +120,19 @@ export function useVisit(visit: string, navigate: (url: string) => void) {
                 result.generation === prior?.generation
                   ? Math.min(validUntil, until)
                   : until;
-              if (!(validUntil > now)) return failed();
+              if (!(validUntil > now)) {
+                // The last moments of a lease. Give up control now and ask
+                // again once the broker has ended it, without an alarm.
+                if (action !== "status") return failed();
+                suspend();
+                setView(pending);
+                const last = window.setTimeout(
+                  check,
+                  Math.min(result.remainingMs, requestLimit) + safetyMargin,
+                );
+                release = () => clearTimeout(last);
+                return;
+              }
               expiry = window.setTimeout(check, validUntil - now);
               poll = window.setTimeout(() => void run("status"), 15_000);
             } else {

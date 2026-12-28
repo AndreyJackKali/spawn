@@ -81,6 +81,10 @@ export function views(label, spawnOrigin, links) {
       return page('Visit unconfirmed', 'We couldn’t verify your visit. Your guest remains paused. Check again using the original browser.',
         link('/xwib/resume', 'Check visit', true) + retry, 503);
     },
+    refused() {
+      return page('SPAWN isn’t open yet', 'SPAWN didn’t accept a visit from this world, so nobody travelled. Your guest is active here again.',
+        link('/', 'Carry on here', true), 403);
+    },
     invalid(status = 400) {
       return page('Visit unavailable', 'This request is missing, expired or no longer current. Open your original browser and check your visit there.',
         link('/', 'Go home', true) + link('/xwib/resume', 'Check visit'), status);

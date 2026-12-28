@@ -27,7 +27,40 @@ const headers = {
 };
 const json = (body, status = 200) => Response.json(body, { status, headers });
 const fail = (error, status = 400) => json({ error }, status);
-const unavailable = () => fail("portal_unavailable", 503);
+
+// A visitor opens /xwib/start directly, so they need words and not JSON. Name
+// no world and offer no link: this page must work for unregistered callers.
+const closed = [
+  "This portal is closed",
+  "SPAWN isn\u2019t taking visitors from this link right now.",
+];
+const notices = {
+  slow_down: ["Please wait a minute", "Too many visits started from your network. Try again in a minute."],
+  too_many_launches: [
+    "Please wait five minutes",
+    "You have several unfinished visits. Try again once they have expired.",
+  ],
+  portal_unavailable: ["Portal unavailable", "SPAWN couldn\u2019t open the portal. Try again in a minute."],
+};
+export function refuse(path, error, status) {
+  if (path !== "/xwib/start") return fail(error, status);
+  const [title, text] = notices[error] ?? closed;
+  return new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · SPAWN</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1717;color:#f4f8f6;font:17px/1.55 system-ui,sans-serif}main{max-width:32rem;padding:1.5rem}h1{line-height:1.15}</style>
+<main><h1>${title}</h1><p>${text}</p><p>Nothing was shared and nothing changed in your world. Use your browser\u2019s Back button to return to it.</p></main></html>`,
+    {
+      status,
+      headers: {
+        ...headers,
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": headers["content-security-policy"] + "; style-src 'unsafe-inline'",
+        "x-xwib-error": error,
+      },
+    },
+  );
+}
 
 function redirect(url, cookies = []) {
   const h = new Headers({ ...headers, location: url.href });
@@ -123,7 +156,7 @@ export function createBroker(env, transact, { local = false } = {}) {
         start ? ["world"] : ["world", "visit", "state", "code"],
       );
       const route = routes.get(q.world);
-      if (!route?.admit) return fail("admission_closed", 403);
+      if (!route?.admit) return refuse(path, "admission_closed", 403);
       // A launch is scoped to its random state, including concurrent visits
       // from the same world. Bound pending cookies until they expire.
       const initPrefix = prefix + "init-";
@@ -131,7 +164,7 @@ export function createBroker(env, transact, { local = false } = {}) {
         const pending = (request.headers.get("cookie") || "")
           .split(";")
           .filter((pair) => pair.trim().startsWith(initPrefix));
-        if (pending.length >= 8) return fail("too_many_launches", 429);
+        if (pending.length >= 8) return refuse(path, "too_many_launches", 429);
         const state = random();
         const proof = [route.world, state, random()].join(".");
         const to = new URL("/xwib/authorize", route.origin);
@@ -253,9 +286,10 @@ export function createBroker(env, transact, { local = false } = {}) {
     try {
       return await process(request);
     } catch (err) {
+      const path = new URL(request.url).pathname;
       if (err instanceof TypeError || err instanceof SyntaxError)
-        return fail("invalid_request");
-      return unavailable();
+        return refuse(path, "invalid_request", 400);
+      return refuse(path, "portal_unavailable", 503);
     }
   };
 }

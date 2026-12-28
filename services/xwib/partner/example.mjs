@@ -1,8 +1,8 @@
 // Local demonstration only. Production hosts should mount the Fetch handler
 // directly on their registered HTTPS origin behind trusted routing.
 import { createServer } from 'node:http';
-import { Readable } from 'node:stream';
 import { createPartner, createSqliteStore } from './index.mjs';
+import { nodeListener } from './node.mjs';
 
 const origin = process.env.PARTNER_ORIGIN || 'http://127.0.0.1:9121';
 const spawnOrigin = process.env.SPAWN_ORIGIN || 'http://127.0.0.1:9120';
@@ -41,22 +41,8 @@ const maintenance = setInterval(async () => {
 }, 60_000);
 maintenance.unref();
 
-const server = createServer(async (req, res) => {
-  try {
-    if (req.headers.host !== url.host || !req.url.startsWith('/')) {
-      res.writeHead(400).end();
-      return;
-    }
-    const request = new Request(origin + req.url, {
-      headers: req.headers, method: req.method,
-      ...(['GET', 'HEAD'].includes(req.method) ? {} : { body: Readable.toWeb(req), duplex: 'half' }),
-    });
-    const response = await partner.fetch(request);
-    res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(Buffer.from(await response.arrayBuffer()));
-  } catch {
-    res.writeHead(500, { 'cache-control': 'no-store' }).end('Visit service unavailable');
-  }
-});
+const visit = nodeListener(partner, origin);
+const server = createServer((req, res) =>
+  req.headers.host === url.host ? visit(req, res) : res.writeHead(400).end());
 server.requestTimeout = 12_000;
 server.listen(Number(url.port), '127.0.0.1', () => console.log('Partner world at ' + origin));

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createBroker, digest, random } from "../broker.mjs";
-import { registry } from "../registry.mjs";
+import { keyName, registry } from "../registry.mjs";
 import { transition } from "../visit.mjs";
 
 const origin = "https://spawn.example";
@@ -91,13 +91,12 @@ for (const [stage, routes, secrets] of [
 
 test("staged rows reserve their slug and canonical origin and cannot admit without credentials", () => {
   assert.deepEqual([...registry(env([garden, lake], first)).routes.keys()], ["garden"]);
+  assert.deepEqual([...registry(env([garden, { ...lake, admit: true }], first)).routes.keys()], ["garden"]);
   for (const row of [
-    { ...lake, admit: true },
     { ...lake, origin },
     { ...lake, origin: garden.origin },
     { ...lake, origin: "http://lake.example" },
     { ...lake, origin: "https://lake.example/a" },
-    { ...lake, world: "constructor", admit: true },
   ])
     assert.throws(() => registry(env([garden, row], first)));
   for (const row of [
@@ -105,6 +104,7 @@ test("staged rows reserve their slug and canonical origin and cannot admit witho
     { ...lake, origin: "https://stream.example" },
   ])
     assert.throws(() => registry(env([garden, lake, row], first)));
+  assert.equal(registry(env([{ ...lake, world: "constructor", admit: true }], first)).routes.size, 0);
   const config = env([garden], first);
   config.XWIB_ROUTES = config.XWIB_ROUTES.replace('"admit":true', '"admit":false,"admit":true');
   assert.throws(() => registry(config));
@@ -124,4 +124,31 @@ test("staged credentials must be distinct, well formed, bounded and unambiguous"
   const config = env([garden], first);
   config.XWIB_SECRETS = `{"garden":"${both.lake}","g\\u0061rden":"${first.garden}"}`;
   assert.throws(() => registry(config));
+});
+
+test("one secret per world, so adding or removing a partner never touches another", () => {
+  const { XWIB_SECRETS, ...open } = env([garden, { ...lake, admit: true }], first);
+  const keys = { XWIB_KEY_GARDEN: first.garden, XWIB_KEY_LAKE: both.lake };
+  const read = (extra) => [...registry({ ...open, ...extra }).routes].map(([world, r]) => [world, r.secret, r.admit]);
+  const home = ["garden", first.garden, true];
+  assert.deepEqual(read(keys), [home, ["lake", both.lake, true]]);
+  assert.equal(keyName("north-garden-2"), "XWIB_KEY_NORTH_GARDEN_2");
+  // A missing, mistyped or misnamed key closes that world alone.
+  for (const wrong of [
+    { XWIB_KEY_LAKE: undefined },
+    { XWIB_KEY_LAKE: both.lake + "\n" },
+    { XWIB_KEY_LAKE: "" },
+    { XWIB_KEY_LAKE: undefined, XWIB_KEY_lake: both.lake },
+    { XWIB_KEY_LAKE: undefined, "XWIB_KEY_LAKE-": both.lake },
+  ])
+    assert.deepEqual(read({ ...keys, ...wrong }), [home]);
+  // A shared key admits nobody new, and guests already away can still return.
+  assert.deepEqual(read({ ...keys, XWIB_KEY_LAKE: first.garden }).map((r) => r[2]), [false, false]);
+  // Moving off the older JSON object: a world's own key wins and never falls back.
+  const own = random();
+  assert.deepEqual(read({ XWIB_SECRETS, XWIB_KEY_LAKE: both.lake }), [home, ["lake", both.lake, true]]);
+  assert.deepEqual(read({ XWIB_SECRETS, XWIB_KEY_GARDEN: own }), [["garden", own, true]]);
+  assert.deepEqual(read({ XWIB_SECRETS, XWIB_KEY_GARDEN: "typo" }), []);
+  // Nothing configured is a valid, closed service.
+  assert.equal(registry({ XWIB_ORIGIN: open.XWIB_ORIGIN, XWIB_ROUTES: "[]" }).routes.size, 0);
 });

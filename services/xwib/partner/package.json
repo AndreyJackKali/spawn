@@ -1,9 +1,28 @@
 {
   "name": "@xwib/partner",
   "description": "Server-side guest portal for a project visiting SPAWN and returning home",
-  "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Spawn-Backrooms/spawn.git",
+    "directory": "services/xwib/partner"
+  },
+  "homepage": "https://github.com/Spawn-Backrooms/spawn/tree/main/services/xwib/partner#readme",
+  "bugs": "https://github.com/Spawn-Backrooms/spawn/issues",
+  "keywords": [
+    "portal",
+    "game",
+    "guest",
+    "world",
+    "spawn"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "xwib-check": "check.mjs"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -21,6 +40,10 @@
     "./spatial": {
       "types": "./spatial.d.ts",
       "default": "./spatial.mjs"
+    },
+    "./node": {
+      "types": "./node.d.ts",
+      "default": "./node.mjs"
     }
   },
   "files": [
@@ -33,17 +56,20 @@
     "views.mjs",
     "stores.mjs",
     "example.mjs",
-    "partner.test.mjs",
+    "node.mjs",
+    "node.d.ts",
     "spatial.mjs",
     "spatial.d.ts",
-    "spatial.test.mjs",
+    "check.mjs",
+    "GUIDE.md",
     "PROTOCOL.md"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test *.test.mjs",
-    "start": "node example.mjs"
+    "test": "node --test",
+    "start": "node example.mjs",
+    "prepublishOnly": "node --test"
   }
 }

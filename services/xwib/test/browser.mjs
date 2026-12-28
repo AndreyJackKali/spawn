@@ -1,105 +1,20 @@
 // Local-only HTTPS, three different hosts, actual dist and real SQLite DOs.
 // Run from the package root after npm run build. No account or live service.
-import { createServer } from "node:https";
-import { execFileSync } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, readFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { resolve, extname, sep } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { explore } from "./scenario.mjs";
+import { assets, chromiumOptions, startHttps } from "./https.mjs";
 import edge from "./edge.mjs";
 import { createMemoryStore, createPartner } from "../partner/index.mjs";
 import { startRuntime, fixtures } from "./runtime.mjs";
 
 const interactive = process.argv.includes("--interactive");
-const dist = resolve("dist");
 const out = resolve("test-results/xwib");
 await mkdir(out, { recursive: true });
-const types = {
-  ".html": "text/html",
-  ".css": "text/css",
-  ".js": "application/javascript",
-  ".json": "application/json",
-  ".wasm": "application/wasm",
-  ".png": "image/png",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-  ".jpg": "image/jpeg",
-  ".ico": "image/x-icon",
-};
-async function assets(request) {
-  const { pathname } = new URL(request.url);
-  const path = resolve(
-    dist,
-    "." + pathname + (pathname.endsWith("/") ? "index.html" : ""),
-  );
-  if (!path.startsWith(dist + sep)) return new Response(null, { status: 404 });
-  try {
-    return new Response(await readFile(path), {
-      headers: {
-        "content-type": types[extname(path)] || "application/octet-stream",
-      },
-    });
-  } catch {
-    return new Response(null, { status: 404 });
-  }
-}
-
-const dir = await mkdtemp(resolve(tmpdir(), "xwib-https-"));
-const key = resolve(dir, "key.pem");
-const cert = resolve(dir, "cert.pem");
-execFileSync(
-  "openssl",
-  [
-    "req",
-    "-x509",
-    "-newkey",
-    "rsa:2048",
-    "-nodes",
-    "-days",
-    "1",
-    "-subj",
-    "/CN=*.xwib.test",
-    "-keyout",
-    key,
-    "-out",
-    cert,
-  ],
-  { stdio: "ignore" },
-);
-const dispatch = new Map();
-const server = createServer(
-  { key: await readFile(key), cert: await readFile(cert) },
-  async (req, res) => {
-    try {
-      const origin = "https://" + req.headers.host;
-      const handler = dispatch.get(origin);
-      if (!handler || !req.url.startsWith("/") || req.url.startsWith("//"))
-        return res.writeHead(404).end();
-      const request = new Request(origin + req.url, {
-        method: req.method,
-        headers: req.headers,
-        ...(["GET", "HEAD"].includes(req.method)
-          ? {}
-          : { body: req, duplex: "half" }),
-      });
-      const response = await handler(request);
-      res.statusCode = response.status;
-      for (const [k, v] of response.headers)
-        if (k !== "set-cookie") res.setHeader(k, v);
-      res.setHeader("set-cookie", response.headers.getSetCookie());
-      res.end(new Uint8Array(await response.arrayBuffer()));
-    } catch {
-      res.writeHead(500).end();
-    }
-  },
-);
-server.listen(0, "127.0.0.1");
-await once(server, "listening");
-const { origin, worlds, secrets, env } = fixtures(server.address().port);
+const { dispatch, port, close } = await startHttps();
+const { origin, worlds, secrets, env } = fixtures(port);
 let runtime, browser;
 try {
   runtime = await startRuntime(env);
@@ -129,12 +44,7 @@ try {
   );
   browser = await chromium.launch({
     headless: !interactive,
-    executablePath: process.env.XWIB_CHROMIUM || undefined,
-    args: [
-      "--host-resolver-rules=MAP *.xwib.test 127.0.0.1",
-      "--no-proxy-server",
-      "--enable-unsafe-swiftshader",
-    ],
+    ...chromiumOptions,
   });
   if (interactive) {
     const context = await browser.newContext({
@@ -297,6 +207,5 @@ try {
 } finally {
   await browser?.close();
   await runtime?.close();
-  server.close();
-  await rm(dir, { force: true, recursive: true });
+  await close();
 }

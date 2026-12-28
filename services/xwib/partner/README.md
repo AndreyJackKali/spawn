@@ -1,6 +1,6 @@
 # Add a portal to your world
 
-This kit lets a web project send a guest to SPAWN room 002 and get them back. Pick the smallest integration your project needs. Replace `https://spawn.example` with the operator’s enabled SPAWN origin. The examples use reserved domains.
+This kit lets a web project send a guest to SPAWN room 002 and get them back. **Setting up for the first time? Follow the [one-page guide](GUIDE.md).** This page is the reference behind it. SPAWN’s address is `https://spawnbackrooms.com`. The `north` names and domains stand for your own.
 
 | Integration | You supply | What returns |
 | --- | --- | --- |
@@ -14,16 +14,16 @@ Both paths use the browser’s top-level navigation. A 3D trigger, game menu, ap
 Paste this into a link or HTML block. The host may style the anchor as a portal.
 
 ```html
-<a href="https://spawn.example/world/portal?mode=preview" target="_blank" rel="noopener noreferrer">Visit SPAWN</a>
+<a href="https://spawnbackrooms.com/world/portal?mode=preview" target="_blank" rel="noopener noreferrer">Visit SPAWN</a>
 ```
 
-The preview uses a stock guest and requires no registration with the visit broker. The portal can close the newly opened tab where supported or tell the visitor how to return. If previews are unavailable, provide a normal link to `https://spawn.example/world?room=002` and label it as a public visit. Neither of these links can wake a suspended guest.
+The preview uses a stock guest and requires no registration with the visit broker. The portal can close the newly opened tab where supported or tell the visitor how to return. If previews are unavailable, provide a normal link to `https://spawnbackrooms.com/world?room=002` and label it as a public visit. Neither of these links can wake a suspended guest.
 
 For a project that later registers its server, this optional enhancement switches the anchor to a same-tab round trip when JavaScript loads. Serve **only** `browser.mjs` and `links.mjs` together from your own static directory. Set `world` to the approved slug. Keep the plain preview as a fallback. An invalid slug leaves the anchor unchanged.
 
 ```html
 <xwib-portal world="north-garden">
-  <a href="https://spawn.example/world/portal?mode=preview"
+  <a href="https://spawnbackrooms.com/world/portal?mode=preview"
      target="_blank" rel="noopener noreferrer">Visit SPAWN</a>
 </xwib-portal>
 <script type="module" src="/assets/xwib/browser.mjs"></script>
@@ -40,13 +40,13 @@ A game engine can import `portalLinks({ spawnOrigin, world })` from `@xwib/partn
 5. Add the registered link and test sign-out, refusal, interrupted entry, stale tabs, return and admission shutdown in staging. Coordinate activation with the operator once both sides have verified recovery.
 
 ```html
-<a href="https://spawn.example/xwib/start?world=north-garden" target="_top" rel="noreferrer">Visit SPAWN</a>
+<a href="https://spawnbackrooms.com/xwib/start?world=north-garden" target="_top" rel="noreferrer">Visit SPAWN</a>
 <a href="/xwib/resume">Check visit</a>
 ```
 
 ## Install the server adapter
 
-The package has no runtime dependencies. Copy this folder into your project and run `npm install ./partner` there, or install a locally packed tarball. The npm private flag prevents accidental registry publication. No registry download is needed. Run `npm test` inside this directory with Node 22 or newer.
+The package has no runtime dependencies and needs Node 22 or newer, or a Fetch-compatible host. The [guide](GUIDE.md#3-install-the-kit) has the install command. You can also copy this folder into your project and run `npm install ./partner`. The kit’s own tests stay in the source folder: run `npm test` there.
 
 Use this handler on a Fetch-compatible server. This example uses Cloudflare D1. Apply the exported `sessionSchema` as a migration once, bind the database to `PORTAL_DB` and the server credential to `PORTAL_SECRET`. The D1 adapter reads from the primary and applies each conditional write in one SQL statement. Bind a KV namespace to `MAINTENANCE` for the scheduler cursor only. Run the scheduled function every minute initially.
 
@@ -58,7 +58,7 @@ function portal(env) {
     world: 'north-garden',
     label: 'North Garden',
     origin: 'https://north.example',
-    spawnOrigin: 'https://spawn.example',
+    spawnOrigin: 'https://spawnbackrooms.com',
     secret: env.PORTAL_SECRET,
     store: createD1Store(env.PORTAL_DB),
   });
@@ -81,7 +81,7 @@ export default {
 };
 ```
 
-For Node, `createSqliteStore(database)` accepts a synchronous SQLite connection and creates the table. Use a durable local volume, restrictive file permissions and one shared database for all processes serving this world. Schedule `store.purgeExpired()`. A multi-region site should use a shared transactional service. A cache with eventual consistency cannot guard the guest.
+For Node, `nodeListener(portal, origin)` from `@xwib/partner/node` mounts the handler on `node:http` or Express, and `createSqliteStore(database)` accepts a synchronous SQLite connection and creates the table. Use a durable local volume, restrictive file permissions and one shared database for all processes serving this world. Schedule `store.purgeExpired()`. A multi-region site should use a shared transactional service. A cache with eventual consistency cannot guard the guest.
 
 ### Run the local partner
 
@@ -131,7 +131,7 @@ async function enterGarden(request, input) {
 
 Regular writes and declining consent keep the epoch stable. Confirming travel revokes it. After a confirmed return or abort the adapter issues a new epoch. Discard old queued inputs and load the restored state. Looking up a fresh epoch to apply an earlier action would let a stale tab overwrite the restored checkpoint. The epoch does not replace authorization or order actions within the same period of play.
 
-**Upgrading to 0.2.0** requires switching all writers to the three-argument `updateGuest(request, expectedEpoch, transform)` call together. The two-argument form fails closed. The adapter assigns an epoch on the first read of a legacy local guest with a conditional write. A paused legacy guest stays paused.
+**Upgrading from 0.1** requires switching all writers to the three-argument `updateGuest(request, expectedEpoch, transform)` call together. The two-argument form fails closed. The adapter assigns an epoch on the first read of a legacy local guest with a conditional write. A paused legacy guest stays paused.
 
 Use a pure synchronous transform with small JSON values. A concurrent freeze wins or the guest write wins. Read-only snapshots are for display. Do not read `writable` and then mutate an unrelated database. For a separate engine, make all relevant writers participate in the same authority transaction or implement an equivalent fence in the game’s authoritative service. Bind only guest state that can be isolated. Use the preview link until this is possible.
 
@@ -148,6 +148,7 @@ Records younger than two minutes are skipped. Older records query SPAWN. If a pr
 - **Lost prepare reply** — Retry the same visit within two minutes, or cancel it. Two tabs cannot replace a paused visit. An authenticated cancellation also prevents a delayed prepare from reviving that visit.
 - **Lost arrival redirect** — In the original browser, use **Check visit** and continue the prepared visit. The adapter checks the broker’s decision and resends the same arrival URL. A valid browser proof is still required. If the visit is already active, reopen SPAWN. An unactivated visit can be cancelled.
 - **Lost return reply** — Use **Check visit**. A return code expires after at most 90 seconds. SPAWN can resume the same active visit so the visitor can issue a fresh return. The active lease lasts up to 30 minutes. Only the broker’s confirmed `returned` or `aborted` outcome permits local control again.
+- **Refused visit** — An explicit refusal of a visit that was never confirmed (a wrong key, or a route that is closed) releases the guest at once. The arrival code has not left your server at that point, so nobody can use it. Run `npx xwib-check` to see which it is.
 - **Unknown outcome** — Keep the guest paused. A timeout, a missing cookie or an unknown visit is insufficient evidence of return. Reconcile unresolved visits against authenticated status before the broker's retention window closes. Schedule operator review for unrecovered rows. Never delete a pending row to force a resume. The bundled cleanup removes only non-travelling rows after 24 hours.
 - **Disablement** — Stop new admissions and keep status, cancellation and return routes available until existing visits drain. Test this before enabling a real partner.
 

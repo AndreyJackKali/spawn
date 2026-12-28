@@ -1,5 +1,5 @@
 import { Miniflare, convertV4MiniflareOptions, build } from "./platform.mjs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,7 +23,23 @@ export function fixtures(port = "") {
   return { origin, worlds, secrets, env };
 }
 
-export async function startRuntime(env) {
+// Shortened leases let a rehearsal wait for a real expiry in the real runtime.
+// Patch only the listed constants and fail if one of them has moved.
+export const shorten = (changes) => ({
+  name: "shorten",
+  setup(build) {
+    build.onLoad({ filter: /(?:visit|partner\/index|xwib.partner.index)\.mjs$/ }, async ({ path }) => {
+      let contents = await readFile(path, "utf8");
+      for (const [from, to] of changes[path.endsWith("visit.mjs") ? "broker" : "partner"] ?? []) {
+        if (contents.split(from).length !== 2) throw Error("Cannot shorten " + from);
+        contents = contents.replace(from, to);
+      }
+      return { contents, loader: "js" };
+    });
+  },
+});
+
+export async function startRuntime(env, { limits = {}, plugins } = {}) {
   const dir = await mkdtemp(resolve(tmpdir(), "xwib-"));
   const scriptPath = resolve(dir, "portals.mjs");
   await build({
@@ -33,6 +49,7 @@ export async function startRuntime(env) {
     format: "esm",
     platform: "browser",
     target: "es2022",
+    plugins,
   });
   let runtime;
   async function boot() {
@@ -47,6 +64,10 @@ export async function startRuntime(env) {
         scriptPath,
         compatibilityDate: "2026-10-01",
         bindings: env,
+        ratelimits: {
+          VISITOR_LIMIT: { namespace_id: "1", simple: { limit: limits.visitor ?? 10_000, period: 60 } },
+          PARTNER_LIMIT: { namespace_id: "2", simple: { limit: limits.partner ?? 10_000, period: 60 } },
+        },
         durableObjects: { VISITS: { className: "GuestVisit", useSQLite: true } },
         resourcePersistencePath: resolve(dir, "visits"),
         outboundService: () => {

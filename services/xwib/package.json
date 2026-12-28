@@ -11,6 +11,7 @@
     "check:types": "tsc --noEmit --strict --skipLibCheck --module esnext --moduleResolution bundler --jsx react-jsx --target es2022 client/entry.tsx partner/*.d.ts",
     "build": "esbuild client/entry.tsx --bundle --jsx=automatic --outfile=dist/app.js --minify && esbuild client/style.css --outfile=dist/app.css --minify && node -e \"require('node:fs').copyFileSync('client/index.html', 'dist/index.html')\"",
     "test:browser": "npm run build && node test/browser.mjs",
+    "rehearse": "npm run build && node test/rehearse.mjs",
     "demo": "npm run build && node test/browser.mjs --interactive",
     "load": "node test/load.mjs"
   },

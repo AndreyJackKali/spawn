@@ -9,6 +9,8 @@ export interface StoreRow {
   /** Missing on legacy rows until the next local read or transition. */
   writeEpoch?: string | null;
   deleteAfter: number | null;
+  /** The last launch this guest accepted. A public value, not a credential. */
+  spent?: string;
   phase: Phase;
   guest: GuestData;
   [key: string]: unknown;

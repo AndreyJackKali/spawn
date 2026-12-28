@@ -178,7 +178,7 @@ test('freezes a local guest atomically before prepare, returns by one-use code a
   assert.match(last.writeEpoch, /^[A-Za-z0-9_-]{43}$/);
   assert.notEqual(last.writeEpoch, writeEpoch);
   assert.equal(await f.adapter.updateGuest(f.get('/'), writeEpoch, () => assert.fail('stale input')), false);
-  assert.deepEqual(Object.keys(last).sort(), ['deleteAfter', 'guest', 'phase', 'version', 'writeEpoch']);
+  assert.deepEqual(Object.keys(last).sort(), ['deleteAfter', 'guest', 'phase', 'spent', 'version', 'writeEpoch']);
   assert.match(await (await f.open('/')).text(), /Welcome back/);
 });
 
@@ -201,15 +201,62 @@ test('a lost prepare can retry the exact same grant or abort, even after a resta
   assert.equal((await f.adapter.readGuest(f.get('/'))).writable, true);
 });
 
-test('lost admission followed by an authenticated cancellation does not create a new visit', async () => {
+test('an explicit refusal releases an unconfirmed guest and discards the grant', async () => {
+  for (const [status, error] of [[401, 'unauthorized'], [403, 'admission_closed']]) {
+    const f = fixture();
+    const refuse = () => Response.json({ error }, { status });
+    f.reply = refuse;
+    const response = await f.submit(await f.grant());
+    assert.equal(response.status, 403);
+    assert.match(await response.text(), /SPAWN isn’t open yet/);
+    assert.equal((await f.adapter.readGuest(f.get('/'))).writable, true);
+    // The key was replaced while a prepare reply was lost.
+    f.reply = () => new Response(null, { status: 502 });
+    const lost = await f.submit(await nonce(await f.open(`/xwib/authorize?state=${token()}&challenge=${challenge}`)));
+    assert.equal((await f.adapter.readGuest(f.get('/'))).writable, false);
+    f.reply = refuse;
+    assert.equal(location(await f.submit(await nonce(lost), 'abort')), '/');
+    assert.equal((await f.adapter.readGuest(f.get('/'))).writable, true);
+  }
+});
+
+test('a refusal without the exact error, or after SPAWN confirmed the visit, keeps the guest paused', async () => {
+  for (const reply of [
+    () => Response.json({ error: 'blocked' }, { status: 403 }),
+    () => Response.json({ error: 'admission_closed' }, { status: 401 }),
+    () => new Response('<h1>Forbidden</h1>', { status: 403, headers: { 'content-type': 'text/html' } }),
+    () => Response.json({ error: 'slow_down' }, { status: 429 }),
+  ]) {
+    const f = fixture();
+    f.reply = reply;
+    assert.equal((await f.submit(await f.grant())).status, 503);
+    assert.equal((await f.adapter.readGuest(f.get('/'))).writable, false);
+  }
   const f = fixture();
-  f.reply = () => Response.json({ error: 'admission_closed' }, { status: 403 });
-  const response = await f.submit(await f.grant());
-  assert.equal(response.status, 503);
+  await f.visit();
+  f.reply = () => Response.json({ error: 'unauthorized' }, { status: 401 });
+  assert.equal((await f.open('/xwib/resume')).status, 503);
   assert.equal((await f.adapter.readGuest(f.get('/'))).writable, false);
+});
+
+test('the Back button cannot pause a guest for a launch that was already used', async () => {
+  const f = fixture();
+  const response = await f.submit(await f.grant(), 'confirm');
+  assert.equal(new URL(location(response)).pathname, '/xwib/arrive');
   f.reply = () => decision('aborted', 1);
-  assert.equal(location(await f.submit(await nonce(response), 'abort')), '/');
-  assert.equal(f.calls[0].body.visit, f.calls[1].body.visit);
+  await f.open('/xwib/resume');
+  assert.equal(location(await f.open(auth)), '/');
+  assert.equal((await f.adapter.readGuest(f.get('/'))).writable, true);
+  const other = await f.open(`/xwib/authorize?state=${token()}&challenge=${challenge}`);
+  assert.match(await other.text(), /Visit SPAWN\?/);
+});
+
+test('names itself on every request without naming the world', async () => {
+  const f = fixture();
+  await f.visit();
+  const sent = f.calls[0].init.headers['user-agent'];
+  assert.match(sent, /^xwib-partner\/\d/);
+  assert.ok(!sent.includes(world));
 });
 
 test('a lost return reply reconciles through status, regardless of local timeout', async () => {
@@ -283,7 +330,8 @@ test('concurrent consent and stale status replies cannot replace a newer visit',
   f.reply = () => decision('returned', 2);
   await f.open('/xwib/resume');
   f.reply = prepare;
-  const next = await f.visit();
+  const launch = `/xwib/authorize?state=${token()}&challenge=${challenge}`;
+  const next = new URL(location(await f.submit(await nonce(await f.open(launch)))));
   assert.notEqual(next.searchParams.get('visit'), f.calls[0].body.visit);
   reply.resolve(decision('returned', 2));
   assert.equal(location(await slow), '/xwib/resume');

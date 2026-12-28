@@ -21,7 +21,7 @@ Keep all callbacks free of third-party resources. Use no-store and no-referrer o
 
 ## Server API
 
-Send POST to the approved SPAWN origin at `/xwib/v1/{operation}` with `Authorization: Bearer SECRET` and `Content-Type: application/json`. Use no cookies, browser Origin header, query string or redirects. The body must be one flat UTF-8 JSON object, at most 2,048 bytes, with unique names and exactly the specified fields. Every operation takes `world` and `visit`.
+Send POST to the approved SPAWN origin at `/xwib/v1/{operation}` with `Authorization: Bearer SECRET` and `Content-Type: application/json`. Send a `User-Agent` that names your software, because a firewall may drop a request without one. Use no cookies, browser Origin header, query string or redirects. The body must be one flat UTF-8 JSON object, at most 2,048 bytes, with unique names and exactly the specified fields. Every operation takes `world` and `visit`.
 
 | Operation | Additional required fields | Effect |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ A successful reply is JSON with status 200. The keys are world, label, origin (t
 | returned | Terminal, generation 2 or later. A redemption or broker-confirmed lease end released the guest. |
 | aborted | Terminal, generation 1. No activation occurred. |
 
-Only a verified terminal decision authorizes local recovery. No inference from a client clock, missing receipt or HTTP error is safe. Invalid requests return 400, unauthorized back channels 401, closed admission or wrong proof 403, unavailable visits 404, stale decisions 409 and outages 5xx. An error body may contain an error string. Recover through status with bounded retries. An authenticated 404 with error `unknown_visit` for an unresolved prepare can be followed by abort to establish a durable cancellation. Never reuse visit IDs. Reconcile before the 24-hour terminal retention window expires. Escalate unresolved records to the operator.
+Only a verified terminal decision authorizes local recovery. No inference from a client clock, missing receipt or HTTP error is safe. Invalid requests return 400, unauthorized back channels 401, closed admission or wrong proof 403, unavailable visits 404, stale decisions 409, rate limits 429 and outages 5xx. An error body may contain an error string. Recover through status with bounded retries. An authenticated 404 with error `unknown_visit` for an unresolved prepare can be followed by abort to establish a durable cancellation. While your record has never left `preparing`, its code has not reached a browser. In that state alone, a 401 with error `unauthorized` or a 403 with error `admission_closed` is final: discard the code and release the guest. Never reuse visit IDs. Reconcile before the 24-hour terminal retention window expires. Escalate unresolved records to the operator.
 
 ## Browser and host writes
 

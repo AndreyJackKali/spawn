@@ -37,6 +37,10 @@ export async function portalResponse(request, env, path) {
   for (const key of ["origin", "content-type", "content-length"]) {
     if (request.headers.has(key)) headers.set(key, request.headers.get(key));
   }
+  // Only for rate limits. The broker never stores it, and a caller cannot set it
+  // because these headers start empty.
+  const client = request.headers.get("cf-connecting-ip");
+  if (client) headers.set("x-xwib-client", client);
   // Keep first-party account cookies and unrelated authorizations out.
   const starting = path === "/xwib/start";
   if (path === "/xwib/v1/session" || arriving || starting) {

@@ -15,6 +15,10 @@ const HOUR = 3600_000;
 const CONSENT_MS = 120_000;
 const MAX_RETRY_MS = 120_000;
 class UnknownVisit extends Error {}
+class Refused extends Error {}
+// Some hosts send no User-Agent on server requests and some firewalls block
+// requests without one. Name the kit and nothing about the world.
+const agent = 'xwib-partner/0.3 (+https://github.com/Spawn-Backrooms/spawn)';
 
 function sessionCookie(headers, name) {
   const entries = (headers.get('cookie') ?? '').split(';').map(s => s.trim())
@@ -87,16 +91,24 @@ export function createPartner(options) {
   async function call(action, row, fields = {}) {
     const response = await send(spawnOrigin + '/xwib/v1/' + action, {
       method: 'POST', redirect: 'manual', credentials: 'omit', signal: AbortSignal.timeout(8000),
-      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json', 'user-agent': agent },
       body: JSON.stringify({ world, visit: row.visit, ...fields }),
     });
-    if (![200, 404].includes(response.status) || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+    if (![200, 401, 403, 404].includes(response.status) || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
       void response.body?.cancel().catch(() => {});
       throw new Error('Decision unavailable');
     }
     const decision = JSON.parse(await boundedText(response.body, 4096));
     if (response.status === 404 && action === 'status' && decision?.error === 'unknown_visit') {
       throw new UnknownVisit();
+    }
+    // The arrival code has not left this server while a row is still preparing,
+    // so nobody can enter SPAWN with it. An explicit refusal (a wrong key or a
+    // closed route) is final, and holding the guest would strand them here.
+    if (row.phase === 'preparing' && ['prepare', 'abort', 'status'].includes(action) &&
+        ((response.status === 401 && decision?.error === 'unauthorized') ||
+         (response.status === 403 && decision?.error === 'admission_closed'))) {
+      throw new Refused();
     }
     if (response.status !== 200 || !checkDecision(decision, row, world, origin)) throw new Error('Invalid decision');
     return decision;
@@ -120,7 +132,7 @@ export function createPartner(options) {
   function applyDecision(key, row, decision) {
     const { phase, generation } = decision;
     const terminal = home(phase);
-    const next = terminal ? { phase, guest: row.guest } : { ...row, phase, generation };
+    const next = terminal ? { phase, guest: row.guest, spent: row.spent } : { ...row, phase, generation };
     if (!terminal && phase !== 'prepared') {
       delete next.state;
       delete next.challenge;
@@ -128,6 +140,9 @@ export function createPartner(options) {
     }
     return save(key, row, next);
   }
+
+  // Drop the unused code, verifier and visit in the write that thaws the guest.
+  const release = (key, row) => save(key, row, { phase: 'aborted', guest: row.guest, spent: row.spent });
 
   // Run from a trusted scheduler before broker tombstones age out. A missing
   // prepare can still arrive late, so require an authenticated abort decision.
@@ -138,6 +153,7 @@ export function createPartner(options) {
       let decision;
       try { decision = await call('status', row); }
       catch (error) {
+        if (error instanceof Refused) return await release(key, row) ? 'released' : 'skipped';
         if (!(error instanceof UnknownVisit) || row.phase !== 'preparing') throw error;
         decision = await call('abort', row);
       }
@@ -157,7 +173,11 @@ export function createPartner(options) {
       // A confirmed visit can retry arrival only while the broker reports
       // it prepared. A second prepare could recreate an expired record.
       decision = await call(action === 'retry' ? 'status' : action, row, fields);
-    } catch {
+    } catch (error) {
+      if (error instanceof Refused) {
+        if (!await release(key, row)) return redirect('/xwib/resume');
+        return action === 'abort' ? redirect('/') : show.refused();
+      }
       // Always clean the callback URL even when redemption failed.
       return action === 'redeem' ? redirect('/xwib/resume') : show.unavailable(row);
     }
@@ -195,8 +215,11 @@ export function createPartner(options) {
       if (row && !home(row.phase)) return show.frozen();
       const params = path === '/xwib/authorize' ? readParams(url.searchParams, 'state', 'challenge') : null;
       if (path !== '/' && !params) return show.invalid();
+      // The Back button can reopen the consent page of a finished visit. SPAWN
+      // accepts each launch once, so do not pause the guest for a spent one.
+      if (params && row?.spent === params.state) return redirect('/');
       const data = params
-        ? { guest: row?.guest ?? {}, phase: 'consent', ...params, nonce: random(), until: Date.now() + CONSENT_MS }
+        ? { guest: row?.guest ?? {}, spent: row?.spent, phase: 'consent', ...params, nonce: random(), until: Date.now() + CONSENT_MS }
         : row ?? { guest: {}, phase: 'home' };
       // Never resurrect an unknown cookie as a new accepted identity.
       if (id && row === null) {
@@ -226,11 +249,11 @@ export function createPartner(options) {
     const action = data.get('action');
     if (row.phase === 'consent') {
       if (action === 'cancel') {
-        return await save(key, row, { guest: row.guest, phase: 'home' }) ? redirect('/') : redirect('/xwib/resume');
+        return await save(key, row, { guest: row.guest, phase: 'home', spent: row.spent }) ? redirect('/') : redirect('/xwib/resume');
       }
       if (action !== 'confirm' || row.until <= Date.now()) return show.invalid(409);
       const pending = await save(key, row, {
-        guest: row.guest, phase: 'preparing', generation: 0, state: row.state, challenge: row.challenge,
+        guest: row.guest, phase: 'preparing', spent: row.state, generation: 0, state: row.state, challenge: row.challenge,
         nonce: random(), visit: random(), code: random(), returnVerifier: random(), createdAt: Date.now(),
       });
       if (!pending) return redirect('/xwib/resume');
