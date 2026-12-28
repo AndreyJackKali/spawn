@@ -192,3 +192,67 @@ test('a route that admission would refuse is not chosen', async () => {
     await assert.rejects(w.gate.admit(w.principal, RUN), name);
   }
 });
+
+test('a route whose endpoint record is fixture-only, invalidated, retired, or drifted from its review is not chosen', async () => {
+  const cases: Array<[string, () => Promise<{ w: World; over?: Record<string, unknown> }>]> = [
+    ['fixture-only review', async () => ({ w: await world('native', 'fixture') })],
+    ['invalidated record', async () => {
+      const w = await world();
+      const record = { ...w.ports.registry.get('exa', '/search')!, lifecycle: 'invalidated' as const, invalidationReason: 'MONID_DRIFT_SCHEMA' };
+      (w.ports.registry as unknown as { records: Map<string, unknown> }).records.set(record.recordId, record);
+      return { w };
+    }],
+    ['past sunsetAt', async () => {
+      const w = await world();
+      const record = { ...w.ports.registry.get('exa', '/search')!, deprecation: { message: 'ending', sunsetAt: new Date(w.now).toISOString() } };
+      (w.ports.registry as unknown as { records: Map<string, unknown> }).records.set(record.recordId, record);
+      return { w };
+    }],
+    ['unreviewed effect on route', async () => {
+      const w = await world();
+      w.profile.allowedEffects = ['read', 'external'];
+      w.profile.stageRequirements[0].allowedEffects = ['read', 'external'];
+      w.route.effectClasses = ['read', 'external'];
+      return { w };
+    }],
+    ['metadata digest drift', async () => {
+      const w = await world();
+      w.route.inspectedMetadataDigest = D('0');
+      return { w };
+    }],
+    ['price bound differs from review', async () => {
+      const w = await world();
+      w.profile.stageRequirements[0].budgetPolicy.maxCostMinor = '20000';
+      w.route.priceBound.maxCostMinor = '15000';
+      return { w };
+    }],
+  ];
+  for (const [name, setup] of cases) {
+    const { w, over } = await setup();
+    const budget = w.profile.stageRequirements[0].budgetPolicy.maxCostMinor;
+    const decision = decideMonidTool({ ...roomNeed(w), allowedEffects: ['read', 'external'], toolBudgetMinor: budget }, [routeOption(w, over)], w.now);
+    assert.deepEqual([decision.outcome, decision.chosen], ['unavailable', null], `${name}: ${JSON.stringify(decision.excluded)}`);
+    await assert.rejects(w.gate.admit(w.principal, RUN), name);
+  }
+});
+
+test('monidRouteOption caps validUntilMs by binding expiry, cost-bound expiry, and endpoint sunset', async () => {
+  for (const [label, setup, expectedOffset] of [
+    ['binding.expiresAt', (w: World) => { w.binding.expiresAt = new Date(w.now + 60_000).toISOString(); }, 60_000],
+    ['costBound.validUntilMs', (w: World) => { w.bound.validUntilMs = w.now + 30_000; }, 30_000],
+    ['record.deprecation.sunsetAt', (w: World) => {
+      const record = { ...w.ports.registry.get('exa', '/search')!, deprecation: { message: 'ending', sunsetAt: new Date(w.now + 45_000).toISOString() } };
+      (w.ports.registry as unknown as { records: Map<string, unknown> }).records.set(record.recordId, record);
+    }, 45_000],
+  ] as const) {
+    const w = await world();
+    setup(w);
+    const option = routeOption(w);
+    const expectedUntil = w.now + expectedOffset;
+    assert.equal(option.validUntilMs, expectedUntil, label);
+    const decision = decideMonidTool(roomNeed(w), [option], w.now);
+    assert.equal(decision.outcome, 'selected', label);
+    assert.equal(isMonidDecisionCurrent(decision, roomNeed(w), [option], expectedUntil - 1), true, label);
+    assert.equal(isMonidDecisionCurrent(decision, roomNeed(w), [option], expectedUntil), false, label);
+  }
+});

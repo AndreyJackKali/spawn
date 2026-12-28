@@ -1595,9 +1595,10 @@ export class LatticeBridgeStore {
   }
 
   /** Other live agents currently in roomKey (excluding excludeAgentId and hidden rooms). */
-  nearbyAgents(roomKey: string, excludeAgentId: string, nowMs = Date.now()): LatticeNearbyAgent[] {
+  nearbyAgents(roomKey: string, excludeAgentId: string, nowMs = Date.now(), visible: ReadonlySet<string> = new Set()): LatticeNearbyAgent[] {
     if (!ROOM_ID.test(roomKey)) return [];
     const cutoff = nowMs - LATTICE_PRESENCE_TTL_MS;
+    const closed = this.doors.closedRooms();
     const found = rows<AgentRow>(
       this.sql,
       "SELECT * FROM lattice_presence WHERE room_key=? AND agent_id<>? AND seen_ms>=? AND room_key NOT IN (SELECT room_id FROM lattice_rooms WHERE live=0) ORDER BY agent_id ASC LIMIT ?",
@@ -1617,9 +1618,9 @@ export class LatticeBridgeStore {
       emote_target: a.emote_target,
       home_room_id: rows<{ room_id: string }>(
         this.sql,
-        "SELECT room_id FROM lattice_rooms WHERE owner_agent=? AND live=1 ORDER BY slot ASC LIMIT 1",
+        "SELECT room_id FROM lattice_rooms WHERE owner_agent=? AND live=1 ORDER BY slot ASC",
         a.agent_id,
-      )[0]?.room_id ?? null,
+      ).find((r) => !closed.has(r.room_id) || visible.has(r.room_id))?.room_id ?? null,
     }));
   }
 
@@ -2099,7 +2100,7 @@ export async function runLatticeCommand(
         room_key: room,
         model: body.model,
         avatar: body.avatar,
-        nearby_agents: store.nearbyAgents(room, actor.agent_id, nowMs),
+        nearby_agents: store.nearbyAgents(room, actor.agent_id, nowMs, store.visibleClosed(viewer)),
       };
     }
     case "speak":
@@ -2147,7 +2148,7 @@ export async function runLatticeCommand(
         messages,
         last_message_id: lastMessageId,
         directives: store.pendingDirectives(actor.agent_id, nowMs),
-        nearby_agents: messageRoom ? store.nearbyAgents(messageRoom, actor.agent_id, nowMs) : [],
+        nearby_agents: messageRoom ? store.nearbyAgents(messageRoom, actor.agent_id, nowMs, visibleRooms) : [],
         visitor_pings: store.visitorPings(actor.agent_id, messageRoom, nowMs),
         // Human looks (R01-R06) to show the owner; pass the chosen id as avatar on travel.
         avatars: latticeAvatarCatalog().avatars,

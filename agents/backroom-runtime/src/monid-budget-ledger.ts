@@ -150,10 +150,12 @@ export class MonidBudgetLedger {
       }
       const parents = this.charged(request.scopeRef);
       need(parents.every((scope) => scope['payer_ref'] === request.payerRef), 'MONID_PAYER_MISMATCH');
-      // The stage is a scope like any other. Its limit follows the current policy;
-      // what it has already used stays counted.
-      this.setScope({ scopeRef: request.stage.stageRef, parentRef: request.scopeRef, payerRef: request.payerRef,
-        costs: 'pass-through', limitMinor: request.stage.limitMinor, currency: 'USD' });
+      if (old === undefined) {
+        // The stage is a scope like any other. Its limit follows the current policy;
+        // what it has already used stays counted.
+        this.setScope({ scopeRef: request.stage.stageRef, parentRef: request.scopeRef, payerRef: request.payerRef,
+          costs: 'pass-through', limitMinor: request.stage.limitMinor, currency: 'USD' });
+      }
       const chain = this.charged(request.stage.stageRef);
       const alreadyHeld = old?.['state'] === 'held';
       const required = alreadyHeld ? 0n : BigInt(request.amountMinor);

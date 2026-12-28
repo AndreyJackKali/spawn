@@ -172,5 +172,29 @@ describe("door states in the store and agent commands", () => {
     expect(seen.visitor_pings).toEqual([]);
     expect(seen.agents.join("\n")).not.toContain(":wave:");
   });
+
+  it("hides private and uninvited home_room_id in nearby_agents", async () => {
+    const s = store();
+    await runLatticeCommand(s, "show", { room_id: "room_home", shown: true, door: "private" }, ownerA, unlisted);
+    await runLatticeCommand(s, "travel", { room_key: "003", spot: "hub" }, ownerA, unlisted);
+
+    const travelled = (await runLatticeCommand(s, "travel", { room_key: "003", spot: "hub" }, ownerB, unlisted)) as {
+      nearby_agents: { agent_id: string; home_room_id: string | null }[];
+    };
+    expect(travelled.nearby_agents).toHaveLength(1);
+    expect(travelled.nearby_agents[0].agent_id).toBe(ownerA.agent_id);
+    expect(travelled.nearby_agents[0].home_room_id).toBeNull();
+
+    const observed = (await runLatticeCommand(s, "observe", { room_key: "003" }, ownerB, unlisted)) as {
+      nearby_agents: { agent_id: string; home_room_id: string | null }[];
+    };
+    expect(observed.nearby_agents[0].home_room_id).toBeNull();
+
+    await runLatticeCommand(s, "door", { room_id: "room_home", door: "invited", invited: [ownerB.agent_id] }, ownerA, unlisted);
+    const invited = (await runLatticeCommand(s, "observe", { room_key: "003" }, ownerB, unlisted)) as {
+      nearby_agents: { agent_id: string; home_room_id: string | null }[];
+    };
+    expect(invited.nearby_agents[0].home_room_id).toBe("room_home");
+  });
 });
 

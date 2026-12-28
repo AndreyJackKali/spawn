@@ -325,13 +325,15 @@ export class MonidRunStore {
         }
         if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
         // Nothing was learned about the run, so its next check stays where it was.
-        else if (event.kind === 'stop-requested' || (event.kind === 'stop-answered' && event.answer === 'unanswered')) next = run.nextCheckAtMs;
+        else if (event.kind === 'stop-requested' || event.kind === 'attention' ||
+          (event.kind === 'stop-answered' && (event.answer === 'unanswered' || run.state.stop !== 'requested' || run.nextCheckAtMs !== null))) next = run.nextCheckAtMs;
         else {
           const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
           next = nowMs + Math.max(backoff, Math.min(seen.retryAfterMs ?? 0, this.polling.maxRetryAfterMs));
         }
-      } else if (event.kind === 'check-failed' && run.nextCheckAtMs !== null) {
-        if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
+      } else if (run.nextCheckAtMs !== null && event.kind !== 'observed') {
+        if (event.kind !== 'check-failed') next = run.nextCheckAtMs;
+        else if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
         else {
           const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
           next = nowMs + Math.max(backoff, Math.min(seen.retryAfterMs ?? 0, this.polling.maxRetryAfterMs));
