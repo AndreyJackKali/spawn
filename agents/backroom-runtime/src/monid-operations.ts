@@ -183,7 +183,9 @@ export class MonidOperations {
       if (run === null) needs.push(lost.has(originalId) ? 'find-the-lost-start' : 'start-in-progress');
       else if (!isMonidRunTerminal(run.state.status)) needs.push('check-the-run');
       if (this.parts.settlement.liability(originalId).unsettled !== null) needs.push('read-the-bill');
-      if (this.parts.evidence.load(originalId)?.artifacts.some((item) => item.state === 'wanted') === true) needs.push('copy-files');
+      const evidence = this.parts.evidence.load(originalId);
+      if (evidence !== null && evidence.review === null && !evidence.erased &&
+        evidence.artifacts.some((item) => item.state === 'wanted' || (item.state === 'missing' && item.problem === 'FETCH_FAILED'))) needs.push('copy-files');
       else if (run !== null && isMonidRunTerminal(run.state.status) && run.taken === null) needs.push('take-the-result');
       return needs.length === 0 ? [] : [{ originalId, roomId: scope.roomId, needs }];
     });

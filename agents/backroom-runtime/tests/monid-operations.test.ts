@@ -167,6 +167,38 @@ test('a route or credential is free to go only when nothing depends on it', asyn
   assert.deepEqual(lost.ops.dependsOn({ routeId: RUN.routeId }), [{ originalId: gone, roomId: 'room-01', needs: ['find-the-lost-start', 'read-the-bill'] }]);
 });
 
+test('reviewed evidence with uncopied wanted artifacts does not block route or credential removal', async () => {
+  const b = await bench();
+  b.h.artifacts = [{ name: 'optional-report', url: 'https://files.example.com/r', required: false, types: ['application/pdf'], maxBytes: 1000, license: null, retainable: true }];
+  b.h.w.response = reply('RUNNING');
+  const id = await b.run();
+  b.h.w.response = reply('COMPLETED', DONE);
+  b.h.w.now += 10_000;
+  await b.h.w.driver.tick();
+  await b.h.settlement.reconcile(b.h.w.principal, id);
+  b.h.evidence.open(id);
+  const evidence = b.h.evidence.load(id)!;
+  assert.equal(evidence.artifacts[0]!.state, 'wanted');
+  assert.deepEqual(b.ops.dependsOn({ routeId: RUN.routeId })[0]!.needs, ['copy-files']);
+
+  b.h.evidence.review({ ...b.h.w.principal, actorId: 'reviewer-01' }, { evidenceId: id, subjectDigest: evidence.subjectDigest, decision: 'accepted', meetsAcceptance: true, reasons: 'Optional file not needed.' });
+  assert.equal(b.h.evidence.load(id)!.artifacts[0]!.state, 'wanted');
+  assert.deepEqual(b.ops.dependsOn({ routeId: RUN.routeId }), []);
+
+  // An unreviewed artifact whose download failed with FETCH_FAILED is still queued for retry and keeps the route in use.
+  const retrying = await bench();
+  retrying.h.artifacts = [{ name: 'report', url: 'https://files.example.com/r', required: true, types: ['application/pdf'], maxBytes: 1000, license: null, retainable: true }];
+  retrying.h.w.response = reply('COMPLETED', DONE);
+  const retryId = await retrying.run();
+  await retrying.h.tools.tick();
+  await retrying.h.settlement.reconcile(retrying.h.w.principal, retryId);
+  const retryEv = retrying.h.evidence.load(retryId)!;
+  assert.deepEqual(retryEv.artifacts.map(({ state, problem }) => [state, problem]), [['missing', 'FETCH_FAILED']]);
+  assert.deepEqual(retrying.ops.dependsOn({ routeId: RUN.routeId })[0]!.needs, ['copy-files']);
+  await retrying.h.evidence.erase(retryId);
+  assert.deepEqual(retrying.ops.dependsOn({ routeId: RUN.routeId }), []);
+});
+
 test('a room report agrees with the ledger and never calls a part the whole', async () => {
   const b = await bench();
   const room = { ownerId: 'owner-01', roomId: 'room-01' };
