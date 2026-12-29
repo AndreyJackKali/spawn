@@ -21,6 +21,22 @@ const openOrder = `CASE WHEN json_extract(body,'$.settlement_check')='confirmed'
   ) THEN 0 ELSE 1 END=1`;
 const sellerKey = "json_extract(body,'$.terms.seller_installation')";
 const closedOrder = "NOT (" + openOrder + ")";
+// This small partial index stores row IDs, not a JSON expression. Its CASE
+// predicate is total even for a pre-index damaged row. It does not replace
+// the original expression index that rejects malformed future writes.
+const damagedIndex = "bull_capacity_unattributed_body_v1";
+// idSchema is one to 128 ASCII identifier characters. An omitted, foreign-
+// shape, or unaddressable seller cannot be assigned to any one installation.
+// JSON1 returns the first duplicate member. If that member is invalid, err on
+// the side of a global hold; healthy duplicate IDs retain the existing
+// all-named-sellers membership behavior below.
+const damagedBody = "CASE WHEN json_valid(body)=0 THEN 1" +
+  " WHEN json_type(body) IS NOT 'object' OR json_type(body,'$.terms') IS NOT 'object'" +
+  " OR json_type(body,'$.terms.seller_installation') IS NOT 'text' THEN 1" +
+  " WHEN length(" + sellerKey + ") NOT BETWEEN 1 AND 128 OR instr(" + sellerKey + ",char(0))>0" +
+  " OR " + sellerKey + " GLOB '*[^A-Za-z0-9_-]*' THEN 1 ELSE 0 END=1";
+const anySellerMember = "EXISTS(SELECT 1 FROM json_tree(body) WHERE path='$.terms'" +
+  " AND key='seller_installation' AND value=?)";
 const terminalPageSize = 64;
 const terminalCheckLimit = 1024;
 const indexedColumns = "order_id,chain,funding_tx,agreement_id,terminal_tx,body";
@@ -101,6 +117,20 @@ function additionalHeldTerminalSlots(sql: SqlLike, seller: string): number {
 }
 
 export function indexOpenBullOrders(sql: SqlLike) {
+  // Build the safe diagnostic before the historical write fence, which can
+  // legitimately refuse to initialize over a retained malformed original.
+  sql.exec("CREATE INDEX IF NOT EXISTS " + damagedIndex +
+    " ON bull_funded_orders(order_id) WHERE " + damagedBody);
+  try {
+    initializeOrderIndexes(sql);
+  } catch (error) {
+    // Do not hide unrelated schema, constraint, permission or storage errors.
+    if (error instanceof Error && /(?:^|: *)malformed JSON(?:$|: *SQLITE_ERROR$)/i.test(error.message))
+      throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+    throw error;
+  }
+}
+function initializeOrderIndexes(sql: SqlLike) {
   sql.exec(
     "CREATE INDEX IF NOT EXISTS bull_open_order_slots_by_seller ON bull_funded_orders(" +
       sellerKey +
@@ -123,6 +153,20 @@ export function activeBullOrders(sql: SqlLike, seller: string) {
     if (shared) throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED", 409);
     return 0;
   }
+  const hasDiagnostic = rows(sql, "SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='bull_funded_orders' AND name=?", damagedIndex).length > 0;
+  if (shared && !hasDiagnostic) throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+  // Only uninitialized standalone legacy fixtures lack the diagnostic index.
+  // The normal path probes the tiny set of invalid-shape rows, never all history.
+  const damaged = rows(sql, "SELECT 1 FROM bull_funded_orders " +
+    (hasDiagnostic ? "INDEXED BY " + damagedIndex + " " : "") + "WHERE " + damagedBody + " LIMIT 1").length > 0;
+  if (damaged) {
+    if (shared) throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+    // Degraded standalone journals may not be able to build the write fence.
+    // Count each unidentified row for *every* seller. CASE is required here:
+    // neither json_tree nor the historical predicate may inspect invalid JSON.
+    return rows<{count:number}>(sql, "SELECT count(*) AS count FROM bull_funded_orders WHERE CASE WHEN " +
+      damagedBody + " THEN 1 WHEN " + openOrder + " THEN " + anySellerMember + " ELSE 0 END",seller)[0].count;
+  }
   // Match every terms.seller_installation member, not only the one
   // json_extract returns: JSON1 extracts the first duplicate member and
   // JSON.parse keeps the last, so a damaged open row naming this seller
@@ -134,8 +178,7 @@ export function activeBullOrders(sql: SqlLike, seller: string) {
     sql,
     "SELECT count(*) AS count FROM bull_funded_orders WHERE " +
       openOrder +
-      " AND EXISTS(SELECT 1 FROM json_tree(body) WHERE path='$.terms'" +
-      " AND key='seller_installation' AND value=?)",
+      " AND " + anySellerMember,
     seller,
   )[0].count;
   return shared ? open + additionalHeldTerminalSlots(sql, seller) : open;
@@ -152,12 +195,12 @@ export function bullOrderCapacityHeld(sql: SqlLike, orderId: string): boolean | 
   }
   if (shared) {
     const row = rows<IndexedOriginal & { held: number }>(sql,
-      "SELECT " + indexedColumns + ", CASE WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
+      "SELECT " + indexedColumns + ", CASE WHEN " + damagedBody + " THEN 1 WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
       orderId)[0];
     return row ? row.held === 1 || guardedTerminalHeld(sql, row) : null;
   }
   const row = rows<{ held: number }>(sql,
-    "SELECT CASE WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
+    "SELECT CASE WHEN " + damagedBody + " THEN 1 WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
     orderId)[0];
   return row ? row.held === 1 : null;
 }
