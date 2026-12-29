@@ -369,7 +369,17 @@ test('run accepts one opaque ID per path placeholder, without rewriting the iden
   mutable.id = 'changed-after-dispatch';
   assert.equal((await pending).kind, 'completed');
   assert.equal(((calls.at(-1)!.body as { input: { pathParams: { id: string } } }).input.pathParams.id), 'original');
-  assert.equal(calls.length, 4);
+  const empty: Record<string, string> = {};
+  const emptyRun = adapter.run({ provider: 'exa', endpoint: '/search', input: { pathParams: empty } });
+  empty.later = 'new';
+  assert.equal((await emptyRun).kind, 'completed');
+  assert.deepEqual((calls.at(-1)!.body as { input: { pathParams: unknown } }).input.pathParams, {});
+  const absent: { pathParams?: Record<string, string> } = {};
+  const noMapRun = adapter.run({ provider: 'exa', endpoint: '/search', input: absent });
+  absent.pathParams = { later: 'new' };
+  assert.equal((await noMapRun).kind, 'completed');
+  assert.equal(Object.hasOwn((calls.at(-1)!.body as { input: object }).input, 'pathParams'), false);
+  assert.equal(calls.length, 6);
 });
 
 test('run refuses an unqualified route or a bound-breaking maxCost before calling', async () => {
