@@ -74,11 +74,19 @@ function dataRecord(raw: unknown, maximum: number): Record<string, unknown> {
   return result;
 }
 
-function snapshotJson(value: unknown, depth = 0, budget = { nodes: 20_000 }): unknown {
+function chargeUtf8(value: string, budget: { bytes: number }): void {
+  // A string's UTF-8 bytes are at least its UTF-16 code units. Bound the
+  // encoder's allocation first, then charge each occurrence, including keys.
+  if (value.length > budget.bytes) fail('MONID_REQUEST_CHANGED');
+  budget.bytes -= new TextEncoder().encode(value).byteLength;
+  if (budget.bytes < 0) fail('MONID_REQUEST_CHANGED');
+}
+
+function snapshotJson(value: unknown, depth = 0, budget = { nodes: 20_000, bytes: MAX_REQUEST_BYTES }): unknown {
   if (--budget.nodes < 0 || depth > 32) fail('MONID_REQUEST_CHANGED');
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.length <= MAX_REQUEST_BYTES) return value;
+  if (typeof value === 'string') { chargeUtf8(value, budget); return value; }
   if (Array.isArray(value)) {
     const length = Object.getOwnPropertyDescriptor(value, 'length')?.value;
     if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > budget.nodes ||
@@ -92,7 +100,10 @@ function snapshotJson(value: unknown, depth = 0, budget = { nodes: 20_000 }): un
     return result;
   }
   const result = dataRecord(value, budget.nodes);
-  for (const key of Object.keys(result)) result[key] = snapshotJson(result[key], depth + 1, budget);
+  for (const key of Object.keys(result)) {
+    chargeUtf8(key, budget);
+    result[key] = snapshotJson(result[key], depth + 1, budget);
+  }
   return result;
 }
 
@@ -128,10 +139,15 @@ function requestBody(raw: MonidHttpRequest, purpose: MonidCredentialPurpose, ten
   } };
 }
 
-async function readReply(response: Response, maximum: number, signal: AbortSignal): Promise<MonidHttpResponse> {
+async function readReply(response: Response, maximum: number, signal: AbortSignal, purpose: MonidCredentialPurpose): Promise<MonidHttpResponse> {
   if (signal.aborted) { cancel(response); fail('MONID_TIMEOUT'); }
   const status = response.status;
-  if (response.redirected || status < 200 || status > 599 || (status >= 300 && status < 400)) {
+  // Monid can forward upstream 3xx for a completed synchronous start.
+  // Only a Location-free start reply reaches the canonical run parser;
+  // all actual redirects, including Location-bearing run bodies, stop here.
+  const unknownRedirect = status >= 300 && status < 400 &&
+    (purpose !== 'run' || response.headers.has('location'));
+  if (response.redirected || status < 200 || status > 599 || unknownRedirect) {
     cancel(response);
     fail('MONID_TRANSPORT_ERROR');
   }
@@ -228,7 +244,7 @@ export function createMonidPlatformAccountTransport(options: MonidPlatformTransp
       } catch { fail(signal.aborted ? 'MONID_TIMEOUT' : 'MONID_TRANSPORT_ERROR'); }
       if (!(response instanceof Response)) fail('MONID_TRANSPORT_ERROR');
       if (response.url && response.url !== url) { cancel(response); fail('MONID_TRANSPORT_ERROR'); }
-      return readReply(response, maximum, signal);
+      return readReply(response, maximum, signal, purpose);
     };
     try { return await Promise.race([timeout, run()]); }
     finally { if (timer !== undefined) clearTimeout(timer); }

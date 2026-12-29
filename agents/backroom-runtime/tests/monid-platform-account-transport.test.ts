@@ -88,7 +88,7 @@ test('foreign tenant/header, missing original key, path traversal and mutable pa
 
 test('genuine provider response bytes and retry status reach the existing adapter; redirects do not', async () => {
   let calls = 0;
-  for (const status of [400, 429, 500, 502]) {
+  for (const status of [302, 400, 429, 500, 502]) {
     const b = bench({ fetch: async (_url, init) => {
       calls++; assert.equal(init.redirect, 'manual'); return json('{"code":1}', status, { 'retry-after': '30', 'x-secret': SECRET });
     } });
@@ -96,10 +96,12 @@ test('genuine provider response bytes and retry status reach the existing adapte
   }
   const b = bench({ fetch: async (_url, init) => {
     calls++; assert.equal(init.redirect, 'manual');
-    return new Response(null, { status: 302, headers: { location: 'https://example.invalid' } });
+    return json('{"runId":"'+RUN+'","status":"COMPLETED"}', 302, { location: 'https://example.invalid' });
   } });
   await assert.rejects(b.transport(req()), code('MONID_TRANSPORT_ERROR'));
-  assert.equal(calls, 5);
+  assert.equal(calls, 6);
+  const metadata = bench({ purpose: 'inspect', fetch: async () => json('{}', 302) });
+  await assert.rejects(metadata.transport(req({ path: '/v1/inspect', headers: { 'content-type': 'application/json', 'x-monid-tenant': TENANT } })), code('MONID_TRANSPORT_ERROR'));
 });
 
 test('response cap is enforced on the stream, not just Content-Length; bad media and UTF8 are refused', async () => {
@@ -244,4 +246,13 @@ test('the lease is consumed before inspecting reentrant or invalid caller data',
   await assert.rejects(invalid.transport(throwing), code('MONID_REQUEST_CHANGED'));
   await assert.rejects(invalid.transport(req()), code('MONID_REQUEST_CHANGED'));
   assert.deepEqual([invalid.reads.length, invalid.calls.length], [0, 0]);
+});
+
+test('the cumulative UTF-8 snapshot budget stops before inspecting later values', async () => {
+  let visited = 0;
+  const probe = new Proxy({}, { ownKeys() { visited++; return []; } });
+  const repeated = '🌱'.repeat(12_000); // 48,000 UTF-8 bytes, charged for each occurrence
+  const b = bench();
+  await assert.rejects(b.transport(req({ body: { values: [repeated, repeated, repeated, probe] } })), code('MONID_REQUEST_CHANGED'));
+  assert.deepEqual([visited, b.reads.length, b.calls.length], [0, 0, 0]);
 });

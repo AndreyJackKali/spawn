@@ -27,7 +27,9 @@ original journal, billing desk, and room/owner grants remain authoritative.
 | read-run | GET /v1/runs/{ULID} |
 | stop | POST /v1/runs/{ULID}/stop |
 
-The origin is exactly https://api.monid.ai. No arbitrary URLs, alternate
+The origin is exactly https://api.monid.ai. A Location-free upstream 3xx
+start reply can reach the canonical run-envelope parser; Location-bearing
+responses or redirects on any non-start purpose are refused. No arbitrary URLs, alternate
 providers, path/query injection, cookies, ambient browser credentials,
 redirect following, retries, or caller-supplied authorization headers.
 The wire snapshot admits only plain JSON data with own enumerable string keys, no
@@ -37,7 +39,8 @@ One lease allows one attempted invocation, reserved before inspecting request
 data, including an invalid or reentrant invocation. A retry or retained query uses a new
 authorized lease through the existing original/reconciliation flow.
 
-The request is capped at 128 KiB. JSON responses are bounded at 1 MiB of
+The request is capped at 128 KiB, with cumulative UTF-8 charges for every
+string/key occurrence during the snapshot, and a final serialized-byte check. JSON responses are bounded at 1 MiB of
 actual streamed data (or a smaller configured limit). Declared lengths,
 UTF-8 and JSON media type are checked; only the status, body and bounded
 Retry-After header are passed back to the adapter. The deadline spans
