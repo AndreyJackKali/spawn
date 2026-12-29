@@ -94,6 +94,26 @@ export interface BullPeerSelectedInputSource {
   body: ReadableStream<Uint8Array>;
 }
 
+const positiveMicroUsdc = /^[1-9][0-9]{0,18}$/;
+
+// The parsed request and cloned terms contain only JSON-style data. Freeze
+// every nested record so the same digest and values reach both callbacks.
+function freezePeerData<T>(value: T): T {
+  const pending: unknown[] = [value];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const item = pending.pop();
+    if (item === null || typeof item !== "object" || seen.has(item)) continue;
+    seen.add(item);
+    const proto = Object.getPrototypeOf(item);
+    if (!Array.isArray(item) && proto !== Object.prototype && proto !== null)
+      throw new TypeError("Non-data peer binding");
+    pending.push(...Object.values(item));
+    Object.freeze(item);
+  }
+  return value;
+}
+
 /** Read exactly the authoritative storage length, never the whole unchecked
  * object. One deadline covers the consumer; stream cancellation cannot hold
  * a completed/rejected request open. The host must also bound storage opening. */
@@ -106,21 +126,42 @@ async function boundedPeerArtifact(
   preflight?: () => Promise<void>,
 ) {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let body: ReadableStream<Uint8Array> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let complete = false;
   try {
+    let sourceMediaType: unknown, byteLength: unknown;
+    try {
+      assert(source !== null && typeof source === "object" && !Array.isArray(source),
+        "BULL_PEER_ARTIFACT_MISMATCH", 409);
+      // Retain the actual opened body before reading metadata: a metadata
+      // accessor can fail, or the preflight can revoke the read. Neither
+      // path may re-read a mutable body property and cancel another stream.
+      const opened = source.body;
+      if (opened !== null && typeof opened === "object") body = opened;
+      sourceMediaType = source.media_type;
+      byteLength = source.byte_length;
+    } catch {
+      throw new DomainError("BULL_PEER_ARTIFACT_MISMATCH", 409);
+    }
     if (preflight) await preflight();
     assert(
-      source.media_type === mediaType &&
-        Number.isSafeInteger(source.byte_length) &&
-        source.byte_length > 0 &&
-        source.byte_length <= maxBytes &&
-        (expectedSize === undefined || source.byte_length === expectedSize),
+      sourceMediaType === mediaType &&
+        typeof byteLength === "number" &&
+        Number.isSafeInteger(byteLength) &&
+        byteLength > 0 &&
+        byteLength <= maxBytes &&
+        (expectedSize === undefined || byteLength === expectedSize) &&
+        body !== undefined,
       "BULL_PEER_ARTIFACT_MISMATCH", 409,
     );
     check();
-    reader = source.body.getReader();
-    const bytes = new Uint8Array(source.byte_length);
+    try {
+      reader = ReadableStream.prototype.getReader.call(body) as ReadableStreamDefaultReader<Uint8Array>;
+    } catch {
+      throw new DomainError("BULL_PEER_ARTIFACT_MISMATCH", 409);
+    }
+    const bytes = new Uint8Array(byteLength);
     const deadline = Date.now() + 30_000;
     const timeout = () => new DomainError("BULL_PEER_READ_TIMEOUT", 408);
     const expired = new Promise<never>((_, reject) => {
@@ -148,8 +189,8 @@ async function boundedPeerArtifact(
       if (reader) {
         if (!complete) void reader.cancel().catch(() => undefined);
         reader.releaseLock();
-      } else {
-        void source.body.cancel().catch(() => undefined);
+      } else if (body) {
+        void ReadableStream.prototype.cancel.call(body).catch(() => undefined);
       }
     } catch {
       // A rejected storage stream must not mask the original error.
@@ -290,22 +331,43 @@ export class BullPeerCommissions {
       PRIMARY KEY(source_project,source_room,parent_order,stage,revision))`);
   }
 
-  bind(rawRequest: PeerCommissionRequest, terms: BullFundedTerms) {
-    const parsed = peerCommissionRequest.safeParse(rawRequest);
-    assert(parsed.success, "BULL_PEER_COMMISSION_INVALID", 422);
-    const request = parsed.data;
+  bind(rawRequest: PeerCommissionRequest, rawTerms: BullFundedTerms) {
+    let request: PeerCommissionRequest;
+    try {
+      const parsed = peerCommissionRequest.safeParse(rawRequest);
+      assert(parsed.success, "BULL_PEER_COMMISSION_INVALID", 422);
+      request = freezePeerData(parsed.data);
+    } catch {
+      throw new DomainError("BULL_PEER_COMMISSION_INVALID", 422);
+    }
+    let terms: BullFundedTerms;
+    let orderDigest: string;
+    try {
+      assert(rawTerms !== null && typeof rawTerms === "object" && !Array.isArray(rawTerms),
+        "BULL_PEER_TERMS_MISMATCH", 409);
+      // Capture accessor reads once, before any authorization callback.
+      // Unsupported objects, cycles and unsafe canonical inputs fail closed.
+      terms = structuredClone(rawTerms);
+      orderDigest = hash(terms);
+      terms = freezePeerData(terms);
+    } catch {
+      throw new DomainError("BULL_PEER_TERMS_MISMATCH", 409);
+    }
+    const childOrderId = terms.order_id;
     assert(
       (request.buyer.project_id !== request.provider.project_id ||
         request.buyer.room_id !== request.provider.room_id) &&
         request.buyer.installation_id !== request.provider.installation_id &&
+        typeof childOrderId === "string" && idSchema.safeParse(childOrderId).success &&
         request.buyer.installation_id === terms.buyer_installation &&
         request.provider.installation_id === terms.seller_installation &&
-        request.parent_order_id !== terms.order_id &&
+        request.parent_order_id !== childOrderId &&
         request.service_revision === terms.service_revision &&
         terms.peer_request_digest === hash(request) &&
         terms.chain === "base" &&
         terms.currency === "usdc" &&
-        BigInt(terms.amount_micro) > 0n &&
+        typeof terms.amount_micro === "string" &&
+        positiveMicroUsdc.test(terms.amount_micro) &&
         BigInt(terms.amount_micro) <= BigInt(request.max_micro_usdc),
       "BULL_PEER_TERMS_MISMATCH",
       409,
@@ -317,7 +379,6 @@ export class BullPeerCommissions {
       request.stage_id,
       request.stage_revision,
     ] as const;
-    const orderDigest = hash(terms);
     return this.transaction(() => {
       assert(
         this.parent.canCommission(request, terms) === true,
@@ -328,13 +389,13 @@ export class BullPeerCommissions {
         this.sql,
         `SELECT child,digest,request,receipt FROM bull_peer_commissions
         WHERE child=? OR (source_project=? AND source_room=? AND parent_order=? AND stage=? AND revision=?)`,
-        terms.order_id,
+        childOrderId,
         ...slot,
       );
       if (prior.length) {
         assert(
           prior.length === 1 &&
-            prior[0].child === terms.order_id &&
+            prior[0].child === childOrderId &&
             prior[0].digest === orderDigest,
           "BULL_PEER_ORIGINAL_REQUIRED",
           409,
@@ -349,12 +410,12 @@ export class BullPeerCommissions {
           `INSERT INTO bull_peer_commissions(source_project,source_room,parent_order,stage,revision,child,digest,request)
           VALUES(?,?,?,?,?,?,?,?)`,
           ...slot,
-          terms.order_id,
+          childOrderId,
           orderDigest,
           JSON.stringify(request),
         );
       }
-      return terms.order_id;
+      return childOrderId;
     });
   }
 
@@ -405,6 +466,8 @@ export class BullPeerCommissions {
   }
 
   private original(childOrderId: string) {
+    assert(typeof childOrderId === "string" && idSchema.safeParse(childOrderId).success,
+      "BULL_PEER_ORDER_UNKNOWN", 404);
     const link = rows<Link>(
       this.sql,
       "SELECT child,digest,request,receipt FROM bull_peer_commissions WHERE child=?",
