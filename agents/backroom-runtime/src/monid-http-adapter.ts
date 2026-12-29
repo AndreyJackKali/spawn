@@ -49,7 +49,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:8ad64439650f10b6b1f1fadf6ac3617a4101b395eaa1ef88543ee97ffa4c7da1' as const;
+  'sha256:6e15ff412f4577dccd54e3d7eb89107a9b6353b6f27278bc1bd6d08c70d42293' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -134,6 +134,28 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+// Only these gateway statuses can prove a first start did not execute.
+// Current Monid Error envelopes repeat the numeric HTTP code and carry a
+// machine-readable reason. Accept the older pinned string-code fixtures
+// only for the exact documented refusal each one represented.
+const START_REFUSAL_CODES: Readonly<Record<number, readonly string[]>> = Object.freeze({
+  400: ['MAX_COST_EXCEEDED'],
+  401: ['UNAUTHENTICATED'],
+  402: ['INSUFFICIENT_FUNDS', 'WALLET_INSUFFICIENT_FUNDS'],
+  403: ['FORBIDDEN'],
+  404: ['NOT_FOUND'],
+  410: ['ENDPOINT_RETIRED'],
+  429: ['RATE_LIMITED'],
+});
+
+function isStartRefusal(json: unknown, status: number): boolean {
+  if (!isPlainObject(json) || typeof json['message'] !== 'string' || json['message'].trim() === '') return false;
+  const code = json['code'], reason = json['errorCode'];
+  if (code === status) return typeof reason === 'string' && reason.trim() !== '';
+  return typeof code === 'string' && START_REFUSAL_CODES[status]?.includes(code) === true &&
+    (reason === undefined || reason === code);
 }
 
 function requirePlainObject(raw: unknown, code: string): asserts raw is Record<string, unknown> {
@@ -1166,6 +1188,11 @@ export class MonidHttpAdapter {
         throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid error response does not identify the requested run outcome.');
       }
     } else {
+      // An empty or proxy-generated error body is not proof of nonexecution.
+      // With no verified gateway envelope, keep the original liability held.
+      if (start !== undefined && Object.hasOwn(START_REFUSAL_CODES, httpStatus) && !isStartRefusal(json, httpStatus)) {
+        throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid start refusal envelope is invalid.');
+      }
       if (httpStatus === 400) throw this.errorFromBody('MONID_MAX_COST_EXCEEDED', 'Monid run failed validation or exceeded maxCost.', 400, json);
       if (httpStatus === 401) throw this.errorFromBody('MONID_UNAUTHORIZED', 'Monid API key is missing, invalid, expired or revoked.', 401, json);
       if (httpStatus === 402) throw this.errorFromBody('MONID_PAYMENT_REQUIRED', 'Monid workspace wallet balance is too low.', 402, json);

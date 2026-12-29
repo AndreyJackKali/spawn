@@ -54,7 +54,11 @@ describes an upstream error forwarded as the outer HTTP status, except upstream
 402 becomes HTTP 502. For these synchronous error replies, retain the completed
 run with a valid ULID, matching provider/endpoint and matching upstream status
 (or the documented 402 remap). Malformed or contradictory run-shaped errors
-remain unresolved with their original liability held. They do not become
+remain unresolved with their original liability held. A gateway refusal must
+also carry the documented error shape (matching numeric `code`, nonempty
+`message` and `errorCode`, or a recognized legacy string code from the
+previously pinned fixtures). Empty, proxy-generated or contradictory bodies
+remain unknown. They do not become
 proof that nothing ran. Metadata, polling and stopping retain their existing
 HTTP status handling.
 
@@ -331,7 +335,7 @@ this endpoint has happened yet.
 | Retry | 2 attempts, 500 ms base backoff |
 | Cancel | `supported` |
 | Review receipt | `q-rec-exa-search-01`, reviewer `reviewer-01`, kind `fixture` |
-| Adapter revision | `sha256:42112d70bfcd7a2dab18d135ffc09b05cd690ab34475c17bbc226450e96b8424` |
+| Adapter revision | `sha256:6e15ff412f4577dccd54e3d7eb89107a9b6353b6f27278bc1bd6d08c70d42293` |
 | Schema digest | `sha256:183bba801ceda943cf2ffaf60aec74f1f17601c74ef99d13684d23624507542d` |
 | Metadata digest | `sha256:115189695634ded0a39feef3fde0aa83208ec7f1e168fd04e9a2a3ee76e8285a` |
 | Required body field | `query` |

@@ -64,7 +64,7 @@ test('a partial or contradictory run-shaped 429 must retain the unknown hold', a
 test('an actual gateway 429 and an estimate rejection free an unexecuted reservation', async () => {
   for (const [status, code] of [[429, 'RATE_LIMITED'], [400, 'MAX_COST_EXCEEDED']] as const) {
     const w = await world();
-    w.response = () => reply(status, { code, message: 'refused' });
+    w.response = () => reply(status, { code: status, errorCode: code, message: 'refused' });
     await assert.rejects(w.gate.run(w.principal, await w.gate.admit(w.principal, RUN)));
     const [original] = w.originals.all();
     const { heldMinor, spentMinor } = w.ledger.balance('room-01');
@@ -111,5 +111,22 @@ test('completed error starts one durable original; restart reads and settles the
     assert.deepEqual([heldMinor, spentMinor], ['0', '0']);
     assert.equal(w.sent.filter((item) => item.path === '/v1/run').length, 1);
     assert.ok(w.sent.slice(1).every((item) => item.method === 'GET' && item.path === `/v1/runs/${RUN_ID}`));
+  }
+});
+
+test('an unrecognized gateway body never proves a start did nothing', async () => {
+  for (const [http, body] of [
+    [429, {}], [400, null], [401, []], [402, { message: 'funds' }],
+    [403, { code: 402, errorCode: 'FORBIDDEN', message: 'wrong status' }],
+    [404, { code: 404, message: 'missing reason' }],
+    [410, { code: 'SOMETHING_ELSE', message: 'unknown legacy code' }],
+    [429, { code: 429, errorCode: 'RATE_LIMITED', message: '' }],
+  ] as const) {
+    const w = await world();
+    w.response = () => reply(http, body);
+    await assert.rejects(w.gate.run(w.principal, await w.gate.admit(w.principal, RUN)),
+      (error: unknown) => error instanceof MonidAdmissionError && error.code === 'MONID_MALFORMED_RESPONSE' && error.effect === 'unknown');
+    const [original] = w.originals.all();
+    assert.deepEqual([original!.state, original!.providerRunId, w.ledger.balance('room-01').heldMinor], ['unknown', null, '10000']);
   }
 });

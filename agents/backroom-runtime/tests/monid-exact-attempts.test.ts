@@ -38,7 +38,8 @@ function provider(w: World) {
   };
   return p;
 }
-const failWith = (status: number) => () => ({ status, headers: {}, text: JSON.stringify({ code: 'X', message: 'x' }) });
+const refusalReason: Record<number, string> = { 400: 'BAD_REQUEST', 401: 'UNAUTHENTICATED', 402: 'WALLET_INSUFFICIENT_FUNDS', 403: 'FORBIDDEN', 404: 'NOT_FOUND', 409: 'IDEMPOTENCY_KEY_IN_USE', 410: 'ENDPOINT_RETIRED', 422: 'IDEMPOTENCY_KEY_REUSED', 429: 'RATE_LIMITED', 500: 'INTERNAL_ERROR', 502: 'BAD_GATEWAY' };
+const failWith = (status: number) => () => ({ status, headers: {}, text: JSON.stringify({ code: status, errorCode: refusalReason[status], message: 'x' }) });
 const run = async (w: World, over: Partial<typeof RUN> = {}) => w.gate.run(w.principal, await w.gate.admit(w.principal, { ...RUN, ...over } as MonidOperationRequest));
 const allowAttempts = (w: World, count: number) => {
   w.authority.budget.maxAttempts = count;

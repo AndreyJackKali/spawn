@@ -242,7 +242,7 @@ test('no secret, handle or tenant appears in anything returned, reviewed or thro
     return code('MONID_TRANSPORT_ERROR', 'unknown')(error);
   });
   // A provider that echoes private detail in its error envelope.
-  w.response = () => ({ status: 402, headers: {}, text: JSON.stringify({ code: 'X', message: `workspace-01 ${SECRET}` }) });
+  w.response = () => ({ status: 402, headers: {}, text: JSON.stringify({ code: 402, errorCode: 'WALLET_INSUFFICIENT_FUNDS', message: `workspace-01 ${SECRET}` }) });
   await assert.rejects(w.gate.run(w.principal, await w.gate.admit(w.principal, { ...RUN, operationId: 'op-03' })), (error: unknown) => {
     seen.push({ ...(error as object), message: (error as Error).message });
     return code('MONID_PAYMENT_REQUIRED', 'unknown')(error);

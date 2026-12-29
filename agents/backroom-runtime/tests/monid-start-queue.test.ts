@@ -250,7 +250,7 @@ test('through the real gate: a crash or a throttle in the queue never sends a se
   const t = await toolHost();
   const limited: Array<[string, number | null]> = [];
   t.onRateLimited = (...asked) => { limited.push(asked); };
-  t.w.response = () => ({ status: 429, headers: { 'retry-after': '7' }, text: '{"error":{"code":"RATE","message":"slow"}}' });
+  t.w.response = () => ({ status: 429, headers: { 'retry-after': '7' }, text: '{"code":429,"errorCode":"RATE_LIMITED","message":"slow"}' });
   assert.deepEqual(await startRoomTool(t.tools)({ ...start, principal: t.w.principal }), { kind: 'rate-limited' });
   assert.deepEqual(limited, [['account-01', 7000]]);
 });
