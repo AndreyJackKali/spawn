@@ -68,7 +68,7 @@ function optionalOwnData(obj:unknown,key:string):{ok:true;value:unknown}|{ok:fal
 export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
   order_id:string;chain:string;funding_tx:string|null;agreement_id:string|null;
 },order:{terms?:{order_id?:unknown;chain?:unknown};funding_tx?:unknown;lock?:{agreement_id?:unknown}|null}){
-  if(!exists(sql,x402Table))return;
+  const shared=exists(sql,x402Table);
   const rowOrderId=ownData(row,"order_id");
   const rowChain=ownData(row,"chain");
   const rowFundingTx=ownData(row,"funding_tx");
@@ -90,8 +90,8 @@ export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
     orderOrderId.value===rowOrderId.value&&orderChain.value===rowChain.value&&
     (orderFundingTx.value??null)===rowFundingTx.value&&
     (orderAgreementId.value??null)===rowAgreementId.value,
-    "BULL_CROSS_RAIL_LOCK_INDEX_INVALID",500);
-  if(rowChain.value==="base")requireBaseBullCrossRailExclusive(sql,"funded-order",{fundingTx:rowFundingTx.value,agreementId:rowAgreementId.value});
+    shared?"BULL_CROSS_RAIL_LOCK_INDEX_INVALID":"BULL_ORDER_CORRUPT",500);
+  if(shared&&rowChain.value==="base")requireBaseBullCrossRailExclusive(sql,"funded-order",{fundingTx:rowFundingTx.value,agreementId:rowAgreementId.value});
 }
 
 /** Presence is a necessary per-transaction guard, not the mount audit or
