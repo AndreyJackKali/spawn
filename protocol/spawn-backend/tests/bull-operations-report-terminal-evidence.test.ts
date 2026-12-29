@@ -19,8 +19,8 @@ function fixture() {
       terminal: { kind: state === "refunded" ? "refund" : "release", agreement_id: id,
         transaction_hash: "terminal-" + id },
       deferred_credit: null, settlement_check: "confirmed", ...fields };
-    sql.exec("INSERT INTO bull_funded_orders(order_id,chain,body) VALUES(?,?,?)",
-      id, "base", JSON.stringify(order));
+    sql.exec("INSERT INTO bull_funded_orders(order_id,chain,funding_tx,agreement_id,body) VALUES(?,?,?,?,?)",
+      id, "base", order.funding_tx ?? null, order.lock?.agreement_id ?? null, JSON.stringify(order));
     facts.set(id, { exposure: state === "refunded" ? "refunded" : "released",
       roomKey: "r", capacityHeld: false, reservedAtMs: 1 });
   }

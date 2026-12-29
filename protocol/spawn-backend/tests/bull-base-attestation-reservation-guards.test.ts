@@ -80,9 +80,11 @@ async function mounted() {
     () => x.now * 1000,
   );
   sql.exec(
-    "INSERT INTO bull_funded_orders(order_id,chain,body) VALUES(?,?,?)",
+    "INSERT INTO bull_funded_orders(order_id,chain,funding_tx,agreement_id,body) VALUES(?,?,?,?,?)",
     id,
     "base",
+    x.order.funding_tx,
+    x.order.lock?.agreement_id ?? null,
     JSON.stringify(x.order),
   );
   sql.exec(

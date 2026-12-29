@@ -42,7 +42,7 @@ async function mounted() {
   };
   const initialDb = open();
   // Original order and wallet evidence normally written by the funded-order / buyer journals.
-  initialDb.sql.exec("INSERT INTO bull_funded_orders(order_id,chain,body) VALUES(?,?,?)", id, "base", JSON.stringify(x.order));
+  initialDb.sql.exec("INSERT INTO bull_funded_orders(order_id,chain,funding_tx,agreement_id,body) VALUES(?,?,?,?,?)", id, "base", x.order.funding_tx, x.order.lock?.agreement_id ?? null, JSON.stringify(x.order));
   initialDb.sql.exec("INSERT INTO bull_order_work_receipts(order_id,revision,kind,body) VALUES(?,?,?,?)",
     id, 1, "review", JSON.stringify(x.order.review));
   for (const step of ["approve","fund"] as const) {
