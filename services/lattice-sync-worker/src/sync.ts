@@ -131,12 +131,18 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
       raw = fetched;
     } else {
       const glbUrl = `${env.ASSET_BASE_URL.replace(/\/$/, "")}/${asset.sha256}.glb`;
-      const res = await fetch(glbUrl);
-      if (!res.ok) {
-        skip(`download_http_${res.status}`);
+      // A throw here would end the run before the assets already uploaded are committed.
+      try {
+        const res = await fetch(glbUrl);
+        if (!res.ok) {
+          skip(`download_http_${res.status}`);
+          continue;
+        }
+        raw = new Uint8Array(await res.arrayBuffer());
+      } catch {
+        skip("download_failed");
         continue;
       }
-      raw = new Uint8Array(await res.arrayBuffer());
     }
     const actualSha = createHash("sha256").update(raw).digest("hex");
     if (raw.byteLength !== asset.bytes || actualSha !== asset.sha256) {

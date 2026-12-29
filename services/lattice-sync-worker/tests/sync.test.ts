@@ -485,6 +485,28 @@ describe("MAX_ASSETS_PER_RUN", () => {
     expect(net.uploads).toEqual(["desk.glb"]);
   });
 
+  it("commits the earlier imports when a later hosted download or its body fails", async () => {
+    const [first, gone, refused, cut, last] = [1, 2, 3, 4, 5].map((height) => makeSampleGlb(height)) as [
+      Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array,
+    ];
+    const broken = new Response(new ReadableStream({ pull: (c) => c.error(new Error("connection reset")) }));
+    mockNetwork({
+      hosted: [hosted("first", first), hosted("gone", gone), hosted("refused", refused), hosted("cut", cut), hosted("last", last)],
+      // "refused" has no file, so its fetch rejects.
+      files: { [fileUrl(first)]: first, [fileUrl(gone)]: new Response(null, { status: 503 }), [fileUrl(cut)]: broken, [fileUrl(last)]: last },
+    });
+
+    const report = await syncCatalogToWorld({ ...BASE_ENV, MAX_ASSETS_PER_RUN: "2" });
+
+    expect(report.imported.map((i) => i.id)).toEqual(["first", "last"]);
+    expect(report.skipped.map((s) => [s.id, s.reason])).toEqual([
+      ["gone", "download_http_503"],
+      ["refused", "download_failed"],
+      ["cut", "download_failed"],
+    ]);
+    expect(report.commit_sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
   it("still imports no more than the cap, and downloads nothing after it", async () => {
     const glbs = [1, 2, 3].map((height) => makeSampleGlb(height));
     const net = mockNetwork({
