@@ -143,3 +143,28 @@ test('a self or unknown exchange target is not a directed peer exchange', () => 
   assert.equal(coverageSummary(native).exchanges, before + 1);
   assert.match(renderCoverageMarkdown(native), /Directed peer exchanges/);
 });
+
+test('authored values remain literal in the sample, the blockquote and seven-cell table', () => {
+  const id = '``sample|[x]`', stage = 'raw\\|next|<em>delta</em> [read](https://example.invalid) &amp;';
+  const input = 'first\rsecond\nthird "quoted" *words* www.example.invalid';
+  const source = renderCoverageMarkdown({ version: 'v1\r> note', rooms: [{ id, input,
+    stages: [{ id: stage, contributor: 'agent', evidence: 'text' }] }] });
+  const lines = source.split('\n');
+  const sample = lines.find(line => line.startsWith('Room '));
+  assert.ok(sample.startsWith('Room ``` ``sample|[x]` ``` — "first second third &#34;quoted&#34; &#42;words&#42; www&#46;example.invalid"'));
+  assert.ok(lines.some(line => line.includes('(version v1 &#62; note)')));
+  const tableRow = lines.find(line => line.includes('&#92;&#124;'));
+  assert.ok(tableRow);
+  assert.equal(tableRow.split('|').length - 2, 7);
+  assert.match(tableRow, /raw&#92;&#124;next&#124;&#60;em&#62;delta&#60;\/em&#62;/);
+  assert.ok(tableRow.includes('&#91;read&#93;&#40;https&#58;//example.invalid&#41; &#38;amp;'));
+  assert.ok(!source.includes('\r') && !source.includes('<em>') && !source.includes('[read]('));
+});
+
+test('empty and space-padded sample identifiers are not trimmed by Markdown', () => {
+  const sampleLine = id => renderCoverageMarkdown({ rooms: [{ id, input: 'brief', stages: [] }] })
+    .split('\n').find(line => line.startsWith('Room '));
+  assert.ok(sampleLine(' x ').startsWith('Room `  x  `'));
+  assert.ok(sampleLine('   ').startsWith('Room `   `'));
+  assert.ok(sampleLine('').startsWith('Room <code></code>'));
+});
