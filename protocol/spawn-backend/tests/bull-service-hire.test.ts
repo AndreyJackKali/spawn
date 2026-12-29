@@ -546,6 +546,16 @@ it("recovers the opened conversation after capacity fills and the offer is withd
   const atCapacity = await resume(connected.hire_id);
   expect(atCapacity.conversation_id).toBe(connected.conversation_id);
   expect(atCapacity.status).toBe("at_capacity");
+  // A second work order with the previously advertised revision cannot use
+  // recovery to acquire a fresh slot. The full provider's listing no longer
+  // exposes a selectable offer, so use the already-known revision directly.
+  await expect(call(hiresPath, {
+    origin_room_id: "origin",
+    work_order_id: "order2",
+    room_id: "engineering",
+    service_id: "service.review",
+    service_revision: connected.service_revision,
+  })).rejects.toThrow("BULL_PROVIDER_AT_CAPACITY");
   await call(enrolledPath, { enabled: false, expected_generation: 1 });
   const withdrawn = await resume(connected.hire_id);
   expect(withdrawn.conversation_id).toBe(connected.conversation_id);
