@@ -1,4 +1,5 @@
 import {assert,DomainError,hash,type SqlLike} from "../common";
+import {idSchema} from "./contracts";
 import type {BullBaseBuyerWalletJournal,BullBuyerWalletRequest} from "./bull-base-buyer-wallet";
 import type {BullBaseRpc} from "./bull-base-funding";
 import type {BullBuyerStep} from "./bull-base-signed";
@@ -9,6 +10,15 @@ import {CircleBuyerSignOnlyProvider} from "./bull-circle-buyer-provider";
 
 type Invocation={resolve(request:Readonly<BullBuyerWalletRequest>):CircleBuyerScope|null};
 function check(ok:unknown,code="BULL_CIRCLE_COMPOSED_AUTHORITY_REQUIRED"):asserts ok {assert(ok,code,409);}
+function parseOrderStep(orderId:unknown,step:unknown):{orderId:string;step:BullBuyerStep}{
+  check(typeof orderId==="string"&&idSchema.safeParse(orderId).success,"BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
+  check(step==="approve"||step==="fund","BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
+  return {orderId,step};
+}
+function parseGrantId(grantId:unknown):string{
+  check(typeof grantId==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(grantId));
+  return grantId;
+}
 function ownString(obj:unknown,key:string):string{
   check(obj!==null&&typeof obj==="object");
   let isArr=false;
@@ -21,6 +31,13 @@ function ownString(obj:unknown,key:string):string{
   }
   check(!isArr&&desc&&desc.enumerable&&"value" in desc&&typeof desc.value==="string");
   return desc.value;
+}
+function readCredentials(raw:unknown):{apiKey:string;userToken:string;encryptionKey:string}{
+  return {
+    apiKey:ownString(raw,"apiKey"),
+    userToken:ownString(raw,"userToken"),
+    encryptionKey:ownString(raw,"encryptionKey"),
+  };
 }
 
 /** Host-only composition of existing enrollment, independent mandate and
@@ -37,9 +54,11 @@ export class CircleHumanBullBuyer<Subject>{
     fn:(inv:Invocation,provider:CircleBuyerSignOnlyProvider<Invocation>,session:{
       userToken:string;encryptionKey:string;refresh:()=>Promise<void>
     })=>Promise<T>){
-    const original=this.buyer.read(orderId,step);
+    const parsed=parseOrderStep(orderId,step);
+    const parsedGrantId=parseGrantId(grantId);
+    const original=this.buyer.read(parsed.orderId,parsed.step);
     check(original,"BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
-    const initial=this.mandates.verifiedScope(subject,grantId,original.request);
+    const initial=this.mandates.verifiedScope(subject,parsedGrantId,original.request);
     check(initial); // Reject unauthorized provider traffic before token/inventory reads.
     return this.wallets.withVerifiedBoundSession(subject,async bound=>{
       const rawEnrollment=bound.enrollment;
@@ -58,7 +77,7 @@ export class CircleHumanBullBuyer<Subject>{
       const resolve=(request:Readonly<BullBuyerWalletRequest>):CircleBuyerScope|null=>{
         bound.assertCurrent();
         if(hash(request)!==hash(original.request))return null;
-        const current=this.mandates.verifiedScope(subject,grantId,request);
+        const current=this.mandates.verifiedScope(subject,parsedGrantId,request);
         bound.assertCurrent();
         if(!current||hash(current)!==hash(initial))return null;
         return {ownerId:current.ownerId,installationId:current.installationId,hostId:current.hostId,
@@ -72,7 +91,8 @@ export class CircleHumanBullBuyer<Subject>{
         credentials:(candidate,scope)=>{
           const current=resolve(original.request);
           check(candidate===inv&&current&&hash(scope)===hash(current));
-          return {apiKey:bound.credentials.apiKey,userToken:bound.credentials.userToken};
+          const creds=readCredentials(bound.credentials);
+          return {apiKey:creds.apiKey,userToken:creds.userToken};
         },
         fetch:(url,init)=>{
           // Do not throw AFTER a POST response: its authenticated ID must
@@ -81,8 +101,9 @@ export class CircleHumanBullBuyer<Subject>{
         },
       });
       const refresh=async()=>{requireCurrent();await bound.refresh();requireCurrent();};
-      const result=await fn(inv,provider,{userToken:bound.credentials.userToken,
-        encryptionKey:bound.credentials.encryptionKey,refresh});
+      const sessionCreds=readCredentials(bound.credentials);
+      const result=await fn(inv,provider,{userToken:sessionCreds.userToken,
+        encryptionKey:sessionCreds.encryptionKey,refresh});
       requireCurrent();
       return result;
     });
