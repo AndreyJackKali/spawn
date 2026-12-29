@@ -350,6 +350,38 @@ test('run validates input shape and cross-field constraints before calling', asy
   assert.equal(calls.length, 1);
 });
 
+test('run accepts one opaque ID per path placeholder, without rewriting the identifier', async () => {
+  const { transport, calls } = transportFor('run-completed');
+  const adapter = new MonidHttpAdapter(transport);
+  const run = (id: string) => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id } } });
+  for (const id of ['.', '..', 'two/parts', 'two\\\\parts', 'with?query', 'with#fragment', '{field}',
+    'with space', 'trailing\\n', 'encoded%20text', 'literal%', 'a:b']) {
+    await assert.rejects(() => run(id), (error: unknown) =>
+      error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  }
+  assert.equal(calls.length, 0);
+  for (const id of ['user-1', 'user.name+tag@example.com', 'a~b_C']) {
+    const result = await run(id);
+    assert.equal(result.kind, 'completed');
+  }
+  const mutable = { id: 'original' };
+  const pending = adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: mutable } });
+  mutable.id = 'changed-after-dispatch';
+  assert.equal((await pending).kind, 'completed');
+  assert.equal(((calls.at(-1)!.body as { input: { pathParams: { id: string } } }).input.pathParams.id), 'original');
+  const empty: Record<string, string> = {};
+  const emptyRun = adapter.run({ provider: 'exa', endpoint: '/search', input: { pathParams: empty } });
+  empty.later = 'new';
+  assert.equal((await emptyRun).kind, 'completed');
+  assert.deepEqual((calls.at(-1)!.body as { input: { pathParams: unknown } }).input.pathParams, {});
+  const absent: { pathParams?: Record<string, string> } = {};
+  const noMapRun = adapter.run({ provider: 'exa', endpoint: '/search', input: absent });
+  absent.pathParams = { later: 'new' };
+  assert.equal((await noMapRun).kind, 'completed');
+  assert.equal(Object.hasOwn((calls.at(-1)!.body as { input: object }).input, 'pathParams'), false);
+  assert.equal(calls.length, 6);
+});
+
 test('run refuses an unqualified route or a bound-breaking maxCost before calling', async () => {
   const { transport, calls } = transportFor('run-completed');
   const adapter = new MonidHttpAdapter(transport);

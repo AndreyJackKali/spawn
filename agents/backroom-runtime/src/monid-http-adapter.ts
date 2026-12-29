@@ -49,7 +49,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:e3937c1f7335b1472506840afca2f10bd511ab06b40c5e1f96a6b5b241c2b0f7' as const;
+  'sha256:08b57b8834e882f1d836c20bb27cf50d1e464ec1301d82d6cafbc4c1d2c8a477' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -923,12 +923,14 @@ export class MonidHttpAdapter {
     if (jsonSize(input) > 65_536) {
       throw new MonidAdapterError('MONID_VALIDATION_FAILED', 'Monid run input exceeds 64 KiB.');
     }
-    const pathParams = input.pathParams ?? {};
+    const suppliedPathParams = input.pathParams;
+    const pathParams = suppliedPathParams ?? {};
     for (const key of Object.keys(pathParams)) {
       if (!placeholders.includes(key)) {
         throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${key}" has no placeholder in the endpoint path.`);
       }
     }
+    const acceptedSegments: [string, string][] = [];
     for (const name of placeholders) {
       // Own keys only: `in` also sees Object.prototype, so a placeholder
       // named {toString} or {constructor} passed with pathParams: {}.
@@ -937,13 +939,21 @@ export class MonidHttpAdapter {
       }
       // Key presence is not a usable value: { id: undefined } has the own
       // key, but JSON serialisation drops it, and ''/null/42/{} cannot fill
-      // a path segment either. Require a non-empty string per placeholder.
+      // a path segment either. Accept an opaque identifier, not another URI.
       const value = pathParams[name];
-      if (typeof value !== 'string' || value.length === 0) {
-        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${name}" must be a non-empty string.`);
+      if (typeof value !== 'string' || value.length === 0 || value === '.' || value === '..' ||
+          /[^A-Za-z0-9._~+@-]/.test(value)) {
+        // Raw identifier syntax. Do not decode, escape or normalize at a later hop.
+        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${name}" must be one opaque path segment.`);
       }
+      acceptedSegments.push([name, value]);
     }
-    return input;
+    // Injectable transports may serialize the request later. Keep the exact
+    // values checked here instead of a caller-owned pathParams object.
+    const retained: MonidRunInput = { ...input };
+    if (suppliedPathParams === undefined) delete retained.pathParams;
+    else retained.pathParams = Object.fromEntries(acceptedSegments);
+    return retained;
   }
 
   /** Refuse before calling when the supplied M01 route cannot pay for this run. */
