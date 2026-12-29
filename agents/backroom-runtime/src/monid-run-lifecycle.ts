@@ -487,7 +487,7 @@ function observationOf(result: ReadResult): MonidRunEvent {
   const seen = result as { status: MonidRunStatus; costMinor?: string; providerError?: unknown; providerHttpStatus?: number };
   let completion: 'ok' | 'provider-error' | null = null;
   if (result.status === 'COMPLETED' && !('withheld' in result)) {
-    const failed = (seen.providerError !== undefined && seen.providerError !== null) || (seen.providerHttpStatus !== undefined && seen.providerHttpStatus >= 400);
+    const failed = (seen.providerError !== undefined && seen.providerError !== null) || (seen.providerHttpStatus !== undefined && (seen.providerHttpStatus < 200 || seen.providerHttpStatus >= 300));
     completion = failed ? 'provider-error' : 'ok';
   }
   return { kind: 'observed', status: result.status, completion, costMinor: seen.costMinor ?? null };

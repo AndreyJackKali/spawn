@@ -224,7 +224,7 @@ test('a start whose answer was lost stays held and listed', async () => {
 
 test('a start Monid refused owes nothing', async () => {
   const w = await world();
-  w.response = () => ({ status: 402, headers: {}, text: '{}' });
+  w.response = () => ({ status: 402, headers: {}, text: '{"code":402,"errorCode":"WALLET_INSUFFICIENT_FUNDS","message":"Insufficient wallet balance"}' });
   await assert.rejects(w.gate.run(w.principal, await w.gate.admit(w.principal, RUN)));
   const desk = new MonidSettlementDesk(w.sql, { gate: w.gate, ledger: w.ledger, billing: { get: () => undefined }, account: { refund: async () => null, statement: async () => null } });
   const item = desk.liability(w.originals.all()[0]!.originalId);

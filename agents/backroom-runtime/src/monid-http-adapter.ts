@@ -49,7 +49,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:42112d70bfcd7a2dab18d135ffc09b05cd690ab34475c17bbc226450e96b8424' as const;
+  'sha256:e3937c1f7335b1472506840afca2f10bd511ab06b40c5e1f96a6b5b241c2b0f7' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -134,6 +134,28 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+// Only these gateway statuses can prove a first start did not execute.
+// Current Monid Error envelopes repeat the numeric HTTP code and carry a
+// machine-readable reason. Accept the older pinned string-code fixtures
+// only for the exact documented refusal each one represented.
+const START_REFUSAL_CODES: Readonly<Record<number, readonly string[]>> = Object.freeze({
+  400: ['MAX_COST_EXCEEDED'],
+  401: ['UNAUTHENTICATED'],
+  402: ['INSUFFICIENT_FUNDS', 'WALLET_INSUFFICIENT_FUNDS'],
+  403: ['FORBIDDEN'],
+  404: ['NOT_FOUND'],
+  410: ['ENDPOINT_RETIRED'],
+  429: ['RATE_LIMITED'],
+});
+
+function isStartRefusal(json: unknown, status: number): boolean {
+  if (!isPlainObject(json) || typeof json['message'] !== 'string' || json['message'].trim() === '') return false;
+  const code = json['code'], reason = json['errorCode'];
+  if (code === status) return typeof reason === 'string' && reason.trim() !== '';
+  return typeof code === 'string' && START_REFUSAL_CODES[status]?.includes(code) === true &&
+    (reason === undefined || reason === code);
 }
 
 function requirePlainObject(raw: unknown, code: string): asserts raw is Record<string, unknown> {
@@ -789,7 +811,7 @@ export class MonidHttpAdapter {
     if (route !== undefined) this.precheckRoute(route, maxCost);
     const headers: Record<string, string> = {};
     if (request.idempotencyKey !== undefined) headers['idempotency-key'] = request.idempotencyKey;
-    const { json, status } = await this.callApi(
+    const { json, status, headers: responseHeaders } = await this.callApi(
       'POST',
       '/v1/run',
       {
@@ -801,7 +823,9 @@ export class MonidHttpAdapter {
       },
       headers,
     );
-    return this.normalizeRunResponse(json, status, 'run');
+    return this.normalizeRunResponse(json, status, 'run', undefined, {
+      provider: request.provider, endpoint: request.endpoint, headers: responseHeaders,
+    });
   }
 
   /** Get one run by id (poll async runs). */
@@ -1132,29 +1156,64 @@ export class MonidHttpAdapter {
 
   /**
    * Normalize any run-shaped response. HTTP status and provider outcome are
-   * kept apart on purpose: a 200 can be BLOCKED, a 502 body can still be a
-   * COMPLETED run with a provider error, and a 408 body is a TIMED_OUT run.
+   * kept apart on purpose: a 200 can be BLOCKED, and the synchronous start
+   * API can forward an upstream error status with a full COMPLETED run.
+   * A genuine gateway refusal must not be confused with that run.
    * When `expectedRunId` is given (the `getRun` poll path), the response
    * must name that run: a mismatched (or redirected) response carrying a
    * different valid ULID is rejected as malformed instead of being returned
    * as if it described the requested run. `run()` passes no expected id
    * because it mints the id.
    */
-  private normalizeRunResponse(json: unknown, httpStatus: number, source: string, expectedRunId?: string): MonidRunResult {
-    if (httpStatus === 400) throw this.errorFromBody('MONID_MAX_COST_EXCEEDED', 'Monid run failed validation or exceeded maxCost.', 400, json);
-    if (httpStatus === 401) throw this.errorFromBody('MONID_UNAUTHORIZED', 'Monid API key is missing, invalid, expired or revoked.', 401, json);
-    if (httpStatus === 402) throw this.errorFromBody('MONID_PAYMENT_REQUIRED', 'Monid workspace wallet balance is too low.', 402, json);
-    if (httpStatus === 403) throw this.errorFromBody('MONID_FORBIDDEN', 'Monid API key lacks the scope for this operation.', 403, json);
-    if (httpStatus === 404) throw this.errorFromBody('MONID_NOT_FOUND', 'Monid endpoint or run not found.', 404, json);
-    if (httpStatus === 409) throw this.errorFromBody('MONID_IDEMPOTENCY_CONFLICT', 'Monid idempotency key is already in use.', 409, json);
-    if (httpStatus === 410) {
-      throw this.errorFromBody('MONID_ENDPOINT_RETIRED', 'Monid endpoint is retired.', 410, json, this.deprecationFrom(json));
+  private normalizeRunResponse(
+    json: unknown, httpStatus: number, source: string, expectedRunId?: string,
+    start?: { provider: string; endpoint: string; headers: Record<string, string> },
+  ): MonidRunResult {
+    // A synchronous POST can return the provider's status (including 302,
+    // 429 and 500) with a retained run. Only the start endpoint has this
+    // documented contract. A partial or contradictory run envelope must
+    // stay unknown: a typed gateway refusal would let admission release
+    // the original hold and allow a second attempt.
+    // A forwarded upstream 3xx may still carry the executed run. A
+    // redirect location, however, is never a qualified reply and is not
+    // followed or interpreted as a run by this adapter.
+    if (start !== undefined && httpStatus >= 300 && httpStatus < 400 && Object.hasOwn(start.headers, 'location')) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid start returned a redirect location.');
     }
-    if (httpStatus === 422) throw this.errorFromBody('MONID_IDEMPOTENCY_CONFLICT', 'Monid idempotency key was reused with a different request.', 422, json);
-    if (httpStatus === 429) throw this.errorFromBody('MONID_RATE_LIMITED', 'Monid rate limit reached.', 429, json);
-    if (httpStatus === 500) throw this.errorFromBody('MONID_TRANSPORT_ERROR', 'Monid internal server error.', 500, json);
-    if (httpStatus !== 200 && httpStatus !== 202 && httpStatus !== 408 && httpStatus !== 502) {
-      throw this.errorFromBody('MONID_TRANSPORT_ERROR', `Monid run returned HTTP ${httpStatus}.`, httpStatus, json);
+    const startErrorRun = start !== undefined && httpStatus >= 300 && httpStatus <= 599 &&
+      isPlainObject(json) && (Object.hasOwn(json, 'runId') || Object.hasOwn(json, 'status') || Object.hasOwn(json, 'providerResponse'));
+    if (startErrorRun) {
+      const providerStatus = isPlainObject(json['providerResponse']) ? json['providerResponse']['httpStatus'] : undefined;
+      const timedOut = httpStatus === 408 && json['status'] === 'TIMED_OUT';
+      // Provider 402 is remapped to 502, unlike an actual Monid wallet refusal.
+      const forwarded = json['status'] === 'COMPLETED' &&
+        typeof providerStatus === 'number' && (providerStatus === 402 ? 502 : providerStatus) === httpStatus;
+      if ((!timedOut && !forwarded) || json['provider'] !== start.provider || json['endpoint'] !== start.endpoint) {
+        // Do not attach the outer HTTP status: the admission ledger treats
+        // specific gateway statuses as proof that no run was started.
+        throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid error response does not identify the requested run outcome.');
+      }
+    } else {
+      // An empty or proxy-generated error body is not proof of nonexecution.
+      // With no verified gateway envelope, keep the original liability held.
+      if (start !== undefined && Object.hasOwn(START_REFUSAL_CODES, httpStatus) && !isStartRefusal(json, httpStatus)) {
+        throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid start refusal envelope is invalid.');
+      }
+      if (httpStatus === 400) throw this.errorFromBody('MONID_MAX_COST_EXCEEDED', 'Monid run failed validation or exceeded maxCost.', 400, json);
+      if (httpStatus === 401) throw this.errorFromBody('MONID_UNAUTHORIZED', 'Monid API key is missing, invalid, expired or revoked.', 401, json);
+      if (httpStatus === 402) throw this.errorFromBody('MONID_PAYMENT_REQUIRED', 'Monid workspace wallet balance is too low.', 402, json);
+      if (httpStatus === 403) throw this.errorFromBody('MONID_FORBIDDEN', 'Monid API key lacks the scope for this operation.', 403, json);
+      if (httpStatus === 404) throw this.errorFromBody('MONID_NOT_FOUND', 'Monid endpoint or run not found.', 404, json);
+      if (httpStatus === 409) throw this.errorFromBody('MONID_IDEMPOTENCY_CONFLICT', 'Monid idempotency key is already in use.', 409, json);
+      if (httpStatus === 410) {
+        throw this.errorFromBody('MONID_ENDPOINT_RETIRED', 'Monid endpoint is retired.', 410, json, this.deprecationFrom(json));
+      }
+      if (httpStatus === 422) throw this.errorFromBody('MONID_IDEMPOTENCY_CONFLICT', 'Monid idempotency key was reused with a different request.', 422, json);
+      if (httpStatus === 429) throw this.errorFromBody('MONID_RATE_LIMITED', 'Monid rate limit reached.', 429, json, undefined, start === undefined ? undefined : retryAfterFrom(start.headers));
+      if (httpStatus === 500) throw this.errorFromBody('MONID_TRANSPORT_ERROR', 'Monid internal server error.', 500, json);
+      if (httpStatus !== 200 && httpStatus !== 202 && httpStatus !== 408 && httpStatus !== 502) {
+        throw this.errorFromBody('MONID_TRANSPORT_ERROR', `Monid run returned HTTP ${httpStatus}.`, httpStatus, json);
+      }
     }
     requirePlainObject(json, 'MONID_MALFORMED_RESPONSE');
     const runId = json['runId'];
@@ -1307,7 +1366,7 @@ export class MonidHttpAdapter {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body is empty.');
     }
     const json = parseProviderJson(response.text);
-    if (response.status === 429) {
+    if (response.status === 429 && !(method === 'POST' && path === '/v1/run')) {
       throw this.errorFromBody('MONID_RATE_LIMITED', 'Monid rate limit reached.', 429, json, undefined, retryAfterFrom(headers));
     }
     return { json, status: response.status, headers };

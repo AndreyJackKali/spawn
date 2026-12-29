@@ -75,7 +75,7 @@ async function bench(change: (contract: any) => void = () => {}): Promise<Bench>
     status = 'COMPLETED';
     w.response = () => {
       if (reply === 'lost') throw new Error('gone');
-      if (reply === 'refused') return { status: 400, headers: {}, text: '{"error":{"code":"BAD","message":"no"}}' };
+      if (reply === 'refused') return { status: 400, headers: {}, text: '{"code":400,"errorCode":"BAD_REQUEST","message":"no"}' };
       return answer();
     };
     const request = { ...RUN, operationId: `op-${++operations}`, routeId, input: { body } };
@@ -486,7 +486,7 @@ test('a late refusal after verify resolved a resource does not crash, revert sta
     b.w.at = () => {};
     b.w.response = (async () => {
       assert.equal((await b.desk.verify(b.operator, ref)).state, 'released');
-      return { status: 400, headers: {}, text: '{"error":{"code":"GONE","message":"already released"}}' };
+      return { status: 400, headers: {}, text: '{"code":400,"errorCode":"BAD_REQUEST","message":"already released"}' };
     }) as never;
   };
   const releaseOriginal = await b.call('release', { id: NUMBER }, 'refused');

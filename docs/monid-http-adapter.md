@@ -41,12 +41,35 @@ observed schema date and the tests run against the fixtures.
 - **408 → `TIMED_OUT`** — the run timed out and was **not** charged.
 - **410 `ENDPOINT_RETIRED`** — the endpoint is retired; the deprecation
   (target, message, deprecated/sunset dates, replacement query) is retained.
-- **429** — rate limited; `Retry-After` is surfaced as `retryAfterSeconds`.
+- **429 without a run envelope** — gateway rate limiting; `Retry-After` is surfaced as `retryAfterSeconds`.
+  A synchronous upstream 429 instead carries a completed run.
 - **402** — workspace wallet too low for the run.
 - **409 / 422** — idempotency conflicts (same key, different body / replay).
 - **502** — returns a full `COMPLETED` run whose `providerResponse` carries
   the provider error; not charged.
-- **400 `MAX_COST_EXCEEDED`** — the estimated cost is above `maxCost`.
+- **400 `MAX_COST_EXCEEDED` without a run envelope** — the estimated cost is above `maxCost`.
+
+The [current POST run reference](https://monid.ai/docs/api-reference/runs/start-an-endpoint-run.md)
+describes an upstream non-success response (including a 3xx response) forwarded
+as the outer HTTP status, except upstream
+402 becomes HTTP 502. For these synchronous error replies, retain the completed
+run with a valid ULID, matching provider/endpoint and matching upstream status
+(or the documented 402 remap). A 3xx with Location is a redirect refusal; never
+follow it or acknowledge it as a run. A completed provider status outside
+200–299 is a failed result, even when the upstream error text is absent. Malformed or contradictory run-shaped errors
+remain unresolved with their original liability held. A gateway refusal must
+also carry the documented error shape (matching numeric `code`, nonempty
+`message` and `errorCode`, or a recognized legacy string code from the
+previously pinned fixtures). Empty, proxy-generated or contradictory bodies
+remain unknown. They do not become
+proof that nothing ran. Metadata, polling and stopping retain their existing
+HTTP status handling.
+
+The initial response acknowledges the original; it does not settle the bill.
+The lifecycle reads that same run and distinguishes provider failure from
+successful output. Settlement still requires its own reviewed billing evidence.
+The synthetic SQLite tests exercise both the acknowledged-error and gateway
+refusal paths; no provider traffic or payment was used.
 
 Price types: `PER_CALL`, `PER_RESULT`, `METERED`, `PER_UNIT`. All prices are
 USD only. Errors are `{code, message}`. A run object carries `runId` (ULID),
@@ -152,7 +175,7 @@ unchanged bytes of `agents/backroom-runtime/tests/fixtures/monid-http-fixtures.j
 Prefix the resulting hex digest with `sha256:`. This normalization avoids
 hashing the revision into itself.
 
-The validity-window precheck changes this local revision. The observed API
+The run-response classifier changes this local revision. The observed API
 date and OpenAPI version remain the same. Existing records qualified under
 the previous adapter revision require reassessment and re-qualification
 before new proposals can be admitted; updating the constant does not
@@ -315,7 +338,7 @@ this endpoint has happened yet.
 | Retry | 2 attempts, 500 ms base backoff |
 | Cancel | `supported` |
 | Review receipt | `q-rec-exa-search-01`, reviewer `reviewer-01`, kind `fixture` |
-| Adapter revision | `sha256:42112d70bfcd7a2dab18d135ffc09b05cd690ab34475c17bbc226450e96b8424` |
+| Adapter revision | `sha256:e3937c1f7335b1472506840afca2f10bd511ab06b40c5e1f96a6b5b241c2b0f7` |
 | Schema digest | `sha256:183bba801ceda943cf2ffaf60aec74f1f17601c74ef99d13684d23624507542d` |
 | Metadata digest | `sha256:115189695634ded0a39feef3fde0aa83208ec7f1e168fd04e9a2a3ee76e8285a` |
 | Required body field | `query` |
