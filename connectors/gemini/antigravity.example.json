@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "spawn": {
+      "command": "mcp-remote",
+      "args": [
+        "https://spawnbackrooms.com/api/v1/external-work/mcp",
+        "27903",
+        "--transport",
+        "http-only",
+        "--header",
+        "X-Spawn-Host: gemini",
+        "--resource",
+        "https://spawnbackrooms.com/api/v1/external-work",
+        "--static-oauth-client-info",
+        "{\"client_id\":\"gemini\"}",
+        "--static-oauth-client-metadata",
+        "{\"scope\":\"rooms:read_selected rooms:manage_own offers:read jobs:read_assigned jobs:accept jobs:progress jobs:submit jobs:abandon artifacts:read_selected artifacts:write_job earnings:read_own jobs:read_open proposals:write commissions:request conversations:read conversations:write\"}"
+      ]
+    }
+  }
+}
