@@ -111,7 +111,10 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
 
   const files = new Map<string, string>();
 
-  for (const asset of missing.slice(0, maxPerRun)) {
+  for (const asset of missing) {
+    // Only imports count. A skipped asset stays missing, so counting it would let
+    // the same unusable entries fill every run and hide the ones behind them.
+    if (report.imported.length >= maxPerRun) break;
     const skip = (reason: string) =>
       report.skipped.push(
         asset.source === "shared"

@@ -460,3 +460,42 @@ describe("shared catalog (lattice/catalog/shared-assets.v1.json)", () => {
     expect(net.fetched).not.toContain(SHARED_URL);
   });
 });
+
+describe("MAX_ASSETS_PER_RUN", () => {
+  const hosted = (id: string, glb: Uint8Array) => ({ id, role: "part", sha256: sha(glb), bytes: glb.byteLength });
+  const fileUrl = (glb: Uint8Array) => `${BASE_ENV.ASSET_BASE_URL}${sha(glb)}.glb`;
+
+  it("reaches a usable asset behind as many skipped ones as the cap", async () => {
+    const webp = [1, 2].map((n) =>
+      encodeGlb({ asset: { version: "2.0" }, extensionsUsed: ["EXT_texture_webp"] }, new Uint8Array(4 * n)),
+    );
+    const good = makeSampleGlb(3);
+    const net = mockNetwork({
+      hosted: [hosted("webp_a", webp[0]!), hosted("webp_b", webp[1]!), hosted("desk", good)],
+      files: Object.fromEntries([...webp, good].map((glb) => [fileUrl(glb), glb])),
+    });
+
+    const report = await syncCatalogToWorld({ ...BASE_ENV, MAX_ASSETS_PER_RUN: "2" });
+
+    expect(report.skipped.map((s) => [s.id, s.reason])).toEqual([
+      ["webp_a", "webp_requires_png_or_jpeg"],
+      ["webp_b", "webp_requires_png_or_jpeg"],
+    ]);
+    expect(report.imported.map((i) => i.id)).toEqual(["desk"]);
+    expect(net.uploads).toEqual(["desk.glb"]);
+  });
+
+  it("still imports no more than the cap, and downloads nothing after it", async () => {
+    const glbs = [1, 2, 3].map((height) => makeSampleGlb(height));
+    const net = mockNetwork({
+      hosted: glbs.map((glb, i) => hosted(`part_${i}`, glb)),
+      files: Object.fromEntries(glbs.map((glb) => [fileUrl(glb), glb])),
+    });
+
+    const report = await syncCatalogToWorld({ ...BASE_ENV, MAX_ASSETS_PER_RUN: "2" });
+
+    expect(report.missing_count).toBe(3);
+    expect(report.imported.map((i) => i.id)).toEqual(["part_0", "part_1"]);
+    expect(net.fetched).not.toContain(fileUrl(glbs[2]!));
+  });
+});

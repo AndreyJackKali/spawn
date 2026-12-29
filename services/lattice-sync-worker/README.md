@@ -30,7 +30,7 @@ A zero-dependency Cloudflare Worker that automatically syncs newly approved GLB 
 
 1. Runs on demand via `POST /sync` (Bearer-authenticated with `SYNC_SECRET`; supports `?dry_run=1`).
 2. Fetches `catalog.json` and reads the current `yardIndex.js` directly from `git.spawn.co/@backroom/lattice.git` over Git Smart-HTTP (`depth 1`).
-3. For each unindexed SHA-256 hash (capped at `MAX_ASSETS_PER_RUN`):
+3. For each unindexed SHA-256 hash, until `MAX_ASSETS_PER_RUN` assets are imported (a skipped asset does not count):
    - Downloads and verifies exact `bytes`, `SHA-256`, and `glTF` v2 binary magic.
    - Rejects external URIs, Draco/meshopt compression, and `EXT_texture_webp` (returns structured skip reason `webp_requires_png_or_jpeg` because Spawn 7 prefers PNG/JPEG textures and Workers have no native WebP decoder).
    - Automatically promotes `emissiveTexture` → `pbrMetallicRoughness.baseColorTexture` (`baseColorFactor: [1, 1, 1, 1]`) on any material missing a base color texture so glowing screens never render black.
