@@ -49,7 +49,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:e3937c1f7335b1472506840afca2f10bd511ab06b40c5e1f96a6b5b241c2b0f7' as const;
+  'sha256:ea143b708cadbbbc1b04afe093e552fd8c26d9e0b0b59546be9130664e90eacf' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -929,6 +929,7 @@ export class MonidHttpAdapter {
         throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${key}" has no placeholder in the endpoint path.`);
       }
     }
+    const acceptedSegments: [string, string][] = [];
     for (const name of placeholders) {
       // Own keys only: `in` also sees Object.prototype, so a placeholder
       // named {toString} or {constructor} passed with pathParams: {}.
@@ -937,13 +938,18 @@ export class MonidHttpAdapter {
       }
       // Key presence is not a usable value: { id: undefined } has the own
       // key, but JSON serialisation drops it, and ''/null/42/{} cannot fill
-      // a path segment either. Require a non-empty string per placeholder.
+      // a path segment either. Accept an opaque identifier, not another URI.
       const value = pathParams[name];
-      if (typeof value !== 'string' || value.length === 0) {
-        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${name}" must be a non-empty string.`);
+      if (typeof value !== 'string' || value.length === 0 || value === '.' || value === '..' ||
+          /[^A-Za-z0-9._~+@-]/.test(value)) {
+        // Raw identifier syntax. Do not decode, escape or normalize at a later hop.
+        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${name}" must be one opaque path segment.`);
       }
+      acceptedSegments.push([name, value]);
     }
-    return input;
+    // Injectable transports may serialize the request later. Keep the exact
+    // values checked here instead of a caller-owned pathParams object.
+    return placeholders.length ? { ...input, pathParams: Object.fromEntries(acceptedSegments) } : input;
   }
 
   /** Refuse before calling when the supplied M01 route cannot pay for this run. */

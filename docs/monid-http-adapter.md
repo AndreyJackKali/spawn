@@ -90,7 +90,11 @@ USD only. Errors are `{code, message}`. A run object carries `runId` (ULID),
   an absolute path, or a `..` segment throws `MONID_INJECTION_REJECTED`
   before the transport is touched.
 - **Input is validated cross-field.** `pathParams` must supply exactly the
-  placeholders in the endpoint path; `input` may contain only
+  placeholders in the endpoint path. Each value must be an opaque ASCII identifier: letters,
+  digits and `._~+@-` are accepted (for example, `user.name+tag@example.com`);
+  a bare dot segment, whitespace, percent escapes, and other punctuation are rejected
+  locally rather than rewritten. Free text belongs in a route-qualified query or body field.
+  `input` may contain only
   `body`/`queryParams`/`pathParams`; `tag` is 1–128 printable ASCII without
   `#`; `maxCost` is ≥ 0 with at most 6 decimals.
 - **Route precheck (fail closed).** When a qualified route is supplied, the
@@ -175,7 +179,7 @@ unchanged bytes of `agents/backroom-runtime/tests/fixtures/monid-http-fixtures.j
 Prefix the resulting hex digest with `sha256:`. This normalization avoids
 hashing the revision into itself.
 
-The run-response classifier changes this local revision. The observed API
+The run-response classifier and opaque path-parameter validation both affect the local revision. The observed API
 date and OpenAPI version remain the same. Existing records qualified under
 the previous adapter revision require reassessment and re-qualification
 before new proposals can be admitted; updating the constant does not
@@ -338,7 +342,7 @@ this endpoint has happened yet.
 | Retry | 2 attempts, 500 ms base backoff |
 | Cancel | `supported` |
 | Review receipt | `q-rec-exa-search-01`, reviewer `reviewer-01`, kind `fixture` |
-| Adapter revision | `sha256:e3937c1f7335b1472506840afca2f10bd511ab06b40c5e1f96a6b5b241c2b0f7` |
+| Adapter revision | `sha256:ea143b708cadbbbc1b04afe093e552fd8c26d9e0b0b59546be9130664e90eacf` |
 | Schema digest | `sha256:183bba801ceda943cf2ffaf60aec74f1f17601c74ef99d13684d23624507542d` |
 | Metadata digest | `sha256:115189695634ded0a39feef3fde0aa83208ec7f1e168fd04e9a2a3ee76e8285a` |
 | Required body field | `query` |
