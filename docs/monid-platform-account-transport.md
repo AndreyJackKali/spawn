@@ -30,6 +30,9 @@ original journal, billing desk, and room/owner grants remain authoritative.
 The origin is exactly https://api.monid.ai. No arbitrary URLs, alternate
 providers, path/query injection, cookies, ambient browser credentials,
 redirect following, retries, or caller-supplied authorization headers.
+The wire snapshot admits only plain JSON data with own enumerable string keys, no
+accessors, sparse arrays, hidden properties or non-JSON values. Original
+idempotency keys are refused if Fetch would trim their whitespace.
 One lease may send at most one request. A retry or retained query uses a new
 authorized lease through the existing original/reconciliation flow.
 

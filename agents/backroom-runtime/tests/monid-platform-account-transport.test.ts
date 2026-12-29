@@ -188,3 +188,38 @@ test('the actual admission gate and SQLite original use the scoped account trans
     (error: unknown) => error instanceof Error && 'code' in error && error.code === 'MONID_ALREADY_CLAIMED');
   assert.deepEqual(sent, ['https://api.monid.ai/v1/run', `https://api.monid.ai/v1/runs/${RUN}`]);
 });
+
+test('nested accessors and non-JSON data never get read or forwarded; Fetch must not trim original keys', async () => {
+  let getters = 0;
+  const header = Object.defineProperty({ ...req().headers }, 'x-monid-tenant', {
+    enumerable: true, get() { getters++; return TENANT; },
+  });
+  const inner = Object.defineProperty({}, 'value', {
+    enumerable: true, get() { getters++; return 'a'; },
+  });
+  const list = [1];
+  Object.defineProperty(list, '0', { enumerable: true, get() { getters++; return 1; } });
+  const hidden = Object.defineProperty({}, 'parameter', { value: 'x', enumerable: false });
+  const sparse = new Array(2);
+  sparse[1] = 2;
+  const extra = [1];
+  Object.assign(extra, { extra: true });
+  const symbol = { [Symbol('x')]: 2 };
+  const rows = [
+    req({ headers: header }), req({ body: { inner } }), req({ body: { list } }),
+    req({ body: { hidden } }), req({ body: { sparse } }), req({ body: { extra } }),
+    req({ body: { symbol } }), req({ body: { value: undefined } }),
+    req({ body: { value: Infinity } }), req({ body: { value: new Date() } }),
+    req({ headers: { ...req().headers, 'idempotency-key': ' original-01' } }),
+    req({ headers: { ...req().headers, 'idempotency-key': 'original-01 ' } }),
+    req({ path: '/v1/run\n' }),
+  ];
+  for (const outgoing of rows) {
+    const b = bench();
+    await assert.rejects(b.transport(outgoing), code('MONID_REQUEST_CHANGED'));
+    assert.deepEqual([b.reads.length, b.calls.length, getters], [0, 0, 0]);
+  }
+  const b = bench();
+  await b.transport(req({ body: { z: [null, false, 1, { a: 'b' }], a: {} } }));
+  assert.deepEqual(JSON.parse(b.calls[0]!.init.body as string), { a: {}, z: [null, false, 1, { a: 'b' }] });
+});

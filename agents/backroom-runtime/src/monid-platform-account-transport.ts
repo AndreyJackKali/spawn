@@ -58,13 +58,54 @@ function cancel(response: Response): void {
   if (response.body !== null && !response.body.locked) void response.body.cancel().catch(() => {});
 }
 
-function requestBody(request: MonidHttpRequest, purpose: MonidCredentialPurpose, tenantRef: string):
-  { body?: string; headers: Record<string, string> } {
-  const path = PATH[purpose];
-  if (request.method !== path.method || typeof request.path !== 'string' || !path.path.test(request.path) ||
-      !positiveInt(request.timeoutMs, MAX_TIMEOUT_MS) || !plain(request.headers)) fail('MONID_REQUEST_CHANGED');
+/** Take only own enumerable string-key data properties. Do not execute getters
+ * or permit JSON.stringify/canonicalization to reinterpret a hostile object. */
+function dataRecord(raw: unknown, maximum: number): Record<string, unknown> {
+  if (!plain(raw)) fail('MONID_REQUEST_CHANGED');
+  const keys = Reflect.ownKeys(raw);
+  if (keys.length > maximum) fail('MONID_REQUEST_CHANGED');
+  const result: Record<string, unknown> = Object.create(null);
+  for (const key of keys) {
+    if (typeof key !== 'string') fail('MONID_REQUEST_CHANGED');
+    const field = Object.getOwnPropertyDescriptor(raw, key);
+    if (field === undefined || !field.enumerable || !Object.hasOwn(field, 'value')) fail('MONID_REQUEST_CHANGED');
+    result[key] = field.value;
+  }
+  return result;
+}
+
+function snapshotJson(value: unknown, depth = 0, budget = { nodes: 20_000 }): unknown {
+  if (--budget.nodes < 0 || depth > 32) fail('MONID_REQUEST_CHANGED');
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.length <= MAX_REQUEST_BYTES) return value;
+  if (Array.isArray(value)) {
+    const length = Object.getOwnPropertyDescriptor(value, 'length')?.value;
+    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > budget.nodes ||
+        Reflect.ownKeys(value).length !== length + 1) fail('MONID_REQUEST_CHANGED');
+    const result: unknown[] = [];
+    for (let index = 0; index < length; index++) {
+      const item = Object.getOwnPropertyDescriptor(value, String(index));
+      if (item === undefined || !item.enumerable || !Object.hasOwn(item, 'value')) fail('MONID_REQUEST_CHANGED');
+      result.push(snapshotJson(item.value, depth + 1, budget));
+    }
+    return result;
+  }
+  const result = dataRecord(value, budget.nodes);
+  for (const key of Object.keys(result)) result[key] = snapshotJson(result[key], depth + 1, budget);
+  return result;
+}
+
+function requestBody(raw: MonidHttpRequest, purpose: MonidCredentialPurpose, tenantRef: string):
+  { method: 'GET' | 'POST'; path: string; timeoutMs: number; body?: string; headers: Record<string, string> } {
+  const request = dataRecord(raw, 5);
+  if (Object.keys(request).some(key => !['method', 'path', 'headers', 'body', 'timeoutMs'].includes(key))) fail('MONID_REQUEST_CHANGED');
+  const route = PATH[purpose];
+  const { method, path, timeoutMs } = request;
+  if (method !== route.method || typeof path !== 'string' || !route.path.test(path) ||
+      !positiveInt(timeoutMs, MAX_TIMEOUT_MS)) fail('MONID_REQUEST_CHANGED');
   const seen = new Map<string, string>();
-  for (const [key, value] of Object.entries(request.headers)) {
+  for (const [key, value] of Object.entries(dataRecord(request.headers, 3))) {
     const name = key.toLowerCase();
     if (!['content-type', MONID_TENANT_HEADER, 'idempotency-key'].includes(name) ||
         typeof value !== 'string' || seen.has(name)) fail('MONID_REQUEST_CHANGED');
@@ -72,16 +113,16 @@ function requestBody(request: MonidHttpRequest, purpose: MonidCredentialPurpose,
   }
   if (seen.get(MONID_TENANT_HEADER) !== tenantRef || seen.get('content-type') !== 'application/json') fail('MONID_REQUEST_CHANGED');
   const key = seen.get('idempotency-key');
-  if (purpose === 'run' ? key === undefined || !KEY.test(key) : key !== undefined) fail('MONID_REQUEST_CHANGED');
+  // Fetch normalizes whitespace on header values. An admitted original key
+  // must cross unchanged, not become a different key after browser trimming.
+  if (purpose === 'run' ? key === undefined || !KEY.test(key) || key.trim() !== key : key !== undefined) fail('MONID_REQUEST_CHANGED');
   let body: string | undefined;
-  if (path.body) {
+  if (route.body) {
     if (!plain(request.body)) fail('MONID_REQUEST_CHANGED');
-    try {
-      body = canonicalJson(request.body);
-      if (new TextEncoder().encode(body).length > MAX_REQUEST_BYTES) fail('MONID_REQUEST_CHANGED');
-    } catch { fail('MONID_REQUEST_CHANGED'); }
+    body = canonicalJson(snapshotJson(request.body));
+    if (new TextEncoder().encode(body).length > MAX_REQUEST_BYTES) fail('MONID_REQUEST_CHANGED');
   } else if (request.body !== undefined) fail('MONID_REQUEST_CHANGED');
-  return { body, headers: {
+  return { method, path, timeoutMs, body, headers: {
     accept: 'application/json', 'content-type': 'application/json',
     [MONID_TENANT_HEADER]: tenantRef, ...(key === undefined ? {} : { 'idempotency-key': key }),
   } };
@@ -151,14 +192,13 @@ export function createMonidPlatformAccountTransport(options: MonidPlatformTransp
   let called = false;
   return async (request) => {
     if (called) fail('MONID_REQUEST_CHANGED');
-    // Copy the validated wire data before resolving a credential.
-    if (!plain(request)) fail('MONID_REQUEST_CHANGED');
-    const fields = Object.getOwnPropertyDescriptors(request);
-    if (Object.values(fields).some(field => !Object.hasOwn(field, 'value'))) fail('MONID_REQUEST_CHANGED');
-    const snapshot = { ...request };
-    const wire = requestBody(snapshot, purpose, tenantRef);
-    const method = snapshot.method;
-    const url = MONID_API_ORIGIN + snapshot.path;
+    // Copy and validate once before resolving a credential; even a throwing
+    // Proxy trap or malformed descriptor gets only a stable validation error.
+    let wire: ReturnType<typeof requestBody>;
+    try { wire = requestBody(request, purpose, tenantRef); }
+    catch { fail('MONID_REQUEST_CHANGED'); }
+    const method = wire.method;
+    const url = MONID_API_ORIGIN + wire.path;
     called = true;
     const controller = new AbortController();
     const signal = controller.signal;
@@ -167,7 +207,7 @@ export function createMonidPlatformAccountTransport(options: MonidPlatformTransp
       timer = setTimeout(() => {
         controller.abort();
         reject(new MonidAdapterError('MONID_TIMEOUT', 'MONID_TIMEOUT'));
-      }, Math.min(snapshot.timeoutMs, deadline));
+      }, Math.min(wire.timeoutMs, deadline));
     });
     const run = async (): Promise<MonidHttpResponse> => {
       let bearer: string;
