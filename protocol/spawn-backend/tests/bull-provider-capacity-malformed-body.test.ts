@@ -98,7 +98,7 @@ it("keeps healthy counts on the two partial indexes, and keeps the original malf
       return sql.exec<T>(query,...params);
     }};
     assert.equal(activeBullOrders(traced,"seller"),1);
-    assert.ok(plans.some(x=>x.includes("bull_capacity_damaged_body_ids")), plans.join("\n"));
+    assert.ok(plans.some(x=>x.includes("bull_capacity_unattributed_body_v1")), plans.join("\n"));
     assert.ok(plans.some(x=>x.includes("bull_open_order_slots_by_seller")), plans.join("\n"));
     assert.equal(plans.some(x=>/^SCAN bull_funded_orders$/.test(x)),false,plans.join("\n"));
     assert.throws(()=>sql.exec("UPDATE bull_funded_orders SET body='{broken' WHERE order_id='pending'"),/malformed JSON/i);
@@ -112,4 +112,24 @@ it("never reclassifies an unrelated initialization failure as damaged JSON",()=>
     sql.exec("CREATE TABLE bull_funded_orders(order_id TEXT PRIMARY KEY, unrelated TEXT)");
     assert.throws(()=>indexOpenBullOrders(sql),/no such column.*body/i);
   } finally {sql.db.close();}
+});
+
+it("direct and aggregate holds agree for absent or non-addressable sellers, even with claimed terminal evidence",()=>{
+  const bad:unknown[]=[{}, {terms:{}}, {terms:[]}, ...[null,3,false,{},[],"","  ","un routable","x".repeat(129),"x\0y","x/owner"].map(seller_installation=>({terms:{seller_installation}}))];
+  for (const shared of [false,true]) {
+    const sql=fixture(shared);
+    try {
+      sql.exec("DELETE FROM bull_funded_orders WHERE order_id='damaged'");indexOpenBullOrders(sql);
+      bad.forEach((fields,i)=>{
+        const id="bad-"+i;
+        const body=JSON.stringify({...fields as object,status:"released",settlement_check:"confirmed",
+          terminal:{kind:"release",transaction_hash:"0x"+"a".repeat(64)}});
+        sql.exec("INSERT INTO bull_funded_orders VALUES(?,?,?,?,?,?)",id,"base",null,null,null,body);
+        assert.equal(bullOrderCapacityHeld(sql,id),true,id);
+      });
+      // Unknown ownership must not be dropped just because a differently named seller asks.
+      if(shared) for(const seller of ["seller","other"]) assert.throws(()=>activeBullOrders(sql,seller),/BULL_PROVIDER_CAPACITY_UNVERIFIED/);
+      else {assert.equal(activeBullOrders(sql,"seller"),1+bad.length);assert.equal(activeBullOrders(sql,"other"),bad.length);}
+    } finally {sql.db.close();}
+  }
 });

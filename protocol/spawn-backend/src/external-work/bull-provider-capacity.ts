@@ -24,8 +24,17 @@ const closedOrder = "NOT (" + openOrder + ")";
 // This small partial index stores row IDs, not a JSON expression. Its CASE
 // predicate is total even for a pre-index damaged row. It does not replace
 // the original expression index that rejects malformed future writes.
-const damagedIndex = "bull_capacity_damaged_body_ids";
-const damagedBody = "CASE WHEN json_valid(body)=0 THEN 1 WHEN json_type(body)='object' THEN 0 ELSE 1 END=1";
+const damagedIndex = "bull_capacity_unattributed_body_v1";
+// idSchema is one to 128 ASCII identifier characters. An omitted, foreign-
+// shape, or unaddressable seller cannot be assigned to any one installation.
+// JSON1 returns the first duplicate member. If that member is invalid, err on
+// the side of a global hold; healthy duplicate IDs retain the existing
+// all-named-sellers membership behavior below.
+const damagedBody = "CASE WHEN json_valid(body)=0 THEN 1" +
+  " WHEN json_type(body) IS NOT 'object' OR json_type(body,'$.terms') IS NOT 'object'" +
+  " OR json_type(body,'$.terms.seller_installation') IS NOT 'text' THEN 1" +
+  " WHEN length(" + sellerKey + ") NOT BETWEEN 1 AND 128 OR instr(" + sellerKey + ",char(0))>0" +
+  " OR " + sellerKey + " GLOB '*[^A-Za-z0-9_-]*' THEN 1 ELSE 0 END=1";
 const anySellerMember = "EXISTS(SELECT 1 FROM json_tree(body) WHERE path='$.terms'" +
   " AND key='seller_installation' AND value=?)";
 const terminalPageSize = 64;
