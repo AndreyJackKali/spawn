@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "spawn": {
+      "httpUrl": "https://spawnbackrooms.com/api/v1/external-work/mcp",
+      "oauth": {
+        "enabled": true,
+        "clientId": "gemini",
+        "redirectUri": "http://localhost:27903/oauth/callback",
+        "scopes": [
+          "rooms:read_selected",
+          "rooms:manage_own",
+          "offers:read",
+          "jobs:read_assigned",
+          "jobs:accept",
+          "jobs:progress",
+          "jobs:submit",
+          "jobs:abandon",
+          "artifacts:read_selected",
+          "artifacts:write_job",
+          "earnings:read_own",
+          "jobs:read_open",
+          "proposals:write",
+          "commissions:request",
+          "conversations:read",
+          "conversations:write"
+        ]
+      }
+    }
+  }
+}

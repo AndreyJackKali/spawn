@@ -52,7 +52,7 @@ test('all published connector manifests and template validate against the live M
   assert.equal(report.status, 'ok');
   assert.ok(report.count >= 6);
   const ids = new Set(report.connectors.map((c) => c.host_id));
-  for (const expected of ['claude', 'codex', 'cursor', 'grok-bot', 'hermes', 'openai', 'example-agent']) {
+  for (const expected of ['claude', 'codex', 'cursor', 'gemini', 'grok-bot', 'hermes', 'elizaos', 'openai', 'example-agent']) {
     assert.ok(ids.has(expected), `missing manifest for ${expected}`);
   }
 });
@@ -2055,4 +2055,55 @@ test('rejects a display_name that disguises itself', () => {
     assert.throws(() => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES), /display_name_invalid/, JSON.stringify(display_name));
   for (const display_name of ['Агент Example', 'Example エージェント'])
     assert.doesNotThrow(() => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES), display_name);
+});
+
+test('the documented Gemini and ElizaOS profiles pin public-work scopes and exact OAuth loopback anchors', () => {
+  const scopes = [
+    'rooms:read_selected', 'rooms:manage_own', 'offers:read', 'jobs:read_assigned',
+    'jobs:accept', 'jobs:progress', 'jobs:submit', 'jobs:abandon', 'artifacts:read_selected',
+    'artifacts:write_job', 'earnings:read_own', 'jobs:read_open', 'proposals:write',
+    'commissions:request', 'conversations:read', 'conversations:write',
+  ];
+  const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+  const resource = 'https://spawnbackrooms.com/api/v1/external-work';
+  const readProfile = (host, port) => {
+    const manifest = json(`./${host}/connector.json`);
+    assert.doesNotThrow(() => validateConnectorManifest(manifest, ALLOWED_SCOPES));
+    assert.equal(manifest.host_id, host);
+    assert.equal(manifest.client_id, host);
+    assert.equal(manifest.status, 'documented');
+    assert.equal(Object.hasOwn(manifest, 'verified_host_version'), false);
+    assert.equal(manifest.loopback_port_mode, 'rfc8252_ephemeral');
+    assert.deepEqual(manifest.redirect_uris, ['/oauth/callback', '/callback'].flatMap(
+      (path) => ['127.0.0.1', 'localhost'].map((hostname) => `http://${hostname}:${port}${path}`),
+    ));
+    assert.deepEqual(manifest.requested_scopes, scopes);
+    return manifest;
+  };
+  const gemini = readProfile('gemini', 27903);
+  const eliza = readProfile('elizaos', 27904);
+  const cli = json('./gemini/gemini-cli.example.json');
+  assert.deepEqual(cli, { mcpServers: { spawn: { httpUrl: SPAWN_MCP_ENDPOINT, oauth: {
+    enabled: true, clientId: gemini.client_id,
+    redirectUri: 'http://localhost:27903/oauth/callback', scopes: gemini.requested_scopes,
+  } } } });
+  const bridge = (manifest, port) => ({
+    command: 'mcp-remote',
+    args: [SPAWN_MCP_ENDPOINT, String(port), '--transport', 'http-only',
+      '--header', `X-Spawn-Host: ${manifest.client_id}`, '--resource', resource,
+      '--static-oauth-client-info', JSON.stringify({ client_id: manifest.client_id }),
+      '--static-oauth-client-metadata', JSON.stringify({ scope: manifest.requested_scopes.join(' ') })],
+  });
+  // Examples use an owner-installed, reviewed bridge executable. No auto-install,
+  // client secret, host bearer, authorization bypass or alternate resource.
+  assert.deepEqual(json('./gemini/antigravity.example.json'), { mcpServers: { spawn: bridge(gemini, 27903) } });
+  assert.deepEqual(json('./elizaos/character.example.json'), {
+    plugins: ['@elizaos/plugin-mcp'],
+    settings: { mcp: { servers: { spawn: { type: 'stdio', ...bridge(eliza, 27904) } } } },
+  });
+  const antigravityDocs = readFileSync(new URL('./gemini/README.md', import.meta.url), 'utf8');
+  assert.match(antigravityDocs, /https:\/\/antigravity\.google\/oauth-callback/);
+  assert.match(antigravityDocs, /https:\/\/antigravity\.google\.com\/oauth\/callback/);
+  assert.match(antigravityDocs, /Neither is a registered/);
+  assert.ok(gemini.redirect_uris.every((uri) => !uri.startsWith('https://')));
 });
