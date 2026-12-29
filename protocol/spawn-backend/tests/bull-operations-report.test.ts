@@ -26,7 +26,7 @@ function fixture() {
       ? { kind: state === "refunded" ? "refund" : "release", agreement_id:id, transaction_hash:"terminal-"+id } : null;
     const order = { terms, order_digest:hash(terms), status:state, funding_tx, lock, terminal,
       deferred_credit:null, settlement_check:terminal ? "confirmed" : null, ...opts.fields };
-    sql.exec("INSERT INTO bull_funded_orders(order_id,chain,body) VALUES(?,?,?)",id,chain,JSON.stringify(order));
+    sql.exec("INSERT INTO bull_funded_orders(order_id,chain,funding_tx,agreement_id,body) VALUES(?,?,?,?,?)",id,chain,order.funding_tx ?? null, order.lock?.agreement_id ?? null, JSON.stringify(order));
     if (opts.facts) facts.set(id, opts.facts);
   }
   function view(max=1000) { return readBullOperationsSnapshot(sql,tx,journal,order=>facts.get(order.terms.order_id) ?? null,now,max); }
