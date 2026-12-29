@@ -993,18 +993,24 @@ export class BullFundedOrderStore {
       if(order.terms.chain==="base")requireBaseBullCrossRailExclusive(this.sql,"funded-order",{
         fundingTx:order.funding_tx,agreementId:order.lock?.agreement_id??null,
       });
-      this.sql.exec(
-        "UPDATE bull_funded_orders SET funding_tx=?, agreement_id=?, terminal_tx=?, body=? WHERE order_id=?",
-        order.funding_tx,
-        order.lock?.agreement_id ?? null,
-        order.observed_settlement?.receipt.transaction_hash ??
-          order.deferred_credit?.receipt.transaction_hash ??
-          order.terminal?.transaction_hash ??
-          order.settlement_intent?.transaction_hash ??
-          null,
-        JSON.stringify(order),
-        orderId,
-      );
+      try {
+        this.sql.exec(
+          "UPDATE bull_funded_orders SET funding_tx=?, agreement_id=?, terminal_tx=?, body=? WHERE order_id=?",
+          order.funding_tx,
+          order.lock?.agreement_id ?? null,
+          order.observed_settlement?.receipt.transaction_hash ??
+            order.deferred_credit?.receipt.transaction_hash ??
+            order.terminal?.transaction_hash ??
+            order.settlement_intent?.transaction_hash ??
+            null,
+          JSON.stringify(order),
+          orderId,
+        );
+      } catch (error) {
+        const match = error instanceof Error && /(?:^|: )UNIQUE constraint failed: bull_funded_orders\.chain, bull_funded_orders\.(funding_tx|terminal_tx)(?=$|: SQLITE_CONSTRAINT\b)/.exec(error.message);
+        if (match) throw new DomainError(match[1] === "funding_tx" ? "BULL_ORIGINAL_FUNDING_REQUIRED" : "BULL_ORIGINAL_SETTLEMENT_REQUIRED", 409);
+        throw error;
+      }
       return order;
     });
   }
