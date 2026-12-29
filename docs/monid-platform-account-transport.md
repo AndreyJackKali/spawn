@@ -33,7 +33,8 @@ redirect following, retries, or caller-supplied authorization headers.
 The wire snapshot admits only plain JSON data with own enumerable string keys, no
 accessors, sparse arrays, hidden properties or non-JSON values. Original
 idempotency keys are refused if Fetch would trim their whitespace.
-One lease may send at most one request. A retry or retained query uses a new
+One lease allows one attempted invocation, reserved before inspecting request
+data, including an invalid or reentrant invocation. A retry or retained query uses a new
 authorized lease through the existing original/reconciliation flow.
 
 The request is capped at 128 KiB. JSON responses are bounded at 1 MiB of

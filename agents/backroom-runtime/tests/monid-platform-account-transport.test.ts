@@ -223,3 +223,25 @@ test('nested accessors and non-JSON data never get read or forwarded; Fetch must
   await b.transport(req({ body: { z: [null, false, 1, { a: 'b' }], a: {} } }));
   assert.deepEqual(JSON.parse(b.calls[0]!.init.body as string), { a: {}, z: [null, false, 1, { a: 'b' }] });
 });
+
+test('the lease is consumed before inspecting reentrant or invalid caller data', async () => {
+  const b = bench();
+  let nested: Promise<unknown> | undefined;
+  const reentrant = new Proxy(req(), {
+    ownKeys(target) {
+      nested = b.transport(req());
+      void nested.catch(() => {});
+      return Reflect.ownKeys(target);
+    },
+  });
+  await b.transport(reentrant);
+  assert.ok(nested);
+  await assert.rejects(nested, code('MONID_REQUEST_CHANGED'));
+  assert.deepEqual([b.reads.length, b.calls.length], [1, 1]);
+
+  const invalid = bench();
+  const throwing = new Proxy(req(), { ownKeys() { throw Error(SECRET); } });
+  await assert.rejects(invalid.transport(throwing), code('MONID_REQUEST_CHANGED'));
+  await assert.rejects(invalid.transport(req()), code('MONID_REQUEST_CHANGED'));
+  assert.deepEqual([invalid.reads.length, invalid.calls.length], [0, 0]);
+});

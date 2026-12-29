@@ -122,7 +122,7 @@ function requestBody(raw: MonidHttpRequest, purpose: MonidCredentialPurpose, ten
     body = canonicalJson(snapshotJson(request.body));
     if (new TextEncoder().encode(body).length > MAX_REQUEST_BYTES) fail('MONID_REQUEST_CHANGED');
   } else if (request.body !== undefined) fail('MONID_REQUEST_CHANGED');
-  return { method, path, timeoutMs, body, headers: {
+  return { method: route.method, path, timeoutMs, body, headers: {
     accept: 'application/json', 'content-type': 'application/json',
     [MONID_TENANT_HEADER]: tenantRef, ...(key === undefined ? {} : { 'idempotency-key': key }),
   } };
@@ -192,6 +192,9 @@ export function createMonidPlatformAccountTransport(options: MonidPlatformTransp
   let called = false;
   return async (request) => {
     if (called) fail('MONID_REQUEST_CHANGED');
+    // Reserve before inspecting caller data: even a Proxy trap must not
+    // re-enter this one-shot transport to start a second invocation.
+    called = true;
     // Copy and validate once before resolving a credential; even a throwing
     // Proxy trap or malformed descriptor gets only a stable validation error.
     let wire: ReturnType<typeof requestBody>;
@@ -199,7 +202,6 @@ export function createMonidPlatformAccountTransport(options: MonidPlatformTransp
     catch { fail('MONID_REQUEST_CHANGED'); }
     const method = wire.method;
     const url = MONID_API_ORIGIN + wire.path;
-    called = true;
     const controller = new AbortController();
     const signal = controller.signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
