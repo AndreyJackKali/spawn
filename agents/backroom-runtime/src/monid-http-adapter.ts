@@ -49,7 +49,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:6e15ff412f4577dccd54e3d7eb89107a9b6353b6f27278bc1bd6d08c70d42293' as const;
+  'sha256:e3937c1f7335b1472506840afca2f10bd511ab06b40c5e1f96a6b5b241c2b0f7' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -1169,12 +1169,18 @@ export class MonidHttpAdapter {
     json: unknown, httpStatus: number, source: string, expectedRunId?: string,
     start?: { provider: string; endpoint: string; headers: Record<string, string> },
   ): MonidRunResult {
-    // A synchronous POST can return the provider's status (including 429
-    // and 500) with a retained run. Only the start endpoint has this
+    // A synchronous POST can return the provider's status (including 302,
+    // 429 and 500) with a retained run. Only the start endpoint has this
     // documented contract. A partial or contradictory run envelope must
     // stay unknown: a typed gateway refusal would let admission release
     // the original hold and allow a second attempt.
-    const startErrorRun = start !== undefined && httpStatus >= 400 && httpStatus <= 599 &&
+    // A forwarded upstream 3xx may still carry the executed run. A
+    // redirect location, however, is never a qualified reply and is not
+    // followed or interpreted as a run by this adapter.
+    if (start !== undefined && httpStatus >= 300 && httpStatus < 400 && Object.hasOwn(start.headers, 'location')) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid start returned a redirect location.');
+    }
+    const startErrorRun = start !== undefined && httpStatus >= 300 && httpStatus <= 599 &&
       isPlainObject(json) && (Object.hasOwn(json, 'runId') || Object.hasOwn(json, 'status') || Object.hasOwn(json, 'providerResponse'));
     if (startErrorRun) {
       const providerStatus = isPlainObject(json['providerResponse']) ? json['providerResponse']['httpStatus'] : undefined;

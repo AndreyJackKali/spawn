@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MonidAdmissionError } from '../src/monid-admission.ts';
-import { MONID_ADAPTER_REVISION, MonidAdapterError, MonidHttpAdapter } from '../src/monid-http-adapter.ts';
+import { MONID_ADAPTER_REVISION, MonidAdapterError, MonidHttpAdapter, type MonidHttpResponse } from '../src/monid-http-adapter.ts';
 import { MonidSettlementDesk } from '../src/monid-settlement.ts';
 import { RUN, world } from './fixtures/monid-room-world.ts';
 
@@ -16,7 +16,7 @@ const reply = (status: number, body: unknown) => ({ status, headers: { 'retry-af
 const adapter = (status: number, body: unknown) => new MonidHttpAdapter(async () => reply(status, body));
 
 test('forwarded synchronous upstream errors retain the completed run, not a gateway refusal', async () => {
-  for (const status of [400, 401, 403, 404, 408, 409, 410, 422, 429, 500, 503]) {
+  for (const status of [301, 302, 307, 400, 401, 403, 404, 408, 409, 410, 422, 429, 500, 503]) {
     const result = await adapter(status, completedError(status)).run(request);
     assert.equal(result.kind, 'completed', String(status));
     if (result.kind !== 'completed') assert.fail('not completed');
@@ -74,7 +74,7 @@ test('an actual gateway 429 and an estimate rejection free an unexecuted reserva
 });
 
 test('completed error starts one durable original; restart reads and settles the same run once', async () => {
-  for (const [http, upstream] of [[429, 429], [500, 500], [502, 402]] as const) {
+  for (const [http, upstream] of [[302, 302], [429, 429], [500, 500], [502, 402]] as const) {
     const w = await world();
     w.authority.budget.maxAttempts = 2;
     w.profile.stageRequirements[0].budgetPolicy.maxCostMinor = '40000';
@@ -84,7 +84,7 @@ test('completed error starts one durable original; restart reads and settles the
     assert.deepEqual([w.originals.get(originalId).state, w.originals.get(originalId).providerRunId, w.ledger.balance('room-01').heldMinor],
       ['acknowledged', RUN_ID, '20000']);
     w.restart();
-    w.response = () => reply(200, completedError(upstream));
+    w.response = () => reply(200, upstream === 302 ? { ...completedError(upstream), providerResponse: { httpStatus: upstream } } : completedError(upstream));
     await assert.rejects(w.gate.run(w.principal, await w.gate.admit(w.principal, { ...RUN, attempt: 1 })),
       (error: unknown) => error instanceof MonidAdmissionError && error.code === 'MONID_ATTEMPT_UNRESOLVED');
     const at = w.runs.nextWakeMs();
@@ -128,5 +128,23 @@ test('an unrecognized gateway body never proves a start did nothing', async () =
       (error: unknown) => error instanceof MonidAdmissionError && error.code === 'MONID_MALFORMED_RESPONSE' && error.effect === 'unknown');
     const [original] = w.originals.all();
     assert.deepEqual([original!.state, original!.providerRunId, w.ledger.balance('room-01').heldMinor], ['unknown', null, '10000']);
+  }
+});
+
+test('a real redirect or malformed 302 never acknowledges a run or releases its original', async () => {
+  const responses: MonidHttpResponse[] = [
+    reply(302, { message: 'redirect' }),
+    { ...reply(302, completedError(302)), headers: { location: 'https://example.invalid' } },
+    reply(302, { ...completedError(500) }),
+    reply(302, { ...completedError(302), runId: 'bad' }),
+  ];
+  for (const response of responses) {
+    const w = await world();
+    w.response = () => response;
+    await assert.rejects(w.gate.run(w.principal, await w.gate.admit(w.principal, RUN)),
+      (error: unknown) => error instanceof MonidAdmissionError && error.effect === 'unknown');
+    const [original] = w.originals.all();
+    assert.deepEqual([original!.state, original!.providerRunId, w.ledger.balance('room-01').heldMinor], ['unknown', null, '10000']);
+    assert.equal(w.sent.length, 1);
   }
 });
