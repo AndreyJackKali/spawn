@@ -127,10 +127,12 @@ export function roomToolView(facts: RoomToolViewFacts): RoomToolView {
       { progress: [{ about: 'tool', label: 'Tool', value: 'Not started', tone: 'busy' }, { about: 'review', label: 'Your review', value: 'Nothing to review yet', tone: 'quiet' }, { about: 'payment', label: 'Payment', value: 'Nothing charged', tone: 'quiet' }], permission });
   }
   if (queue?.state === 'stuck' || queue?.state === 'lost') return unknown('It may have started. Nobody has heard back.');
-  if (options === null) return make('unavailable', 'Tools are not available here', 'The room could not list its tools. Try again.', [act('check-again', 'Try again')], { announce: 'assertive' });
   if (queue !== null && (queue.state === 'refused' || queue.state === 'expired') && facts.proposal === null) {
-    return make('blocked', 'It did not start', `${REFUSED[queue.code ?? ''] ?? 'The room refused it.'} Nothing was charged.`, [act('choose-another', 'See other ways'), act('ask-owner', 'Ask the owner', viewer.mayGrant ? 'You are the owner.' : null)], { announce: 'assertive' });
+    const actions = options === null ? [act('check-again', 'Try again')]
+      : [act('choose-another', 'See other ways'), act('ask-owner', 'Ask the owner', viewer.mayGrant ? 'You are the owner.' : null)];
+    return make('blocked', 'It did not start', `${REFUSED[queue.code ?? ''] ?? 'The room refused it.'} Nothing was charged.`, actions, { announce: 'assertive' });
   }
+  if (options === null) return make('unavailable', 'Tools are not available here', 'The room could not list its tools. Try again.', [act('check-again', 'Try again')], { announce: 'assertive' });
   if (options.outcome === 'clarify') return make('needs-answer', 'This stage needs an answer first', options.questions.join(' '), [act('answer-questions', 'Answer', start)]);
   if (chosen !== null && tool !== null && chosen.usable && facts.proposal?.optionId === chosen.option_id) {
     return make('proposed', `${facts.proposal.by} suggests ${tool.name}`, 'Nothing has started and nothing is charged.', [act('run', `Run ${tool.name}`, start), act('choose-another', 'See other ways')], { permission });
