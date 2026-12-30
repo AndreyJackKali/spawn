@@ -5,8 +5,8 @@
 //
 //   node lattice/prepare.mjs <proposal-dir> [--dry-run]
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { lstat, open, writeFile } from "node:fs/promises";
+import { constants, realpathSync } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -20,26 +20,66 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const SAFE_REL_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 
 function round3(n) {
+  if (n === 0) return 0.001;
   const rounded = Math.round(n * 1000) / 1000;
   // Keep thin dimensions positive so the prepared size_m passes validation.
   return n > 0 && rounded === 0 ? n : rounded;
 }
 
+const NOFOLLOW_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+const NOFOLLOW_WRITE_FLAGS = constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+
 async function readRegularFile(path, maxBytes) {
-  const info = await lstat(path);
-  if (info.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
-  if (!info.isFile()) throw new Error(`not a regular file: ${path}`);
-  if (info.size > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
-  const fh = await open(path, "r");
+  const preInfo = await lstat(path);
+  if (preInfo.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
+  if (!preInfo.isFile()) throw new Error(`not a regular file: ${path}`);
+  if (preInfo.size > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
+  let fh;
   try {
-    const buf = Buffer.allocUnsafe(info.size);
+    fh = await open(path, NOFOLLOW_READ_FLAGS);
+  } catch (err) {
+    if (err?.code === "ELOOP") throw new Error(`symbolic link not allowed: ${path}`);
+    throw err;
+  }
+  try {
+    const info = await fh.stat();
+    if (!info.isFile()) throw new Error(`not a regular file: ${path}`);
+    if (info.size > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
+    const buf = Buffer.allocUnsafe(info.size + 1);
     let offset = 0;
-    while (offset < info.size) {
-      const { bytesRead } = await fh.read(buf, offset, info.size - offset, offset);
+    while (offset <= info.size) {
+      const { bytesRead } = await fh.read(buf, offset, buf.length - offset, offset);
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
+    if (offset > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
+    if (offset > info.size) throw new Error(`file changed size while reading: ${path}`);
     return buf.subarray(0, offset);
+  } finally {
+    await fh.close();
+  }
+}
+
+async function writeRegularFile(path, text) {
+  const preInfo = await lstat(path);
+  if (preInfo.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
+  if (!preInfo.isFile()) throw new Error(`not a regular file: ${path}`);
+  let fh;
+  try {
+    fh = await open(path, NOFOLLOW_WRITE_FLAGS);
+  } catch (err) {
+    if (err?.code === "ELOOP") throw new Error(`symbolic link not allowed: ${path}`);
+    throw err;
+  }
+  try {
+    const info = await fh.stat();
+    if (!info.isFile()) throw new Error(`not a regular file: ${path}`);
+    const bytes = Buffer.from(text, "utf8");
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesWritten } = await fh.write(bytes, offset, bytes.length - offset, offset);
+      offset += bytesWritten;
+    }
   } finally {
     await fh.close();
   }
@@ -68,7 +108,7 @@ export async function prepareProposalDir(dirPath, { dryRun = false } = {}) {
   const updates = [];
   for (let i = 0; i < proposal.assets.length; i++) {
     const asset = proposal.assets[i];
-    if (!asset || typeof asset !== "object") {
+    if (!asset || typeof asset !== "object" || Array.isArray(asset)) {
       throw new Error(`assets[${i}] must be an object`);
     }
     if (typeof asset.file !== "string" || !SAFE_REL_FILE.test(asset.file) || !asset.file.endsWith(".glb")) {
@@ -76,6 +116,9 @@ export async function prepareProposalDir(dirPath, { dryRun = false } = {}) {
     }
     const glbBuf = await readRegularFile(join(dirPath, asset.file), MAX_GLB_BYTES);
     const info = inspectGlb(glbBuf);
+    if (info.tris <= 0) {
+      throw new Error(`assets[${i}] (${asset.file}) has no triangles`);
+    }
     const sha256 = createHash("sha256").update(glbBuf).digest("hex");
     const sizeM = info.size_m.map(round3);
 
@@ -95,16 +138,16 @@ export async function prepareProposalDir(dirPath, { dryRun = false } = {}) {
   }
 
   if (!dryRun) {
-    await writeFile(proposalPath, JSON.stringify(proposal, null, 2) + "\n", "utf8");
+    await writeRegularFile(proposalPath, JSON.stringify(proposal, null, 2) + "\n");
   }
 
   return { proposal, updates, dryRun };
 }
 
-async function main(argv) {
+export async function main(argv) {
   const dryRun = argv.includes("--dry-run");
   const args = argv.filter((a) => a !== "--dry-run");
-  if (args.length !== 1) {
+  if (args.length !== 1 || args[0].startsWith("-")) {
     console.error("Usage: node lattice/prepare.mjs <proposal-dir> [--dry-run]");
     process.exitCode = 1;
     return;

@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { validateProposalDir } from "./check.mjs";
 import { prepareProposalDir } from "./prepare.mjs";
+
+const execFileAsync = promisify(execFile);
+const PREPARE_CLI = fileURLToPath(new URL("./prepare.mjs", import.meta.url));
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -146,5 +152,36 @@ test("prepareProposalDir fills GLB metadata and passes validation", async (t) =>
     const thin = JSON.parse(await readFile(proposalPath, "utf8"));
     assert.deepEqual(thin.assets[0].size_m, expected);
     assert.deepEqual(await validateProposalDir(dir), []);
+  });
+
+  await t.test("clamps zero-thickness planar meshes to 0.001 m so prepared size_m validates", async () => {
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0, 0.55], 4));
+    await prepareProposalDir(dir);
+    const planar = JSON.parse(await readFile(proposalPath, "utf8"));
+    assert.deepEqual(planar.assets[0].size_m, [1.8, 0.001, 0.55]);
+    assert.deepEqual(await validateProposalDir(dir), []);
+  });
+
+  await t.test("refuses 0-triangle GLBs, array asset entries, symlinks, and unknown CLI flags", async () => {
+    const beforeZeroTris = await readFile(proposalPath, "utf8");
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 0));
+    await assert.rejects(prepareProposalDir(dir), /has no triangles/);
+    assert.equal(await readFile(proposalPath, "utf8"), beforeZeroTris);
+
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+    await writeFile(proposalPath, JSON.stringify({ ...rawProposal, assets: [[]] }, null, 2) + "\n", "utf8");
+    await assert.rejects(prepareProposalDir(dir), /assets\[0\] must be an object/);
+
+    const outside = join(root, "outside-proposal.json");
+    await writeFile(outside, originalText, "utf8");
+    await rm(proposalPath);
+    await symlink(outside, proposalPath);
+    await assert.rejects(prepareProposalDir(dir), /symbolic link not allowed/);
+
+    await assert.rejects(execFileAsync(process.execPath, [PREPARE_CLI, "--unknown-flag"]), (err) => {
+      assert.equal(err.code, 1);
+      assert.match(err.stderr, /Usage: node lattice\/prepare\.mjs <proposal-dir> \[--dry-run\]/);
+      return true;
+    });
   });
 });
