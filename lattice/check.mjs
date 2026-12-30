@@ -142,17 +142,24 @@ export function inspectGlb(buffer) {
   let offset = 12;
   let gltf = null;
   let bin = new Uint8Array(0);
-  while (offset < buffer.byteLength) {
+  // GLB 2.0: the JSON chunk comes first, at most one BIN chunk follows it directly, and every chunk is 4-byte
+  // aligned. A second or misplaced BIN chunk would otherwise silently replace the geometry that gets measured.
+  for (let index = 0; offset < buffer.byteLength; index++) {
     if (offset + 8 > buffer.byteLength) throw new Error("truncated GLB chunk header");
     const chunkLength = buffer.readUInt32LE(offset);
     const chunkType = buffer.readUInt32LE(offset + 4);
     offset += 8;
     if (offset + chunkLength > buffer.byteLength) throw new Error("truncated GLB chunk body");
+    if (chunkLength % 4 !== 0) throw new Error(`GLB chunk ${index} length ${chunkLength} is not 4-byte aligned`);
+    if (index === 0 && chunkType !== 0x4e4f534a) throw new Error("GLB first chunk must be the JSON chunk");
     if (chunkType === 0x4e4f534a) {
       if (gltf !== null) throw new Error("duplicate JSON chunk in GLB");
       const text = utf8.decode(buffer.subarray(offset, offset + chunkLength));
       gltf = parseStrictJson(text);
-    } else if (chunkType === 0x004e4942) bin = buffer.subarray(offset, offset + chunkLength);
+    } else if (chunkType === 0x004e4942) {
+      if (index !== 1) throw new Error("GLB BIN chunk must directly follow the JSON chunk, at most once");
+      bin = buffer.subarray(offset, offset + chunkLength);
+    }
     offset += chunkLength;
   }
   if (!gltf || typeof gltf !== "object") throw new Error("GLB is missing JSON chunk");
