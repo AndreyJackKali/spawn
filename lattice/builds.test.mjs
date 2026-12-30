@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { blockedText, buildDigest, buildErrors, buildFromInterior, gameEntry } from "../protocol/spawn-backend/src/lattice-build.mjs";
+import { approvedListErrors, blockedText, buildDigest, buildErrors, buildFromInterior, gameEntry } from "../protocol/spawn-backend/src/lattice-build.mjs";
 import { addBuild, approveBuild, checkBuilds, floorPlan, glbErrors, prepareBuild } from "./builds.mjs";
 
 const local = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -143,4 +143,25 @@ test("draws a floor plan with every piece and light", () => {
   assert.equal(svg.match(/<g /g).length, 32);
   assert.equal(svg.match(/<circle /g).length, 12);
   assert.equal(createHash("sha256").update(svg).digest("hex"), createHash("sha256").update(floorPlan(room())).digest("hex"));
+});
+
+test("approvedListErrors rejects non-string fields, impossible calendar dates, and extra top-level fields", () => {
+  const valid = {
+    schema_version: "spawn.lattice.approved-builds.v1",
+    builds: [{ id: "nightshift-22", rev: 2, digest: "a".repeat(64), approved_by: "keeper", approved_on: "2026-12-23" }],
+  };
+  assert.deepEqual(approvedListErrors(valid), []);
+  for (const patch of [
+    { id: null },
+    { id: 123 },
+    { approved_by: null },
+    { approved_by: true },
+    { approved_on: "2026-02-30" },
+    { approved_on: "2025-02-29" },
+    { approved_on: "2026-13-01" },
+  ]) {
+    const doc = { ...valid, builds: [{ ...valid.builds[0], ...patch }] };
+    assert.ok(approvedListErrors(doc).length > 0, `accepted ${JSON.stringify(patch)}`);
+  }
+  assert.ok(approvedListErrors({ ...valid, extra: true }).length > 0);
 });
