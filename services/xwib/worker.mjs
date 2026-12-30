@@ -34,12 +34,62 @@ export class GuestVisit {
 
 // A home connection usually owns a whole IPv6 /64, so count it as one visitor.
 export function network(address) {
-  if (!address?.includes(":")) return address || "unknown";
-  const [head, tail] = address.toLowerCase().split("::");
+  if (typeof address !== "string") return "unknown";
+  let cleaned = address.trim().toLowerCase();
+  if (!cleaned) return "unknown";
+  if (cleaned.startsWith("[")) {
+    const close = cleaned.indexOf("]");
+    if (close < 0) return "unknown";
+    cleaned = cleaned.slice(1, close);
+  }
+  const zone = cleaned.indexOf("%");
+  if (zone >= 0) cleaned = cleaned.slice(0, zone);
+  if (!cleaned) return "unknown";
+  if (!cleaned.includes(":")) return cleaned;
+
+  // Expand a trailing dotted IPv4 quad (e.g. ::ffff:198.51.100.7) into two 16-bit hextets
+  // so IPv4-mapped clients do not all collapse into the 0:0:0:0 rate-limit bucket.
+  const lastColon = cleaned.lastIndexOf(":");
+  if (cleaned.includes(".", lastColon + 1)) {
+    const octets = cleaned.slice(lastColon + 1).split(".");
+    if (
+      octets.length !== 4 ||
+      !octets.every((o) => /^(?:0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)
+    ) {
+      return "unknown";
+    }
+    const nums = octets.map(Number);
+    const hi = ((nums[0] << 8) | nums[1]).toString(16);
+    const lo = ((nums[2] << 8) | nums[3]).toString(16);
+    cleaned = cleaned.slice(0, lastColon + 1) + hi + ":" + lo;
+  }
+
+  const parts = cleaned.split("::");
+  if (parts.length > 2) return "unknown";
+  const [head, tail] = parts;
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
-  const gap = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
-  return [...left, ...Array(gap).fill("0"), ...right].slice(0, 4).join(":");
+  let full;
+  if (parts.length === 1) {
+    if (left.length !== 8) return "unknown";
+    full = left;
+  } else {
+    if (left.length + right.length >= 8) return "unknown";
+    full = [...left, ...Array(8 - left.length - right.length).fill("0"), ...right];
+  }
+  if (!full.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return "unknown";
+  const vals = full.map((g) => parseInt(g, 16));
+  if (
+    vals[0] === 0 &&
+    vals[1] === 0 &&
+    vals[2] === 0 &&
+    vals[3] === 0 &&
+    vals[4] === 0 &&
+    vals[5] === 0xffff
+  ) {
+    return `${vals[6] >> 8}.${vals[6] & 0xff}.${vals[7] >> 8}.${vals[7] & 0xff}`;
+  }
+  return vals.slice(0, 4).map((v) => v.toString(16)).join(":");
 }
 
 // Limits are approximate and per Cloudflare location. A limiter outage must
