@@ -72,6 +72,30 @@ test("rejects stage inputs naming no earlier stage in the same manifest", () => 
   }
 });
 
+test("service verification must list every native stage in workflow order", () => {
+  for (const [label, change, stageless = false] of [
+    ["missing", (ids) => ids.slice(1)],
+    ["unknown", (ids) => ["missing-stage", ...ids.slice(1)]],
+    ["duplicate", (ids) => [ids[1], ...ids.slice(1)]],
+    ["reordered", (ids) => ids.reverse()],
+    ["not an array", (ids) => ids.join(",")],
+    ["extra stage in a room without stages", () => ["extra"], true],
+  ]) {
+    const source = nativeFixture();
+    const manifest = source.manifests.find((m) =>
+      stageless ? m.native_stages.length === 0 : m.native_stages.length >= 2);
+    const service = manifest.services[0];
+    service.verification_predicate.required_stage_ids = change(manifest.native_stages.map((s) => s.id));
+    // Keep all digest bindings valid so the stage list alone decides the result.
+    for (const skill of manifest.skills) {
+      if (skill.service_id === service.service_id) skill.dependency_digests[0] = catalogueDigest(service);
+    }
+    const { manifest_sha256, ...payload } = manifest;
+    manifest.manifest_sha256 = catalogueDigest(payload);
+    assert.throws(() => projectBackroomCatalogue(source), /required_stage_ids/, label);
+  }
+});
+
 test("rejects a manifest listing one service, skill, stage or capability twice", () => {
   // Each duplicate is repinned with a recomputed manifest digest, so only
   // the repeated identity can refuse it: services, skills and stages are
