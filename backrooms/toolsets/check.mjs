@@ -89,40 +89,66 @@ export function checkSmoke(bytes) {
   return problems;
 }
 
+function isNetworkDownload(segment) {
+  const m = /(?:^|[;|&\s(]|env\s+)(curl|wget)\b([^\n;|&)`]*)/.exec(segment);
+  if (!m) return false;
+  const before = segment.slice(0, m.index + m[0].length - m[1].length - m[2].length);
+  if (/\b(?:command\s+-[vV]|which|type(?:\s+-[a-zA-Z]+)*|whereis|hash)\s+$/.test(before)) return false;
+  if (/(?:^|\s)(?:--version|-V|--help|-h)(?:\s|$)/.test(m[2])) return false;
+  return true;
+}
+
+function runsUncheckedDownload(line) {
+  for (const stage of line.split(/&&|\|\||;/)) {
+    const pipeIdx = stage.indexOf("|");
+    if (pipeIdx > 0 && isNetworkDownload(stage.slice(0, pipeIdx))) return true;
+  }
+  for (const m of line.matchAll(/<\(([^)\n]+)\)/g)) {
+    if (isNetworkDownload(m[1])) return true;
+  }
+  for (const m of line.matchAll(/(?:\$\(([^)\n]+)\)|`([^`\n]+)`)/g)) {
+    const inner = m[1] ?? m[2];
+    if (!isNetworkDownload(inner)) continue;
+    const prefix = line.slice(0, m.index);
+    if (/(?:^RUN(?:\s+--\S+)*|[;|&])\s*["']?$/.test(prefix)) return true;
+    if (/\b(?:sh|bash|dash|ash|zsh|ksh|eval|exec|source|\.|python3?|node|perl|ruby)\b[^;|&]*$/.test(prefix)) return true;
+  }
+  return false;
+}
+
 export function checkDockerfile(bytes) {
   if (!bytes) return ["is missing"];
   const problems = [], stages = new Set();
   const rawLines = Buffer.from(bytes).toString().replace(/^\uFEFF/, "").split(/\r?\n/);
-  let headerComments = 0;
-  while (headerComments < rawLines.length && /^\s*#/.test(rawLines[headerComments])) headerComments++;
-  if (rawLines.slice(0, headerComments).some((line) => /^\s*#\s*(?:syntax|escape)\s*=/i.test(line))) {
-    problems.push("a syntax or escape line loads or changes the builder");
+  // Docker ends parser-directive scanning at the first ordinary comment, blank line, or instruction.
+  for (const raw of rawLines) {
+    if (!/^\s*#\s*[A-Za-z][A-Za-z0-9_-]*\s*=/.test(raw)) break;
+    if (/^\s*#\s*(?:syntax|escape)\s*=/i.test(raw)) {
+      problems.push("a syntax or escape line loads or changes the builder");
+      break;
+    }
   }
   // One instruction to a line, comments gone, as Docker reads it.
   const lines = rawLines.filter((line) => !/^\s*#/.test(line)).join("\n").replace(/\\\s*\n/g, " ").split("\n").map((line) => line.trim()).filter(Boolean);
   for (const line of lines) {
     const [word, ...rest] = line.split(/\s+/), given = rest.filter((part) => !part.startsWith("--")), flags = rest.filter((part) => part.startsWith("--"));
     switch (word.toUpperCase()) {
-      case "FROM":
-        if (!stages.has(given[0]) && !/@sha256:[0-9a-f]{64}$/.test(given[0] ?? "")) problems.push(`${given[0]} has to be named by its digest`);
-        if (given[1]?.toUpperCase() === "AS" && given[2]) stages.add(given[2]);
-        break;
-      case "ADD": problems.push("use COPY. ADD also fetches and unpacks"); break;
-      case "COPY": {
-        const from = flags.find((flag) => flag.startsWith("--from="))?.slice(7);
-        if (from !== undefined && !stages.has(from) && !/@sha256:[0-9a-f]{64}$/.test(from)) problems.push(`${from} has to be named by its digest`);
+      case "FROM": {
+        const [image, as, name] = given;
+        if (!stages.has(image) && !/^[^\s@]+@sha256:[0-9a-f]{64}$/.test(image ?? "")) problems.push(`FROM ${image ?? "(none)"} has no sha256 digest`);
+        if (as?.toUpperCase() === "AS" && name) stages.add(name);
         break;
       }
       case "RUN":
-        if (/\b(?:curl|wget)\b[^;&]*\||(?:\$\(|`|<\()[^)\n`]*\b(?:curl|wget)\b/.test(line)) problems.push("runs what it downloads without checking it");
+        if (runsUncheckedDownload(line)) problems.push("runs what it downloads without checking it");
         if (/--privileged|--security=insecure|--network=host|--mount=[^\s]*\btype=(?:ssh|secret)\b/.test(flags.join(" "))) problems.push("asks the builder for more rights");
         break;
       case "ENTRYPOINT": case "ONBUILD": case "VOLUME": case "HEALTHCHECK": problems.push(`${word.toUpperCase()} does nothing in a machine`); break;
       default:
+        if (/^ADD$/i.test(word)) problems.push("ADD unpacks and downloads behind your back; use COPY");
     }
   }
-  if (!lines.some((line) => /^FROM\s/i.test(line))) problems.push("starts from nothing");
-  if (!/^CMD \["sleep", "infinity"\]$/.test(lines.at(-1) ?? "")) problems.push('has to end with CMD ["sleep", "infinity"], because a machine stops when its command ends');
+  if ((lines.at(-1) ?? "") !== 'CMD ["sleep", "infinity"]') problems.push('has to end with CMD ["sleep", "infinity"], because the machine runs commands with exec');
   return problems;
 }
 

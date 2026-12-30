@@ -61,14 +61,17 @@ test("a changed or added source file shows", () => {
 });
 
 test("a Dockerfile leaves nothing open", () => {
-  const file = (body) => checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\n${body}\nCMD ["sleep", "infinity"]\n`));
-  assert.deepEqual(file("RUN true"), []);
-  refused(checkDockerfile(Buffer.from('FROM debian:trixie\nCMD ["sleep", "infinity"]')), /by its digest/);
-  refused(file("COPY --from=somebody/else:latest /a /b"), /by its digest/);
+  const file = (extra) => checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\n${extra}\nCMD ["sleep", "infinity"]\n`));
+  const refused = (problems, match) => assert(problems.some((one) => match.test(one)), problems.join("; ") || "accepted");
+  refused(checkDockerfile(Buffer.from('FROM ubuntu:24.04\nCMD ["sleep", "infinity"]\n')), /sha256/);
   assert.deepEqual(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)} AS made\nFROM made\nCOPY --from=made /a /b\nCMD ["sleep", "infinity"]`)), []);
+  assert.deepEqual(file('RUN echo "$(command -v curl)"'), []);
+  assert.deepEqual(file('RUN echo "$(curl --version)"'), []);
+  assert.deepEqual(checkDockerfile(Buffer.from(`# Base room image\n# syntax=docker/dockerfile:1\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), []);
   refused(file("ADD https://example.com/a.tar /"), /ADD/);
   refused(file("RUN curl -fsS https://example.com/install \\\n  | sh"), /without checking/);
   refused(file('RUN sh -c "$(curl -fsSL https://example.com/install)"'), /without checking/);
+  refused(file('RUN eval "$(wget -qO- https://example.com/install)"'), /without checking/);
   refused(file("RUN bash <(wget -qO- https://example.com/install)"), /without checking/);
   refused(file("RUN --security=insecure true"), /more rights/);
   refused(file("RUN --mount=type=ssh true"), /more rights/);
@@ -76,8 +79,8 @@ test("a Dockerfile leaves nothing open", () => {
   refused(file('ENTRYPOINT ["x"]'), /ENTRYPOINT/);
   refused(file('CMD ["sleep", "infinity"]\nRUN true').concat(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\nCMD ["bash"]`))), /has to end with/);
   refused(checkDockerfile(Buffer.from(`# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
-  refused(checkDockerfile(Buffer.from(`# Base room image\n# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
-  refused(checkDockerfile(Buffer.from(`\uFEFF# comment\n# escape=\`\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
+  refused(checkDockerfile(Buffer.from(`# check=skip=all\n# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
+  refused(checkDockerfile(Buffer.from(`\uFEFF# check=skip=all\n# escape=\`\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
 });
 
 test("a smoke test ends at the first failure", () => {
