@@ -211,6 +211,21 @@ test('public source references require an immutable commit path', () => {
   rejects(data, /source_refs\[0\]\.url: invalid format/);
 });
 
+test('source links and handoff receipts must resolve to a file at the stated commit', () => {
+  const pin = 'https://github.com/Spawn-Backrooms/spawn/blob/' + 'a'.repeat(40) + '/';
+  for (const path of ['../main/README.md', '%2e%2e/' + 'b'.repeat(40) + '/README.md', '#L1', '?plain=1']) {
+    const data = copy();
+    data.source_refs[0].url = pin + path;
+    data.handoffs[0].public_receipt = pin + path;
+    rejects(data, /source_refs\[0\]\.url: expected a pinned blob/);
+    rejects(data, /public receipt is not a canonical/);
+  }
+  const data = copy();
+  data.source_refs[0].url = pin + 'docs/file%20name.md?plain=1#L12';
+  data.handoffs[0].public_receipt = pin + 'docs/verdict.md#L5-L9';
+  assert.deepEqual(validateProjection(data).errors, []);
+});
+
 test('private conversation references cannot enter a public decision field', () => {
   const data = copy();
   data.historical_records[0].current_requirement = { state: 'accepted', decision_ref: ['https:/', 'chatgpt.com', 'c', 'synthetic-conversation'].join('/') };
