@@ -8,16 +8,21 @@ import { isCliEntry } from '../examples/bull-commission/cli-entry.mjs';
 
 const at = (path) => new URL(`./catalogue/${path}`, import.meta.url);
 const json = (path) => parseManifestJson(readFileSync(at(path), 'utf8'));
-export const load = () => ({
-  map: json('stage-capability-map.v1.json'), results: json('tool-profiles/results.v1.json'),
-  families: readdirSync(at('tool-profiles/')).filter((name) => name !== 'results.v1.json').sort().map((name) => ({ name, ...json(`tool-profiles/${name}`) })),
-});
+export function load() {
+  const loadProblems = [];
+  const families = readdirSync(at('tool-profiles/')).filter((name) => name !== 'results.v1.json').sort().map((name) => {
+    const body = json(`tool-profiles/${name}`);
+    if (plain(body) && Object.hasOwn(body, 'name')) loadProblems.push(`${name}: unexpected manifest key "name"`);
+    return { ...body, name };
+  });
+  return { map: json('stage-capability-map.v1.json'), results: json('tool-profiles/results.v1.json'), families, loadProblems };
+}
 const text = (value) => typeof value === 'string' && value.trim() === value && value.length >= 5 && value.length <= 400;
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const exact = (value, keys) => plain(value) && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
 
-export function checkToolProfiles({ map, results, families }) {
-  const problems = [], covered = new Set(), packets = [];
+export function checkToolProfiles({ map, results, families, loadProblems = [] } = load()) {
+  const problems = [...loadProblems], covered = new Set(), packets = [];
   const need = new Map(map.blueprints.flatMap((item) => item.stages.filter((stage) => stage.provided_by === 'tool').map((stage) => [`${item.id}/${stage.id}`, { packet: item.membership.packet, capability: stage.capability }])));
   const hashes = new Map(map.blueprints.map((item) => [item.id, item.definition_hash]));
   const districts = new Map(map.blueprints.filter((item) => typeof item.membership?.packet === 'string' && typeof item.membership?.district === 'string').map((item) => [item.membership.packet, item.membership.district]));
@@ -38,6 +43,7 @@ export function checkToolProfiles({ map, results, families }) {
       const resultKind = Object.hasOwn(results.capabilities, stage.capability) ? results.capabilities[stage.capability] : undefined;
       const kind = typeof resultKind === 'string' && Object.hasOwn(results.results, resultKind) ? results.results[resultKind] : undefined;
       if (kind === undefined) { bad(`${key}: nothing says what ${stage.capability} gives back`); continue; }
+      if (!plain(kind) || !plain(kind.rules)) { bad(`${key}: the result ${stage.capability} gives back needs a rules object`); continue; }
       if (!exact(profile, ['gives', 'rules', 'reviewer_checks', 'not_shown'])) { bad(`${key} has another shape`); continue; }
       if (!text(profile.gives) || !text(profile.not_shown)) bad(`${key} does not say what it gives or what it cannot show`);
       if (!Array.isArray(profile.reviewer_checks) || profile.reviewer_checks.length === 0 || !profile.reviewer_checks.every(text)) bad(`${key} gives the reviewer nothing to check`);
