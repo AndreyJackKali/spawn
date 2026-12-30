@@ -142,8 +142,8 @@ export function inspectGlb(buffer) {
   let offset = 12;
   let gltf = null;
   let bin = new Uint8Array(0);
-  // GLB 2.0: the JSON chunk comes first, at most one BIN chunk follows it directly, and every chunk is 4-byte
-  // aligned. A second or misplaced BIN chunk would otherwise silently replace the geometry that gets measured.
+  // GLB 2.0: chunk 0 must be the single JSON chunk (decoding to a non-null, non-array object), at most one BIN
+  // chunk may follow directly at chunk 1, and every chunk is 4-byte aligned.
   for (let index = 0; offset < buffer.byteLength; index++) {
     if (offset + 8 > buffer.byteLength) throw new Error("truncated GLB chunk header");
     const chunkLength = buffer.readUInt32LE(offset);
@@ -153,16 +153,20 @@ export function inspectGlb(buffer) {
     if (chunkLength % 4 !== 0) throw new Error(`GLB chunk ${index} length ${chunkLength} is not 4-byte aligned`);
     if (index === 0 && chunkType !== 0x4e4f534a) throw new Error("GLB first chunk must be the JSON chunk");
     if (chunkType === 0x4e4f534a) {
-      if (gltf !== null) throw new Error("duplicate JSON chunk in GLB");
+      if (index !== 0) throw new Error("duplicate JSON chunk in GLB");
       const text = utf8.decode(buffer.subarray(offset, offset + chunkLength));
-      gltf = parseStrictJson(text);
+      const parsed = parseStrictJson(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("GLB JSON chunk root must be an object");
+      }
+      gltf = parsed;
     } else if (chunkType === 0x004e4942) {
       if (index !== 1) throw new Error("GLB BIN chunk must directly follow the JSON chunk, at most once");
       bin = buffer.subarray(offset, offset + chunkLength);
     }
     offset += chunkLength;
   }
-  if (!gltf || typeof gltf !== "object") throw new Error("GLB is missing JSON chunk");
+  if (!gltf) throw new Error("GLB is missing JSON chunk");
 
   for (const field of ["extensionsUsed", "extensionsRequired"]) {
     const exts = gltf[field];

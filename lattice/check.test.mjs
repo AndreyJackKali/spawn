@@ -495,3 +495,17 @@ test("inspectGlb still ignores an unknown chunk after the BIN chunk", () => {
   const extra = { type: 0x41424344, body: Buffer.alloc(4) };
   assert.equal(inspectGlb(glbFromChunks([json, bin, extra])).meshes, 1);
 });
+
+test("inspectGlb refuses non-object JSON chunk roots and repeated JSON chunks", () => {
+  const [json, bin] = splitGlbChunks(makeGlb({ size: [1, 1, 1] }));
+  const jsonChunk = (raw) => {
+    const pad = (4 - (Buffer.byteLength(raw) % 4)) % 4;
+    return { type: 0x4e4f534a, body: Buffer.from(raw + " ".repeat(pad), "utf8") };
+  };
+  for (const badRoot of ["null", "[]", "123", '"mesh"']) {
+    assert.throws(() => inspectGlb(glbFromChunks([jsonChunk(badRoot), bin])), /JSON chunk root must be an object/);
+  }
+  assert.throws(() => inspectGlb(glbFromChunks([jsonChunk("null"), json])), /JSON chunk root must be an object/);
+  assert.throws(() => inspectGlb(glbFromChunks([json, json])), /duplicate JSON chunk in GLB/);
+  assert.throws(() => inspectGlb(glbFromChunks([json, bin, json])), /duplicate JSON chunk in GLB/);
+});
