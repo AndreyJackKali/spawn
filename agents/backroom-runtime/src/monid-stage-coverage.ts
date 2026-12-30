@@ -47,8 +47,15 @@ export function stageDisposition(stage: StageCapability, profile: MonidRoomCapab
     if (checks.some((check) => check.executable)) { found.push({ rank: 0, disposition: 'qualified-enabled', routeId: route.routeId, reason: null }); continue; }
     const reason = checks.map((check) => check.executable ? null : check.reason).find((item) => item !== null) ?? 'MONID_PROFILE_MISSING';
     if (route.lifecycle === 'retired' || route.revocationReason !== undefined) found.push({ rank: 3, disposition: 'retired-route', routeId: route.routeId, reason: 'MONID_ROUTE_RETIRED' });
-    else if (route.lifecycle === 'unavailable' || reason === 'MONID_ROUTE_EXPIRED') found.push({ rank: 2, disposition: 'temporarily-unavailable', routeId: route.routeId, reason });
-    else if (route.lifecycle === 'qualified' || route.lifecycle === 'enabled') found.push({ rank: 1, disposition: 'qualified-not-enabled', routeId: route.routeId, reason });
+    else if (route.lifecycle === 'unavailable') found.push({ rank: 2, disposition: 'temporarily-unavailable', routeId: route.routeId, reason });
+    else if (route.lifecycle === 'qualified' || route.lifecycle === 'enabled') {
+      // A missing profile or binding can stop the room check before it reaches the route's own dates.
+      if (nowMs >= Date.parse(route.validFrom) && nowMs <= Date.parse(route.validUntil)) {
+        found.push({ rank: 1, disposition: 'qualified-not-enabled', routeId: route.routeId, reason });
+      } else {
+        found.push({ rank: 2, disposition: 'temporarily-unavailable', routeId: route.routeId, reason: 'MONID_ROUTE_EXPIRED' });
+      }
+    }
   }
   found.sort((a, b) => a.rank - b.rank || (a.routeId < b.routeId ? -1 : 1));
   const [best] = found;
