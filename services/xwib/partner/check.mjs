@@ -25,7 +25,14 @@ export async function checkPortal({ world, origin, secret, spawnOrigin = 'https:
   const found = await step('SPAWN visit service', async () => {
     const response = await get(spawnOrigin + '/.well-known/xwib-world.json');
     if (response.status !== 200) return 'The service is not switched on yet.';
-    const body = await response.json().catch(() => null);
+    const raw = await response.text();
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      body = null;
+    }
     if (!body || typeof body !== 'object' || body.protocol !== 'xwib-guest/1' || body.origin !== spawnOrigin) {
       return 'This address does not announce the visit service this kit needs.';
     }

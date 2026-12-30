@@ -587,6 +587,23 @@ test('uncertain storage keeps the game available without replacing or clearing t
   assert.equal(attempts, 1);
 });
 
+test('checkPortal reports a network failure when a 200 discovery response breaks mid-body', async () => {
+  const { checkPortal } = await import('./check.mjs');
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"protocol":')); },
+    pull(controller) { controller.error(new TypeError('terminated')); },
+  });
+  const steps = await checkPortal({
+    world,
+    secret,
+    spawnOrigin,
+    fetch: async () => new Response(body, { status: 200 }),
+  });
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].ok, false);
+  assert.equal(steps[0].problem, 'No answer from https://spawn.example. Check the address and your network.');
+});
+
 test('checkPortal validates canonical origin upfront and handles malformed discovery or 303 redirects cleanly', async () => {
   const { checkPortal } = await import('./check.mjs');
   await assert.rejects(
