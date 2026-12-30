@@ -122,6 +122,36 @@ test('a start that never answers is asked for again, and in the end left to reco
   assert.equal(b.add('owner-a', 'room-1', 'one').state, 'stuck');
 });
 
+test('an unanswered start wakes at its lease, even after its waiting deadline passes', async () => {
+  const b = bench();
+  const leaseEnd = b.now + LIMITS.leaseMs;
+  const entry = b.add('owner-a', 'room-1', 'one', { deadlineMs: b.now + 1000 });
+  b.answer = () => { throw new Error('died'); };
+  await b.queue.work();
+
+  b.now += 1001;
+  assert.equal((await b.queue.work()).nextMs, leaseEnd);
+  assert.equal(b.queue.find(entry.entryRef)!.state, 'starting');
+  b.now = leaseEnd;
+  assert.equal((await b.queue.work()).nextMs, null);
+  assert.equal(b.queue.find(entry.entryRef)!.state, 'stuck');
+  assert.equal(b.started.length, 1);
+});
+
+test('waiting work still wakes at its deadline before another start lease ends', async () => {
+  const b = bench({ running: { ...LIMITS.running, account: 1 } });
+  b.answer = () => { throw new Error('died'); };
+  const leaseEnd = b.now + LIMITS.leaseMs;
+  b.add('owner-a', 'room-1', 'one');
+  await b.queue.work();
+  const deadlineMs = b.now + 50;
+  const waiting = b.add('owner-b', 'room-2', 'two', { deadlineMs });
+  assert.equal((await b.queue.work()).nextMs, deadlineMs);
+  b.now = deadlineMs;
+  assert.equal((await b.queue.work()).nextMs, leaseEnd);
+  assert.equal(b.queue.find(waiting.entryRef)!.state, 'expired');
+});
+
 test('a start that provably sent nothing is tried again, then refused with its reason, without pausing the account', async () => {
   const b = bench();
   const entry = b.add('owner-a', 'room-1', 'one');
