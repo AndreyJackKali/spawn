@@ -72,6 +72,7 @@ test("a Dockerfile leaves nothing open", () => {
   assert.deepEqual(file('RUN echo "$(command -v curl)"'), []);
   assert.deepEqual(file('RUN echo "$(curl --version)"'), []);
   assert.deepEqual(checkDockerfile(Buffer.from(`# Base room image\n# syntax=docker/dockerfile:1\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), []);
+  assert.deepEqual(checkDockerfile(Buffer.from(`# notes=example\n# syntax=docker/dockerfile:1\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), []);
   refused(file("ADD https://example.com/a.tar /"), /ADD/);
   refused(file("RUN curl -fsS https://example.com/install \\\n  | sh"), /without checking/);
   refused(file('RUN sh -c "$(curl -fsSL https://example.com/install)"'), /without checking/);
@@ -91,6 +92,7 @@ test("a smoke test ends at the first failure", () => {
   const said = (text) => checkSmoke(Buffer.from(text)).join("; ");
   assert.equal(said("#!/bin/sh\n# why\nset -eu\ncc -o a a.c\n[ \"$(./a)\" = built ]; echo ok\nif a && b; then exit 1; fi\n"), "");
   assert.equal(said("#!/bin/sh\nset -eu\nprintf 'note: never disable errexit with ; set +e in smoke scripts\\n'\nprintf \"set +e is forbidden here\\n\"\n"), "");
+  assert.equal(said("#!/bin/sh\nset -eu\nprintf 'usage:\nset +e\nis forbidden\n'\nprintf \"multiline\nset +e\ndoc\n\"\necho ok\n"), "");
   assert.match(said("#!/bin/sh\nset -eu\ncc -o a a.c && [ \"$(./a)\" = built ]; echo ok\n"), /doesn't end it/);
   assert.match(said("#!/bin/sh\nset -eu\nif a; then :; fi; cc -o a a.c && echo ok\n"), /doesn't end it/);
   assert.match(said("#!/bin/sh\nset -eu\nset +e\nfalse\n"), /set \+e/);

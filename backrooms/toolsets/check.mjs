@@ -78,15 +78,17 @@ export function checkToolset(folder, files) {
 }
 
 /**
- * Strip single- and double-quoted literal prose (and trailing unquoted # comments)
- * from a shell line while keeping executed command substitutions inside double quotes.
+ * Strip single- and double-quoted literal prose (including multiline strings)
+ * and unquoted # comments from a shell script while preserving physical command
+ * line boundaries and keeping executed command substitutions inside double quotes.
  */
-function stripQuotedShellProse(line) {
+function stripQuotedShellProse(script) {
   let out = "";
   const extra = [];
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+  for (let i = 0; i < script.length; i++) {
+    const ch = script[i];
     if (ch === "\\") {
+      if (script[i + 1] === "\r" && script[i + 2] === "\n") { i += 2; out += " "; continue; }
       out += " ";
       i++;
       continue;
@@ -94,38 +96,38 @@ function stripQuotedShellProse(line) {
     if (ch === "'") {
       out += "_Q_";
       i++;
-      while (i < line.length && line[i] !== "'") i++;
+      while (i < script.length && script[i] !== "'") i++;
       continue;
     }
     if (ch === '"') {
       out += "_Q_";
       i++;
-      while (i < line.length && line[i] !== '"') {
-        if (line[i] === "\\") {
+      while (i < script.length && script[i] !== '"') {
+        if (script[i] === "\\") {
           i += 2;
           continue;
         }
-        if (line[i] === "$" && line[i + 1] === "(") {
+        if (script[i] === "$" && script[i + 1] === "(") {
           let depth = 1;
           let j = i + 2;
-          while (j < line.length && depth > 0) {
-            if (line[j] === "\\") { j += 2; continue; }
-            if (line[j] === "'") { j++; while (j < line.length && line[j] !== "'") j++; j++; continue; }
-            if (line[j] === "(") depth++;
-            else if (line[j] === ")") depth--;
+          while (j < script.length && depth > 0) {
+            if (script[j] === "\\") { j += 2; continue; }
+            if (script[j] === "'") { j++; while (j < script.length && script[j] !== "'") j++; j++; continue; }
+            if (script[j] === "(") depth++;
+            else if (script[j] === ")") depth--;
             j++;
           }
-          extra.push(stripQuotedShellProse(line.slice(i + 2, Math.max(i + 2, j - 1))));
+          extra.push(stripQuotedShellProse(script.slice(i + 2, Math.max(i + 2, j - 1))));
           i = j;
           continue;
         }
-        if (line[i] === "`") {
+        if (script[i] === "`") {
           let j = i + 1;
-          while (j < line.length && line[j] !== "`") {
-            if (line[j] === "\\") j += 2;
+          while (j < script.length && script[j] !== "`") {
+            if (script[j] === "\\") j += 2;
             else j++;
           }
-          extra.push(stripQuotedShellProse(line.slice(i + 1, j)));
+          extra.push(stripQuotedShellProse(script.slice(i + 1, j)));
           i = j + 1;
           continue;
         }
@@ -133,19 +135,21 @@ function stripQuotedShellProse(line) {
       }
       continue;
     }
-    if (ch === "#" && (i === 0 || /[\s;|&()]/.test(line[i - 1]))) {
-      break;
+    if (ch === "#" && (i === 0 || /[\s;|&()]/.test(script[i - 1]))) {
+      while (i + 1 < script.length && script[i + 1] !== "\n") i++;
+      continue;
     }
     out += ch;
   }
-  return extra.length > 0 ? `${out} ; ${extra.join(" ; ")}` : out;
+  return extra.length > 0 ? `${out}\n${extra.join("\n")}` : out;
 }
 
 /** A smoke test that goes on after something failed shows nothing. */
 export function checkSmoke(bytes) {
-  const problems = [], lines = Buffer.from(bytes).toString().split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+  const problems = [], text = Buffer.from(bytes).toString();
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   if (!/^set -[a-z]*e/.test(lines[0] ?? "")) problems.push("has to begin with set -eu, so that it ends at the first failure");
-  const unquoted = lines.map(stripQuotedShellProse);
+  const unquoted = stripQuotedShellProse(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (unquoted.some((code) => /(?:^|[;|&({]|\b(?:then|else|do))\s*set\s+(?:[-+][a-zA-Z]+\s+)*\+[a-zA-Z]*e[a-zA-Z]*(?=$|[\s;|&)}])/.test(code))) {
     problems.push("must not turn set -e off with set +e");
   }
@@ -187,9 +191,9 @@ export function checkDockerfile(bytes) {
   if (!bytes) return ["is missing"];
   const problems = [], stages = new Set();
   const rawLines = Buffer.from(bytes).toString().replace(/^\uFEFF/, "").split(/\r?\n/);
-  // Docker ends parser-directive scanning at the first ordinary comment, blank line, or instruction.
+  // Docker ends parser-directive scanning at the first unknown directive/ordinary comment, blank line, or instruction.
   for (const raw of rawLines) {
-    if (!/^\s*#\s*[A-Za-z][A-Za-z0-9_-]*\s*=/.test(raw)) break;
+    if (!/^\s*#\s*(?:check|syntax|escape)\s*=/i.test(raw)) break;
     if (/^\s*#\s*(?:syntax|escape)\s*=/i.test(raw)) {
       problems.push("a syntax or escape line loads or changes the builder");
       break;
