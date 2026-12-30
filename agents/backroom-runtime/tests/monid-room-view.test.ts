@@ -171,6 +171,27 @@ test('reloading without a tool list keeps the reason a queued start ended', () =
   }
 });
 
+test('withdrawing after a start attempt leaves its outcome unknown', async () => {
+  const h = await toolHost();
+  const listed = await h.tools.handle(h.w.principal, PLACE, { action: 'options' });
+  assert.ok(listed.kind === 'options');
+  const queue: NonNullable<RoomToolViewFacts['queue']> = {
+    entryRef: 'start-1', ownerId: 'owner-1', roomId: PLACE.roomId, stageId: PLACE.stageId, routeId: RUN.routeId,
+    state: 'refused', code: 'WITHDRAWN', tries: 1, enqueuedMs: 0, readyMs: 10, deadlineMs: 100, startedMs: null, originalId: null,
+  };
+  const proposal = { optionId: RUN.routeId, by: 'Agent' };
+  for (const options of [null, listed]) {
+    for (const pending of [null, proposal]) {
+      const view = roomToolView(facts({ options, queue, proposal: pending }));
+      assert.equal(view.state, 'outcome-unknown');
+      assert.match(view.message, /may have started/);
+      assert.deepEqual(progress(view), ['Not known', 'Nothing to review', 'May have been charged']);
+      assert.deepEqual(view.actions.map((action) => action.id), ['check-again', 'open-recovery']);
+    }
+  }
+  assert.equal(roomToolView(facts({ options: listed, queue: { ...queue, tries: 0 }, proposal })).state, 'proposed');
+});
+
 test('money is exact, and a missing amount is never zero', () => {
   assert.deepEqual(['0', '10000', '9000', '1', '1500000', '-2500', '9007199254740993000001', 'x'].map(dollars), ['$0.00', '$0.01', '$0.009', '$0.000001', '$1.50', '-$0.0025', 'unknown', 'unknown']);
 });

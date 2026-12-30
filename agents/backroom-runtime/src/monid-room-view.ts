@@ -127,6 +127,9 @@ export function roomToolView(facts: RoomToolViewFacts): RoomToolView {
       { progress: [{ about: 'tool', label: 'Tool', value: 'Not started', tone: 'busy' }, { about: 'review', label: 'Your review', value: 'Nothing to review yet', tone: 'quiet' }, { about: 'payment', label: 'Payment', value: 'Nothing charged', tone: 'quiet' }], permission });
   }
   if (queue?.state === 'stuck' || queue?.state === 'lost') return unknown('It may have started. Nobody has heard back.');
+  if (queue?.state === 'refused' && queue.code === 'WITHDRAWN' && queue.tries > 0) {
+    return unknown('It was withdrawn from the line. An earlier attempt may have started.');
+  }
   if (queue !== null && (queue.state === 'refused' || queue.state === 'expired') && facts.proposal === null) {
     const actions = options === null ? [act('check-again', 'Try again')]
       : [act('choose-another', 'See other ways'), act('ask-owner', 'Ask the owner', viewer.mayGrant ? 'You are the owner.' : null)];
