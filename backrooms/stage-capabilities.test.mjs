@@ -83,6 +83,14 @@ test("each kind of drift is named with its place", () => {
   assert.deepEqual(drift((s) => { s.requirements.version = "v2"; }), ["REQUIREMENTS_VERSION_UNKNOWN v2"]);
 });
 
+test("invalid capability entries are reported by name", () => {
+  const changed = copy();
+  for (const item of [null, [], "tool"]) {
+    changed.requirements.capabilities["image.edit"] = item;
+    assert.ok(findDrift(changed).some(({ code, where }) => code === "CAPABILITY_INVALID" && where === "image.edit"));
+  }
+});
+
 test("a map is never built from drifted sources", () => {
   const changed = copy();
   changed.atlas.rooms[0].definition_hash = D;

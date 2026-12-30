@@ -66,6 +66,10 @@ export function findDrift({ requirements, atlas, definitions }) {
   if (requirements.version !== REQUIREMENTS_VERSION) return [{ code: "REQUIREMENTS_VERSION_UNKNOWN", where: String(requirements.version) }];
   const capabilities = new Map(Object.entries(requirements.capabilities));
   for (const [name, item] of capabilities) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      report("CAPABILITY_INVALID", name);
+      continue;
+    }
     if (!PROVIDERS.includes(item.provided_by) || !Array.isArray(item.effects) || new Set(item.effects).size !== item.effects.length || item.effects.some((effect) => !EFFECTS.includes(effect))) report("CAPABILITY_INVALID", name);
   }
   const index = (rows, label) => {
