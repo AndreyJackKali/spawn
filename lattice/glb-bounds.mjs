@@ -5,6 +5,7 @@
  */
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const FLOAT = 5126;
+const isNonnegSafeInt = (n) => Number.isSafeInteger(n) && n >= 0;
 
 /** Column-major 4x4, as glTF stores them. */
 const multiply = (a, b) => IDENTITY.map((_, i) => [0, 1, 2, 3].reduce((sum, k) => sum + a[k * 4 + (i % 4)] * b[(i >> 2) * 4 + k], 0));
@@ -23,18 +24,26 @@ function nodeMatrix({ matrix, translation: t = [0, 0, 0], rotation: [x, y, z, w]
 function* points(gltf, bin, accessor) {
   const view = gltf.bufferViews?.[accessor.bufferView];
   if (view && accessor.componentType === FLOAT && !accessor.sparse) {
-    const data = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
-    const viewStart = view.byteOffset ?? 0;
-    const viewEnd = viewStart + (view.byteLength ?? 0);
-    const start = viewStart + (accessor.byteOffset ?? 0);
-    const stride = view.byteStride ?? 12;
-    // A POSITION accessor must lie inside its own bufferView (glTF 2.0 accessor/bufferView rules). Reading past
-    // the view measures neighbouring bytes (indices, textures) as vertices, so refuse instead of guessing.
-    if (!Number.isInteger(accessor.count) || accessor.count < 0 || !Number.isInteger(stride) || stride < 12 ||
-      (accessor.count > 0 && (start + (accessor.count - 1) * stride + 12 > Math.min(viewEnd, bin.byteLength)))) {
+    const viewOffset = view.byteOffset === undefined ? 0 : view.byteOffset;
+    const viewLength = view.byteLength;
+    const accOffset = accessor.byteOffset === undefined ? 0 : accessor.byteOffset;
+    const count = accessor.count;
+    const stride = view.byteStride === undefined ? 12 : view.byteStride;
+    // Validate numeric inputs before arithmetic, then constrain [start, end] to both bufferView and binary chunk.
+    if (!isNonnegSafeInt(viewOffset) || !isNonnegSafeInt(viewLength) || !isNonnegSafeInt(accOffset) ||
+      !isNonnegSafeInt(count) || !Number.isSafeInteger(stride) || stride < 12) {
+      throw new Error("a POSITION accessor or bufferView has invalid byte bounds");
+    }
+    const viewEnd = viewOffset + viewLength;
+    const start = viewOffset + accOffset;
+    const span = count === 0 ? 0 : (count - 1) * stride + 12;
+    if (!Number.isSafeInteger(viewEnd) || viewEnd > bin.byteLength ||
+      !Number.isSafeInteger(start) || !Number.isSafeInteger(span) || !Number.isSafeInteger(start + span) ||
+      start < viewOffset || accOffset + span > viewLength || start + span > bin.byteLength) {
       throw new Error("a POSITION accessor reads past the end of its bufferView");
     }
-    for (let i = 0; i < accessor.count; i++) yield [0, 4, 8].map((at) => data.getFloat32(start + i * stride + at, true));
+    const data = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    for (let i = 0; i < count; i++) yield [0, 4, 8].map((at) => data.getFloat32(start + i * stride + at, true));
   } else if (accessor.min?.length === 3 && accessor.max?.length === 3) {
     const { min, max } = accessor;
     for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) yield [x, y, z];
