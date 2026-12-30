@@ -102,7 +102,7 @@ jobs:
           node-version: 24
       - run: node lattice/check.mjs
       - run: node lattice/builds.mjs check
-      - run: node --test lattice/check.test.mjs lattice/prepare.test.mjs lattice/builds.test.mjs lattice/screen/screen.test.mjs
+      - run: node --test lattice/check.test.mjs lattice/glb-bounds.test.mjs lattice/prepare.test.mjs lattice/builds.test.mjs lattice/screen/screen.test.mjs
 
   room-screen:
     runs-on: ubuntu-latest

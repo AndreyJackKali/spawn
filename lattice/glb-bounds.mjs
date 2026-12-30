@@ -24,8 +24,16 @@ function* points(gltf, bin, accessor) {
   const view = gltf.bufferViews?.[accessor.bufferView];
   if (view && accessor.componentType === FLOAT && !accessor.sparse) {
     const data = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
-    const start = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+    const viewStart = view.byteOffset ?? 0;
+    const viewEnd = viewStart + (view.byteLength ?? 0);
+    const start = viewStart + (accessor.byteOffset ?? 0);
     const stride = view.byteStride ?? 12;
+    // A POSITION accessor must lie inside its own bufferView (glTF 2.0 accessor/bufferView rules). Reading past
+    // the view measures neighbouring bytes (indices, textures) as vertices, so refuse instead of guessing.
+    if (!Number.isInteger(accessor.count) || accessor.count < 0 || !Number.isInteger(stride) || stride < 12 ||
+      (accessor.count > 0 && (start + (accessor.count - 1) * stride + 12 > Math.min(viewEnd, bin.byteLength)))) {
+      throw new Error("a POSITION accessor reads past the end of its bufferView");
+    }
     for (let i = 0; i < accessor.count; i++) yield [0, 4, 8].map((at) => data.getFloat32(start + i * stride + at, true));
   } else if (accessor.min?.length === 3 && accessor.max?.length === 3) {
     const { min, max } = accessor;
