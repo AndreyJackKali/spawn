@@ -4,10 +4,15 @@
 // Zero dependencies (Node.js 24+).
 //
 //   node lattice/prepare.mjs <proposal-dir> [--dry-run]
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
-import { lstat as defaultLstat, open as defaultOpen } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import {
+  lstat as defaultLstat,
+  open as defaultOpen,
+  rename as defaultRename,
+  unlink as defaultUnlink,
+} from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   inspectGlb,
@@ -27,17 +32,18 @@ function round3(n) {
 }
 
 const NOFOLLOW_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
-// Open destination without O_TRUNC so a concurrent editor save is detected and preserved intact.
-const NOFOLLOW_UPDATE_FLAGS = constants.O_RDWR | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+const EXCL_STAGE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0);
 
-async function readPinnedRegularFile(path, maxBytes, io = { lstat: defaultLstat, open: defaultOpen }) {
-  const preInfo = await io.lstat(path);
+async function readPinnedRegularFile(path, maxBytes, io = {}) {
+  const ioLstat = io.lstat ?? defaultLstat;
+  const ioOpen = io.open ?? defaultOpen;
+  const preInfo = await ioLstat(path);
   if (preInfo.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
   if (!preInfo.isFile()) throw new Error(`not a regular file: ${path}`);
   if (preInfo.size > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
   let fh;
   try {
-    fh = await io.open(path, NOFOLLOW_READ_FLAGS);
+    fh = await ioOpen(path, NOFOLLOW_READ_FLAGS);
   } catch (err) {
     if (err?.code === "ELOOP") throw new Error(`symbolic link not allowed: ${path}`);
     throw err;
@@ -62,13 +68,13 @@ async function readPinnedRegularFile(path, maxBytes, io = { lstat: defaultLstat,
   }
 }
 
-async function writeRegularFileIfUnchanged(path, original, text, io = { lstat: defaultLstat, open: defaultOpen }) {
-  const preInfo = await io.lstat(path);
+async function verifyOriginalUnchanged(path, original, ioLstat, ioOpen) {
+  const preInfo = await ioLstat(path);
   if (preInfo.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
   if (!preInfo.isFile()) throw new Error(`not a regular file: ${path}`);
   let fh;
   try {
-    fh = await io.open(path, NOFOLLOW_UPDATE_FLAGS);
+    fh = await ioOpen(path, NOFOLLOW_READ_FLAGS);
   } catch (err) {
     if (err?.code === "ELOOP") throw new Error(`symbolic link not allowed: ${path}`);
     throw err;
@@ -91,18 +97,63 @@ async function writeRegularFileIfUnchanged(path, original, text, io = { lstat: d
       if (bytesRead === 0) break;
       readOffset += bytesRead;
     }
-    if (readOffset !== original.bytes.byteLength || Buffer.compare(verifyBuf.subarray(0, readOffset), original.bytes) !== 0) {
+    if (
+      readOffset !== original.bytes.byteLength ||
+      Buffer.compare(verifyBuf.subarray(0, readOffset), original.bytes) !== 0
+    ) {
       throw new Error(`proposal changed while preparing: ${path}`);
     }
+  } finally {
+    await fh.close();
+  }
+}
+
+async function writeRegularFileIfUnchanged(path, original, text, io = {}) {
+  const ioLstat = io.lstat ?? defaultLstat;
+  const ioOpen = io.open ?? defaultOpen;
+  const ioRename = io.rename ?? defaultRename;
+  const ioUnlink = io.unlink ?? defaultUnlink;
+
+  // Fail fast before staging if destination is no longer a regular file.
+  const preInfo = await ioLstat(path);
+  if (preInfo.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
+  if (!preInfo.isFile()) throw new Error(`not a regular file: ${path}`);
+
+  const tmpPath = join(
+    dirname(path),
+    `.proposal.json.prepare-${process.pid}-${randomBytes(8).toString("hex")}.tmp`,
+  );
+  const mode = Number((original.stat.mode ?? 0o644n) & 0o777n) || 0o644;
+
+  let tmpFh = await ioOpen(tmpPath, EXCL_STAGE_FLAGS, mode);
+  let tmpCreated = true;
+  try {
     const bytes = Buffer.from(text, "utf8");
     let offset = 0;
     while (offset < bytes.length) {
-      const { bytesWritten } = await fh.write(bytes, offset, bytes.length - offset, offset);
+      const { bytesWritten } = await tmpFh.write(bytes, offset, bytes.length - offset, offset);
+      if (!Number.isInteger(bytesWritten) || bytesWritten <= 0) {
+        throw new Error(`failed to write staged output: ${tmpPath}`);
+      }
       offset += bytesWritten;
     }
-    await fh.truncate(bytes.length);
-  } finally {
-    await fh.close();
+    const fhToClose = tmpFh;
+    tmpFh = null;
+    await fhToClose.close();
+
+    // Recheck the original proposal version right before publishing the staged file.
+    await verifyOriginalUnchanged(path, original, ioLstat, ioOpen);
+
+    await ioRename(tmpPath, path);
+    tmpCreated = false;
+  } catch (err) {
+    if (tmpFh) {
+      await tmpFh.close().catch(() => {});
+    }
+    if (tmpCreated) {
+      await ioUnlink(tmpPath).catch(() => {});
+    }
+    throw err;
   }
 }
 
@@ -110,8 +161,20 @@ async function writeRegularFileIfUnchanged(path, original, text, io = { lstat: d
  * Inspect each asset GLB in a proposal directory and update sha256, bytes,
  * tris, and size_m in proposal.json. Returns the updated proposal and summary.
  */
-export async function prepareProposalDir(dirPath, { dryRun = false, io = { lstat: defaultLstat, open: defaultOpen } } = {}) {
-  const dirInfo = await io.lstat(dirPath);
+export async function prepareProposalDir(
+  dirPath,
+  {
+    dryRun = false,
+    io = {
+      lstat: defaultLstat,
+      open: defaultOpen,
+      rename: defaultRename,
+      unlink: defaultUnlink,
+    },
+  } = {},
+) {
+  const ioLstat = io.lstat ?? defaultLstat;
+  const dirInfo = await ioLstat(dirPath);
   if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
     throw new Error(`must be a regular directory (not a symlink): ${dirPath}`);
   }

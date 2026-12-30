@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { constants } from "node:fs";
 import { deflateSync } from "node:zlib";
-import { lstat, mkdtemp, mkdir, open, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, open, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -215,6 +216,9 @@ test("prepareProposalDir fills GLB metadata and passes validation", async (t) =>
 
   await t.test("preserves newer editor saves when proposal.json is modified or replaced during asset inspection", async () => {
     await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+    const editorScratch = join(dir, ".unrelated-editor.tmp");
+    await writeFile(editorScratch, "keep me", "utf8");
+    t.after(() => rm(editorScratch, { force: true }));
 
     // Case 1: in-place editor save while bench.glb is being opened/inspected.
     await writeFile(proposalPath, originalText, "utf8");
@@ -230,6 +234,8 @@ test("prepareProposalDir fills GLB metadata and passes validation", async (t) =>
     };
     await assert.rejects(prepareProposalDir(dir, { io: inPlaceIo }), /proposal changed while preparing/);
     assert.equal(await readFile(proposalPath, "utf8"), inPlaceEditorText);
+    assert.equal(await readFile(editorScratch, "utf8"), "keep me");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".proposal.json.prepare-")), []);
 
     // Case 2: atomic temp-file + rename editor save while bench.glb is being opened/inspected.
     await writeFile(proposalPath, originalText, "utf8");
@@ -247,5 +253,40 @@ test("prepareProposalDir fills GLB metadata and passes validation", async (t) =>
     };
     await assert.rejects(prepareProposalDir(dir, { io: atomicIo }), /proposal changed while preparing/);
     assert.equal(await readFile(proposalPath, "utf8"), atomicEditorText);
+    assert.equal(await readFile(editorScratch, "utf8"), "keep me");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".proposal.json.prepare-")), []);
+  });
+
+  await t.test("preserves original proposal.json and cleans only its own temp file on partial write then I/O error", async () => {
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+    await writeFile(proposalPath, originalText, "utf8");
+    const bystanderTmp = join(dir, ".editor-bystander.tmp");
+    await writeFile(bystanderTmp, "untouched bystander", "utf8");
+    t.after(() => rm(bystanderTmp, { force: true }));
+
+    let writeCalls = 0;
+    const partialWriteErrorIo = {
+      lstat,
+      async open(targetPath, flags, mode) {
+        const fh = await open(targetPath, flags, mode);
+        if ((flags & (constants.O_WRONLY | constants.O_RDWR)) !== 0) {
+          const origWrite = fh.write.bind(fh);
+          fh.write = async (buf, offset, length, position) => {
+            writeCalls += 1;
+            if (writeCalls === 1) {
+              return origWrite(buf, offset, Math.min(24, length), position);
+            }
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+          };
+        }
+        return fh;
+      },
+    };
+
+    await assert.rejects(prepareProposalDir(dir, { io: partialWriteErrorIo }), /ENOSPC/);
+    assert.equal(writeCalls, 2);
+    assert.equal(await readFile(proposalPath, "utf8"), originalText, "failed write must leave original intact");
+    assert.equal(await readFile(bystanderTmp, "utf8"), "untouched bystander");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".proposal.json.prepare-")), []);
   });
 });
