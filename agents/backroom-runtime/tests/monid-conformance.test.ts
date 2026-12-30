@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CONFORMANCE_CASES, EXECUTORS, runConformance } from '../src/monid-conformance.ts';
+import { CONFORMANCE_CASES, EXECUTORS, runConformance, type ConformanceReply } from '../src/monid-conformance.ts';
 import { fixtureConformanceHost } from './fixtures/monid-conformance-host.ts';
 
 const ABOUT = { level: 'fixture' as const, sourceRevision: 'a'.repeat(40) };
@@ -65,13 +65,36 @@ test('every case is different, and runs for both kinds of agent unless only one 
 });
 
 test('complete requires discovery even when starting and reading the tool succeed', async () => {
-  const withList = (empty: boolean) => run(undefined, undefined, (reply, raw) => ({
-    raw, reply: reply.kind === 'options' ? { ...reply, tools: empty ? [] : [...reply.tools, 'another-tool'] } : reply,
-  }));
-  const empty = await withList(true);
-  const several = await withList(false);
+  const withList = (replace: (reply: Extract<ConformanceReply, { kind: 'options' }>) => ConformanceReply) =>
+    run(undefined, undefined, (reply, raw) => ({ raw, reply: reply.kind === 'options' ? replace(reply) : reply }));
+  const refused = await withList(() => ({ kind: 'refused', code: 'options' }));
+  const empty = await withList(() => ({ kind: 'options', tools: [] }));
+  const several = await withList((reply) => ({ ...reply, tools: [...reply.tools, 'another-tool'] }));
+
+  const fixture = fixtureConformanceHost();
+  const operation = await runConformance({
+    async open(executor) {
+      const room = await fixture.open(executor);
+      let started: Awaited<ReturnType<typeof room.ask>> | undefined;
+      return {
+        ...room,
+        async ask(role, through, action, operationRef) {
+          if (action === 'run' && started) return started;
+          const answer = await room.ask(role, through, action, operationRef);
+          if (action !== 'list' || answer.reply.kind !== 'options') return answer;
+          // Reuse this room's real run reference so the later read can still succeed.
+          started = await room.ask(role, through, 'run', operationRef);
+          assert.ok(started.reply.kind === 'operation');
+          return { raw: answer.raw, reply: { ...started.reply, status: 'options' } };
+        },
+      };
+    },
+  }, ABOUT);
+
   for (const executor of EXECUTORS) {
     const complete = (receipt: typeof empty) => receipt.results.find((entry) => entry.case === 'complete' && entry.executor === executor)!;
+    assert.deepEqual(complete(refused).problems, [{ step: 0, problem: 'wrong-tools' }]);
+    assert.deepEqual(complete(operation).problems, [{ step: 0, problem: 'wrong-tools' }]);
     assert.deepEqual(complete(empty).problems, [{ step: 0, problem: 'wrong-tools' }]);
     assert.equal(complete(several).passed, true);
   }

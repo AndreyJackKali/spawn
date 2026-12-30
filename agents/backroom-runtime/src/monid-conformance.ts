@@ -169,7 +169,7 @@ export async function runConformance(host: ConformanceHost, about: { level: Conf
           if (step.sameOriginal && reply.operationRef !== original) note('wrong-original');
           original ??= reply.operationRef;
         }
-        if (step.requireTool && reply.kind === 'options' && reply.tools.length === 0) note('wrong-tools');
+        if (step.requireTool && !(reply.kind === 'options' && reply.tools.length > 0)) note('wrong-tools');
         if (step.tools !== undefined && !(reply.kind === 'options' && reply.tools.length === step.tools && new Set(reply.tools).size === step.tools)) note('wrong-tools');
         const seen = reply.kind === 'operation' && reply.showsResult;
         if (step.shows === 'result' && !seen) note('result-missing');
