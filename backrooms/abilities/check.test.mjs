@@ -59,3 +59,29 @@ test("only a named person can make it reviewed", () => {
   refused(after(null, (all) => { all.review.state = "reviewed"; }), /who reviewed it/);
   assert.deepEqual(after(null, (all) => { all.review = { state: "reviewed", reviewed_by: "A person" }; }), []);
 });
+
+test("refuses retired toolsets, duplicate every_sub_agent entries, and malformed sub_agents entries", () => {
+  const retiredToolsets = good.toolsets.map((s) => (s.id === "media" ? { ...s, review: { ...s, state: "retired" } } : s));
+  const retiredClean = good.toolsets.map((s) => (s.id === "media" ? { ...s, review: { state: "retired", reviewed_by: "Maintainer" } } : s));
+  refused(checkAbilities({ ...good, toolsets: retiredClean }), /active tool set/);
+  assert.throws(() => smallest(["sound"], good.abilities.tools, retiredClean), /missing or retired toolset media/);
+
+  refused(after(null, (all) => { all.every_sub_agent.push(all.every_sub_agent[0]); }), /every_sub_agent names distinct known tools/);
+  refused(after("GRAIN-02", (room) => { room.sub_agents = "not-an-array"; }), /sub_agents: has another shape/);
+  refused(after("GRAIN-02", (room) => { room.sub_agents = [null]; }), /sub_agents: has another shape/);
+
+  // Role containing a comma on a blueprint room must not collide with two separate roles via join(",").
+  const commaManifest = structuredClone(good.catalogue.find((m) => m.room_id === "GRAIN-02"));
+  const twoRoles = [...new Set(commaManifest.native_stages.filter((s) => s.contributor === "agent").map((s) => s.roleId))];
+  assert.ok(twoRoles.length >= 2);
+  const forgedAbilities = structuredClone(good.abilities);
+  const grainRoom = forgedAbilities.rooms.find((r) => r.room === "GRAIN-02");
+  grainRoom.sub_agents = [{ role: [...twoRoles].sort().join(","), tools: [] }];
+  refused(checkAbilities({ ...good, abilities: forgedAbilities }), /sub-agents:/);
+
+  // If every_sub_agent includes a computer tool from a larger toolset, smallest/checkAbilities accounts for it.
+  refused(after(null, (all) => {
+    for (const r of all.rooms) for (const a of r.sub_agents) a.tools = a.tools.filter((t) => t !== "sound");
+    all.every_sub_agent.push("sound");
+  }), /media\.v1 is the smallest/);
+});

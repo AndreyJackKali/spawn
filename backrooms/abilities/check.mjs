@@ -29,22 +29,32 @@ export const load = () => ({
 /** The smallest tool set that holds every one of these tools. Sets are nested, so the order is by what they provide. */
 export function smallest(tools, all, toolsets) {
   const order = toolsets.filter((set) => set.review.state !== "retired").sort((a, b) => a.provides.length - b.provides.length).map((set) => `${set.id}.v${set.version}`);
-  const place = (tool) => order.findIndex((name) => name.startsWith(`${all[tool]?.toolset ?? "base"}.v`));
+  if (order.length === 0) throw new Error("no active toolsets available");
+  const place = (tool) => {
+    const target = all[tool]?.runs_on === "computer" ? all[tool].toolset : "base";
+    const idx = order.findIndex((name) => name.startsWith(`${target}.v`));
+    if (idx < 0) throw new Error(`tool ${tool} references missing or retired toolset ${target}`);
+    return idx;
+  };
   return order[Math.max(0, ...tools.map(place))];
 }
+
+const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 export function checkAbilities({ abilities, catalogue, toolsets }) {
   if (!exact(abilities, ["schema", "review", "every_sub_agent", "tools", "rooms"]) || abilities.schema !== "spawn.room-abilities.v1") return ["another shape"];
   const problems = [], { tools, rooms, review, every_sub_agent: every } = abilities;
   // Only a named person can make this "reviewed".
   if (!exact(review, ["state", "reviewed_by"]) || !(review.state === "proposed" ? review.reviewed_by === null : review.state === "reviewed" && text(review.reviewed_by, 80))) problems.push("does not say who reviewed it");
-  const sets = new Set(toolsets.map((set) => set.id));
+  const activeSets = new Set(toolsets.filter((set) => set.review.state !== "retired").map((set) => set.id));
   for (const [id, tool] of Object.entries(tools)) {
     if (!exact(tool, ["title", "runs_on", "does"], ["toolset", "needs"]) || !text(tool.title, 40) || !text(tool.does, 100) || !RUNS_ON.includes(tool.runs_on)) problems.push(`tool ${id}: has another shape`);
-    else if ((tool.runs_on === "computer") !== sets.has(tool.toolset)) problems.push(`tool ${id}: a tool on the computer names the tool set that holds it, and no other tool does`);
+    else if ((tool.runs_on === "computer") !== activeSets.has(tool.toolset)) problems.push(`tool ${id}: a tool on the computer names an active tool set that holds it, and no other tool does`);
     else if ((tool.runs_on === "service") !== text(tool.needs, 60)) problems.push(`tool ${id}: a service names the capability that a room declares for it, and no other tool does`);
   }
-  if (!Array.isArray(every) || !every.every((id) => Object.hasOwn(tools, id))) problems.push("every_sub_agent names an unknown tool");
+  const validEvery = Array.isArray(every) && new Set(every).size === every.length && every.every((id) => typeof id === "string" && Object.hasOwn(tools, id));
+  if (!validEvery) problems.push("every_sub_agent names distinct known tools");
+  if (!Array.isArray(rooms)) return [...problems, "another shape"];
   const manifests = new Map(catalogue.map((one) => [one.room_id, one])), seen = new Set();
   for (const room of rooms) {
     const bad = (what) => { problems.push(`${room?.room}: ${what}`); };
@@ -59,17 +69,26 @@ export function checkAbilities({ abilities, catalogue, toolsets }) {
     if (typeof room.personal !== "boolean") bad("personal: true or false");
 
     // A blueprint has its agents already. A room without one names its own.
-    const agents = Array.isArray(room.sub_agents) ? room.sub_agents : [];
+    if (!Array.isArray(room.sub_agents)) { bad("sub_agents: has another shape"); continue; }
+    const agents = room.sub_agents;
+    if (agents.some((one) => !isObject(one) || !text(one.role, 80))) { bad("sub_agents: has another shape"); continue; }
     const expected = [...new Set(manifest.native_stages.filter((stage) => stage.contributor === "agent").map((stage) => stage.roleId))];
-    if (blueprint ? agents.map((one) => one.role).sort().join() !== expected.sort().join() : agents.length === 0 || new Set(agents.map((one) => one.role)).size !== agents.length) bad(blueprint ? `sub-agents: ${expected.join(", ")}` : "names at least one sub-agent, each once");
+    const actualRoles = agents.map((one) => one.role);
+    if (blueprint ? !sameList([...actualRoles].sort(), [...expected].sort()) : agents.length === 0 || new Set(actualRoles).size !== agents.length) {
+      bad(blueprint ? `sub-agents: ${expected.join(", ")}` : "names at least one sub-agent, each once");
+    }
     for (const agent of agents) {
       if (!exact(agent, blueprint ? ["role", "tools"] : ["role", "name", "does", "tools"]) || (!blueprint && (!text(agent.name, 60) || !sentence(agent.does, 120)))) { bad(`${agent?.role}: has another shape`); continue; }
-      if (!Array.isArray(agent.tools) || new Set(agent.tools).size !== agent.tools.length || !agent.tools.every((id) => Object.hasOwn(tools, id) && !every.includes(id))) { bad(`${agent.role}: known tools, each once, without the ones that every sub-agent has`); continue; }
+      if (!Array.isArray(agent.tools) || new Set(agent.tools).size !== agent.tools.length || !agent.tools.every((id) => typeof id === "string" && Object.hasOwn(tools, id) && !(Array.isArray(every) && every.includes(id)))) { bad(`${agent.role}: known tools, each once, without the ones that every sub-agent has`); continue; }
       for (const id of agent.tools) if (tools[id].needs && !manifest.declared_capabilities.includes(tools[id].needs)) bad(`${agent.role}: ${id} needs ${tools[id].needs}, and the room does not declare it`);
     }
-    const used = new Set(agents.flatMap((one) => (Array.isArray(one.tools) ? one.tools : [])));
+    const used = new Set([
+      ...(validEvery ? every : []),
+      ...agents.flatMap((one) => (Array.isArray(one.tools) ? one.tools : [])),
+    ]);
     for (const [id, tool] of Object.entries(tools)) if (tool.needs && manifest.declared_capabilities.includes(tool.needs) && !used.has(id) && !used.has(MADE_HERE[tool.needs])) bad(`declares ${tool.needs}, and no sub-agent has ${id}`);
-    const set = smallest([...used].filter((id) => Object.hasOwn(tools, id)), tools, toolsets);
+    const knownUsed = [...used].filter((id) => Object.hasOwn(tools, id) && (tools[id].runs_on !== "computer" || activeSets.has(tools[id].toolset)));
+    const set = activeSets.size > 0 ? smallest(knownUsed, tools, toolsets) : "";
     if (room.toolset !== set) bad(`toolset: ${set} is the smallest that holds its tools`);
 
     if (!Array.isArray(room.sites) || !room.sites.every(site) || room.sites.join() !== [...new Set(room.sites)].sort().join() || room.sites.length > COMPUTER_LIMITS.sitesPerRoom) bad("sites: plain host names, sorted, each once");
@@ -103,8 +122,13 @@ export function table({ abilities, catalogue }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const cliArgs = process.argv.slice(2);
+  if (cliArgs.length > 1 || (cliArgs.length === 1 && cliArgs[0] !== "--write")) {
+    console.error("Usage: node backrooms/abilities/check.mjs [--write]");
+    process.exit(2);
+  }
   const loaded = load(), problems = checkAbilities(loaded);
-  if (problems.length === 0 && process.argv[2] === "--write") writeFileSync(at("./rooms.md"), table(loaded));
+  if (problems.length === 0 && cliArgs[0] === "--write") writeFileSync(at("./rooms.md"), table(loaded));
   if (problems.length === 0 && readFileSync(at("./rooms.md"), "utf8") !== table(loaded)) problems.push("rooms.md is older than abilities.v1.json. Run check.mjs --write");
   for (const problem of problems) console.error(problem);
   if (problems.length === 0) {
