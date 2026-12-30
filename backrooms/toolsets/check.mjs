@@ -161,11 +161,11 @@ export function checkSmoke(bytes) {
 }
 
 function isNetworkDownload(segment) {
-  const m = /(?:^|[;|&\s(]|env\s+)(curl|wget)\b([^\n;|&)`]*)/.exec(segment);
+  const m = /(?:^|[;|&\s(]|env\s+)((?:(?:\.\.?|\/)[\w.+/-]*\/)?)(curl|wget)\b([^\n;|&)`]*)/.exec(segment);
   if (!m) return false;
-  const before = segment.slice(0, m.index + m[0].length - m[1].length - m[2].length);
+  const before = segment.slice(0, m.index + m[0].length - m[1].length - m[2].length - m[3].length);
   if (/\b(?:command\s+-[vV]|which|type(?:\s+-[a-zA-Z]+)*|whereis|hash)\s+$/.test(before)) return false;
-  if (/(?:^|\s)(?:--version|-V|--help|-h)(?:\s|$)/.test(m[2])) return false;
+  if (/(?:^|\s)(?:--version|-V|--help|-h)(?:\s|$)/.test(m[3])) return false;
   return true;
 }
 

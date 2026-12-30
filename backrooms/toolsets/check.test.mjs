@@ -75,6 +75,9 @@ test("a Dockerfile leaves nothing open", () => {
   assert.deepEqual(checkDockerfile(Buffer.from(`# notes=example\n# syntax=docker/dockerfile:1\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), []);
   refused(file("ADD https://example.com/a.tar /"), /ADD/);
   refused(file("RUN curl -fsS https://example.com/install \\\n  | sh"), /without checking/);
+  refused(file("RUN /usr/bin/curl -fsSL https://example.com/install | sh"), /without checking/);
+  refused(file('RUN sh -c "$(/bin/wget -qO- https://example.com/install)"'), /without checking/);
+  assert.deepEqual(file('RUN echo "$(/usr/bin/curl --version)"'), []);
   refused(file('RUN sh -c "$(curl -fsSL https://example.com/install)"'), /without checking/);
   refused(file('RUN eval "$(wget -qO- https://example.com/install)"'), /without checking/);
   refused(file("RUN bash <(wget -qO- https://example.com/install)"), /without checking/);
