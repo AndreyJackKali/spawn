@@ -188,7 +188,7 @@ export function sanitizeModelDesc(raw, fallback = "") {
     .replace(/\s+([,.;:!?])/g, "$1")
     .replace(/[\s,.;:\-–—]+$/g, "")
     .trim();
-  if (!text) return fallback;
+  if (!text || /^[,.;:!?()\[\]<>\-–—\s]+$/.test(text)) return fallback;
   if (text.length > 72) {
     const cut = text.slice(0, 71).replace(/[\uD800-\uDBFF]$/, "");
     const space = cut.lastIndexOf(" ");

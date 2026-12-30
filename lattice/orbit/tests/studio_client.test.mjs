@@ -10,6 +10,9 @@ test("removing a bare URL keeps the surrounding description intact", () => {
   }
   assert.equal(sanitizeModelDesc("Fast (details https://example.com/docs) for art"), "Fast (details) for art");
   assert.equal(sanitizeModelDesc("See https://example.com/docs, then draw"), "See, then draw");
+  assert.equal(sanitizeModelDesc("https://example.com/docs?", "Default"), "Default");
+  assert.equal(sanitizeModelDesc("https://example.com/docs!", "Default"), "Default");
+  assert.equal(sanitizeModelDesc("https://example.com/docs? https://example.com/again!", "Default"), "Default");
   assert.equal(sanitizeModelDesc("Enhance() at > 2x"), "Enhance() at > 2x");
 });
 
