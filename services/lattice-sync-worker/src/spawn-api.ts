@@ -2,6 +2,8 @@
  * Spawn.co HTTP API helpers for CDN asset upload and world publish.
  */
 
+import type { Send } from "./requests";
+
 export const DIRECT_UPLOAD_MAX = 4_000_000;
 
 const toBody = (u: Uint8Array): ArrayBuffer => u.slice().buffer as ArrayBuffer;
@@ -20,13 +22,14 @@ export async function uploadSpawnAsset(
   sha256: string,
   contentType = "model/gltf-binary",
   sourceName = filename,
+  send: Send = fetch,
 ): Promise<string> {
   const base = origin.replace(/\/$/, "");
   const headers = { authorization: `Bearer ${token}` };
   const sourceHeader = { "x-spawn-source-name": encodeURIComponent(sourceName) };
 
   if (bytes.byteLength <= DIRECT_UPLOAD_MAX) {
-    const res = await fetch(`${base}/api/sdk/v1/${world}/assets/${encodeURIComponent(filename)}`, {
+    const res = await send(`${base}/api/sdk/v1/${world}/assets/${encodeURIComponent(filename)}`, {
       method: "PUT",
       headers: { ...headers, ...sourceHeader, "content-type": contentType, "x-content-sha256": sha256 },
       body: toBody(bytes),
@@ -40,7 +43,7 @@ export async function uploadSpawnAsset(
     return `cdn/value.${sha256}.glb`;
   }
 
-  const targetRes = await fetch(`${base}/api/sdk/v1/${world}/assets/upload-target`, {
+  const targetRes = await send(`${base}/api/sdk/v1/${world}/assets/upload-target`, {
     method: "POST",
     headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify({ name: filename, sizeBytes: bytes.byteLength, sha256 }),
@@ -62,7 +65,7 @@ export async function uploadSpawnAsset(
   if (!target.uploadUrl || !target.tempPath) {
     throw new Error(`Spawn upload-target missing uploadUrl or tempPath for ${filename}`);
   }
-  const putRes = await fetch(target.uploadUrl, {
+  const putRes = await send(target.uploadUrl, {
     method: "PUT",
     headers: { "content-length": String(bytes.byteLength), "content-type": target.contentType ?? contentType },
     body: toBody(bytes),
@@ -70,7 +73,7 @@ export async function uploadSpawnAsset(
   if (!putRes.ok) {
     throw new Error(`Spawn signed upload PUT failed (${putRes.status}) for ${filename}${await errorDetail(putRes)}`);
   }
-  const finalizeRes = await fetch(`${base}/api/sdk/v1/${world}/assets/${encodeURIComponent(filename)}`, {
+  const finalizeRes = await send(`${base}/api/sdk/v1/${world}/assets/${encodeURIComponent(filename)}`, {
     method: "PUT",
     headers: { ...headers, ...sourceHeader, "content-type": "application/json" },
     body: JSON.stringify({ tempPath: target.tempPath }),
@@ -84,9 +87,9 @@ export async function uploadSpawnAsset(
   return target.path ?? (target.name ? `cdn/${target.name}` : `cdn/value.${sha256}.glb`);
 }
 
-export async function publishSpawnWorld(origin: string, world: string, token: string): Promise<{ ok: boolean; status: number }> {
+export async function publishSpawnWorld(origin: string, world: string, token: string, send: Send = fetch): Promise<{ ok: boolean; status: number }> {
   const base = origin.replace(/\/$/, "");
-  const res = await fetch(`${base}/api/sdk/v1/${world}/agent/verb/publish`, {
+  const res = await send(`${base}/api/sdk/v1/${world}/agent/verb/publish`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({}),

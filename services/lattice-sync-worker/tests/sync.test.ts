@@ -14,11 +14,12 @@ import {
 } from "../src/git-http";
 import { encodeGlb, formatYardIndex, parseYardIndex, YARD_RULES, type YardIndexEntry } from "../src/glb";
 import worker from "../src/index";
-import { syncCatalogToWorld } from "../src/sync";
+import { RequestBudget, RUN_REQUESTS } from "../src/requests";
+import { downloadShared, syncCatalogToWorld } from "../src/sync";
 import type { Game } from "../src/game-repo";
 import { readSkips, SKIPS_FILE } from "../src/sync-skips";
 import { uploadSpawnAsset } from "../src/spawn-api";
-import { isAllowedSharedUrl, parseSharedCatalog } from "../src/shared-catalog";
+import { isAllowedSharedUrl, parseSharedCatalog, type SharedAsset } from "../src/shared-catalog";
 
 const enc = new TextEncoder();
 
@@ -532,7 +533,7 @@ describe("runs that follow each other", () => {
   const REQUEST_LIMIT = 50; // per run, on Cloudflare's free plan
   const webp = (n: number) => encodeGlb({ asset: { version: "2.0" }, extensionsUsed: ["EXT_texture_webp"] }, new Uint8Array(4 * n));
 
-  /** A game that keeps what is pushed to it. A model in `down` answers 503, and one in `noUpload` can't be uploaded. */
+  /** A game that keeps what is pushed to it. A model in `down` answers 503, one in `noUpload` can't be uploaded, and `moved` says where a URL redirects to. */
   function liveGame(models: Array<[string, Uint8Array]>) {
     const objects = new Map<string, GitObject>();
     const add = (type: GitObject["type"], data: Uint8Array) => {
@@ -543,14 +544,20 @@ describe("runs that follow each other", () => {
     const index = add("blob", enc.encode(formatYardIndex({})));
     const root = add("tree", buildTree([{ mode: "100644", name: "yardIndex.js", sha: index }]));
     let main = add("commit", buildCommit(root, "0".repeat(40), "init", 1700000000));
-    const state = { down: new Set<string>(), noUpload: new Set<string>(), models, commits: 0, downloads: [] as string[], uploads: [] as string[], requests: 0 };
+    const state = { down: new Set<string>(), noUpload: new Set<string>(), moved: (_url: string): string | null => null, models, commits: 0, downloads: [] as string[], uploads: [] as string[], requests: 0 };
     const file = (name: string) => {
       const entry = parseTree(objects.get(parseCommitTree(objects.get(main)!.data))!.data).find((e) => e.name === name);
       return entry ? new TextDecoder().decode(objects.get(entry.sha)!.data) : null;
     };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = String(input instanceof Request ? input.url : input);
+      let url = String(input instanceof Request ? input.url : input);
       state.requests++;
+      for (let to = state.moved(url); to; to = state.moved(url)) {
+        if (init?.redirect === "manual") return new Response(null, { status: 302, headers: { location: to } });
+        // What fetch does by itself: every hop is one more request.
+        if (++state.requests > 1000) throw new Error("redirect loop");
+        url = to;
+      }
       if (url === BASE_ENV.CATALOG_URL) {
         return Response.json({ assets: state.models.map(([id, glb]) => ({ id, role: "part", sha256: sha(glb), bytes: glb.byteLength })) });
       }
@@ -567,7 +574,7 @@ describe("runs that follow each other", () => {
         state.commits++;
         return new Response(toBody(concat([pktLine("unpack ok\n"), pktLine("ok refs/heads/main\n"), FLUSH_PKT])));
       }
-      const model = state.models.find(([, glb]) => url === `${BASE_ENV.ASSET_BASE_URL}${sha(glb)}.glb`);
+      const model = state.models.find(([, glb]) => url === `${BASE_ENV.ASSET_BASE_URL}${sha(glb)}.glb` || url === `https://cdn.test/${sha(glb)}.glb`);
       if (model) {
         state.downloads.push(model[0]);
         return state.down.has(model[0]) ? new Response(null, { status: 503 }) : new Response(toBody(model[1]));
@@ -645,6 +652,66 @@ describe("runs that follow each other", () => {
     await expect(syncCatalogToWorld(BASE_ENV)).rejects.toThrow(/asset PUT failed \(500\)/);
     game.state.noUpload.clear();
     expect((await game.run()).imported.map((i) => i.id)).toEqual(["b"]);
+  });
+
+  it("counts redirects, and still saves its progress and gets to the last asset", async () => {
+    const game = liveGame([...refused(60), ["desk", makeSampleGlb(1)]]);
+    game.state.moved = (url) => (url.startsWith(BASE_ENV.ASSET_BASE_URL) && url.endsWith(".glb") ? `https://cdn.test/${url.split("/").pop()}` : null);
+    const remembered = () => Object.keys(JSON.parse(game.file(SKIPS_FILE)!).rejected).length;
+
+    expect((await game.run()).imported).toEqual([]);
+    const first = remembered();
+    expect(first).toBeGreaterThan(0);
+    await game.run();
+    expect(remembered()).toBeGreaterThan(first);
+    const later = [...(await game.run()).imported, ...(await game.run()).imported];
+    expect(later.map((i) => i.id)).toEqual(["desk"]);
+    expect(remembered()).toBe(60);
+  });
+
+  it("skips a download that redirects too often or away from https, and sends no upload to another address", async () => {
+    const [loop, plain, desk] = [makeSampleGlb(2), makeSampleGlb(3), makeSampleGlb(1)];
+    const game = liveGame([["loop", loop], ["plain", plain], ["desk", desk]]);
+    game.state.moved = (url) => (url.includes(sha(loop)) ? url : url.includes(sha(plain)) ? `http://cdn.test/${sha(plain)}.glb` : null);
+    const report = await game.run();
+    expect(report.imported.map((i) => i.id)).toEqual(["desk"]);
+    expect(report.skipped.map((s) => [s.id, s.reason])).toEqual([["loop", "download_http_302"], ["plain", "download_http_302"]]);
+
+    game.state.models = [["lamp", makeSampleGlb(4)]];
+    game.state.moved = (url) => (url.includes("/assets/value.") ? "https://elsewhere.test/assets/value.x" : null);
+    await expect(game.run()).rejects.toThrow(/asset PUT failed \(302\)/);
+    expect(game.state.uploads).toEqual(["desk"]);
+  });
+
+  it("clears what it remembers when the catalog is empty, but not in a dry run", async () => {
+    const game = liveGame(refused(3));
+    await game.run();
+    game.state.models = [];
+    await syncCatalogToWorld(BASE_ENV, { dryRun: true });
+    expect(game.state.commits).toBe(1);
+    await game.run();
+    expect(JSON.parse(game.file(SKIPS_FILE)!)).toEqual({ rules: YARD_RULES, rejected: {}, retry: [] });
+    await game.run();
+    expect(game.state.commits).toBe(2);
+  });
+
+  it("follows a shared download only to approved addresses", async () => {
+    const [good, bad] = [makeSampleGlb(5), makeSampleGlb(6)];
+    const from = (id: string) => `https://github.com/Spawn-Backrooms/spawn/raw/main/${id}.glb`;
+    const raw = "https://raw.githubusercontent.com/Spawn-Backrooms/spawn/main/good.glb";
+    const requests = new RequestBudget();
+    const seen: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      seen.push(url);
+      if (url === raw) return new Response(toBody(good));
+      return new Response(null, { status: 302, headers: { location: url === from("good") ? raw : "https://raw.githubusercontent.com/attacker/x/main/x.glb" } });
+    });
+    const asset = (id: string, glb: Uint8Array) => ({ ...sharedEntry(id, glb), url: from(id) }) as SharedAsset;
+    expect(await downloadShared(requests, asset("good", good))).toEqual(good);
+    expect(await downloadShared(requests, asset("bad", bad))).toBe("shared_url_rejected");
+    expect(seen).toEqual([from("good"), raw, from("bad")]);
+    expect(requests.left).toBe(RUN_REQUESTS - 3);
   });
 
   it("forgets assets that left the catalog, and refusals made under other rules", async () => {

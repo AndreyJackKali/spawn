@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { openGame, yardFiles } from "./game-repo";
 import { formatYardIndex, prepareGlbForYard, YARD_RULES } from "./glb";
+import { isRedirect, MAX_REDIRECTS, RequestBudget } from "./requests";
 import { fetchSharedCatalog, isAllowedSharedUrl, type SharedAsset } from "./shared-catalog";
-import { DIRECT_UPLOAD_MAX, publishSpawnWorld, uploadSpawnAsset } from "./spawn-api";
+import { publishSpawnWorld, uploadSpawnAsset } from "./spawn-api";
 import { readSkips, SKIPS_FILE, skipsToWrite } from "./sync-skips";
 
 export interface CatalogAsset {
@@ -47,19 +48,18 @@ export interface SyncConfig {
 
 type Candidate = (CatalogAsset & { source: "hosted" }) | (SharedAsset & { source: "shared" });
 
-/**
- * Requests one run may spend on assets. Cloudflare's free plan allows 50 per run and counts each redirect.
- * The other 10 are kept for both catalogs, reading the game, the commit and the publish.
- */
-const ASSET_REQUESTS = 40;
-const SHARED_DOWNLOAD_REQUESTS = 3; // github.com can redirect twice
-const LARGE_UPLOAD_REQUESTS = 3;
+/** Kept back while assets are handled, so that a run can always commit what it did and publish. */
+const CLOSING_REQUESTS = 2;
+/** The most one asset can cost: a download with every redirect, then an upload in three steps. */
+const REQUESTS_PER_ASSET = 1 + MAX_REDIRECTS + 3;
 
 export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boolean } = {}): Promise<SyncReport> {
   const dryRun = !!opts.dryRun;
   const maxPerRun = Math.max(1, Math.min(25, Number.parseInt(env.MAX_ASSETS_PER_RUN, 10) || 5));
 
-  const catRes = await fetch(env.CATALOG_URL);
+  const requests = new RequestBudget();
+
+  const catRes = await requests.download(env.CATALOG_URL);
   if (!catRes.ok) throw new Error(`Catalog fetch failed: HTTP ${catRes.status}`);
   const catalog = (await catRes.json()) as { assets?: CatalogAsset[] };
   const assets = Array.isArray(catalog.assets) ? catalog.assets : [];
@@ -70,7 +70,7 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
   let sharedError: string | null = null;
   if (env.SHARED_CATALOG_URL) {
     try {
-      const parsed = await fetchSharedCatalog(env.SHARED_CATALOG_URL);
+      const parsed = await fetchSharedCatalog(env.SHARED_CATALOG_URL, (url, init) => requests.download(url, init));
       sharedAssets = parsed.assets;
       for (const s of parsed.skipped) sharedSkipped.push({ ...s, source: "shared" });
     } catch (err) {
@@ -93,7 +93,7 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
     candidates.push({ ...shared, source: "shared" });
   }
 
-  const game = await openGame(env);
+  const game = await openGame(env, requests.send);
   const { yardIndex } = game;
   const missing = candidates.filter((a) => !Object.hasOwn(yardIndex, a.sha256));
 
@@ -122,11 +122,10 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
     );
   for (const asset of missing.filter(known)) skip(asset, skips.rejected[asset.sha256]!);
 
-  if (missing.length === 0 || dryRun) {
-    return report;
-  }
+  if (dryRun) return report;
 
-  if (!env.SPAWN_TOKEN) throw new Error("SPAWN_TOKEN secret is not configured");
+  const token = env.SPAWN_TOKEN ?? "";
+  if (missing.length > 0 && !token) throw new Error("SPAWN_TOKEN secret is not configured");
 
   // New assets first, then the ones that failed before, longest ago first. Neither kind can hold up the other for good.
   const failedAt = new Map(skips.retry.map((sha, i) => [sha, i]));
@@ -134,7 +133,6 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
     .filter((a) => !known(a))
     .sort((a, b) => (failedAt.get(a.sha256) ?? -1) - (failedAt.get(b.sha256) ?? -1));
   const files = new Map<string, string>();
-  let requests = 0;
   let uploadError: unknown;
   const settle = (asset: Candidate) => {
     skips.retry = skips.retry.filter((sha) => sha !== asset.sha256);
@@ -148,11 +146,9 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
   for (const asset of queue) {
     // Only imports count here: a skipped asset must not take the place of a usable one.
     if (report.imported.length >= maxPerRun) break;
-    const download = asset.source === "shared" ? SHARED_DOWNLOAD_REQUESTS : 1;
-    if (requests + download + LARGE_UPLOAD_REQUESTS > ASSET_REQUESTS) break;
-    requests += download;
+    if (requests.left < REQUESTS_PER_ASSET + CLOSING_REQUESTS) break;
 
-    const raw = asset.source === "shared" ? await downloadShared(asset) : await downloadHosted(env.ASSET_BASE_URL, asset);
+    const raw = asset.source === "shared" ? await downloadShared(requests, asset) : await downloadHosted(requests, env.ASSET_BASE_URL, asset);
     if (typeof raw === "string") {
       retryLater(asset, raw);
       continue;
@@ -174,18 +170,18 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
 
     const safeId = asset.id.replace(/[^a-zA-Z0-9_]/g, "_");
     const uploadSha = createHash("sha256").update(prep.bytes).digest("hex");
-    requests += prep.bytes.byteLength > DIRECT_UPLOAD_MAX ? LARGE_UPLOAD_REQUESTS : 1;
     let cdnPath: string;
     try {
       cdnPath = await uploadSpawnAsset(
         env.SPAWN_ORIGIN,
         env.SPAWN_WORLD,
-        env.SPAWN_TOKEN,
+        token,
         `value.${uploadSha}.glb`,
         prep.bytes,
         uploadSha,
         "model/gltf-binary",
         `${safeId}.glb`,
+        requests.send,
       );
     } catch (err) {
       uploadError = err;
@@ -201,8 +197,8 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
     report.imported.push({ id: asset.id, sha256: asset.sha256, cdn: cdnPath, mats_patched: prep.matsPatched });
   }
 
-  // Forget assets that left the catalogs. When the shared one couldn't be read, its assets only seem to have left.
-  if (sharedError === null) {
+  // Forget assets that left the catalogs. When one of them couldn't be read, its assets only seem to have left.
+  if (sharedError === null && Array.isArray(catalog.assets)) {
     const listed = new Set(missing.map((a) => a.sha256));
     skips.retry = skips.retry.filter((sha) => listed.has(sha));
     skips.rejected = Object.fromEntries(Object.entries(skips.rejected).filter(([sha]) => listed.has(sha)));
@@ -222,7 +218,7 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
   }
 
   if (env.AUTO_PUBLISH === "true") {
-    const pub = await publishSpawnWorld(env.SPAWN_ORIGIN, env.SPAWN_WORLD, env.SPAWN_TOKEN);
+    const pub = await publishSpawnWorld(env.SPAWN_ORIGIN, env.SPAWN_WORLD, token, requests.send);
     report.published = pub.ok;
   }
 
@@ -230,9 +226,9 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
 }
 
 /** Download a hosted binary; returns its bytes or a skip reason. */
-async function downloadHosted(base: string, asset: CatalogAsset): Promise<Uint8Array | string> {
+async function downloadHosted(requests: RequestBudget, base: string, asset: CatalogAsset): Promise<Uint8Array | string> {
   try {
-    const res = await fetch(`${base.replace(/\/$/, "")}/${asset.sha256}.glb`);
+    const res = await requests.download(`${base.replace(/\/$/, "")}/${asset.sha256}.glb`);
     if (!res.ok) return `download_http_${res.status}`;
     return new Uint8Array(await res.arrayBuffer());
   } catch {
@@ -241,15 +237,15 @@ async function downloadHosted(base: string, asset: CatalogAsset): Promise<Uint8A
 }
 
 /** Download a shared-catalog binary; returns its bytes or a skip reason. */
-async function downloadShared(asset: SharedAsset): Promise<Uint8Array | string> {
+export async function downloadShared(requests: RequestBudget, asset: SharedAsset): Promise<Uint8Array | string> {
   let res: Response;
   try {
-    res = await fetch(asset.url);
+    res = await requests.download(asset.url, {}, isAllowedSharedUrl);
   } catch {
     return "download_failed";
   }
-  // A redirect (github.com -> raw.githubusercontent.com) must land on an approved host too.
-  if (res.url && !isAllowedSharedUrl(res.url)) return "shared_url_rejected";
+  // Each redirect (github.com -> raw.githubusercontent.com) must lead to an approved host too.
+  if (isRedirect(res)) return "shared_url_rejected";
   if (!res.ok) return `download_http_${res.status}`;
   const declared = Number(res.headers.get("content-length") ?? "0");
   if (declared > asset.bytes) return "integrity_mismatch";
