@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { checkDefaults, checkDockerfile, checkSmoke, checkToolset, load, pinOf } from "./check.mjs";
 
@@ -65,17 +68,35 @@ test("a Dockerfile leaves nothing open", () => {
   assert.deepEqual(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)} AS made\nFROM made\nCOPY --from=made /a /b\nCMD ["sleep", "infinity"]`)), []);
   refused(file("ADD https://example.com/a.tar /"), /ADD/);
   refused(file("RUN curl -fsS https://example.com/install \\\n  | sh"), /without checking/);
+  refused(file('RUN sh -c "$(curl -fsSL https://example.com/install)"'), /without checking/);
+  refused(file("RUN bash <(wget -qO- https://example.com/install)"), /without checking/);
   refused(file("RUN --security=insecure true"), /more rights/);
+  refused(file("RUN --mount=type=ssh true"), /more rights/);
+  refused(file("RUN --mount=type=secret,id=tok true"), /more rights/);
   refused(file('ENTRYPOINT ["x"]'), /ENTRYPOINT/);
   refused(file('CMD ["sleep", "infinity"]\nRUN true').concat(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\nCMD ["bash"]`))), /has to end with/);
   refused(checkDockerfile(Buffer.from(`# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
+  refused(checkDockerfile(Buffer.from(`# Base room image\n# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
+  refused(checkDockerfile(Buffer.from(`\uFEFF# comment\n# escape=\`\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
 });
 
 test("a smoke test ends at the first failure", () => {
   const said = (text) => checkSmoke(Buffer.from(text)).join("; ");
   assert.equal(said("#!/bin/sh\n# why\nset -eu\ncc -o a a.c\n[ \"$(./a)\" = built ]; echo ok\nif a && b; then exit 1; fi\n"), "");
   assert.match(said("#!/bin/sh\nset -eu\ncc -o a a.c && [ \"$(./a)\" = built ]; echo ok\n"), /doesn't end it/);
+  assert.match(said("#!/bin/sh\nset -eu\nif a; then :; fi; cc -o a a.c && echo ok\n"), /doesn't end it/);
+  assert.match(said("#!/bin/sh\nset -eu\nset +e\nfalse\n"), /set \+e/);
   assert.match(said("#!/bin/sh\ncc -o a a.c\n"), /set -eu/);
+});
+
+test("symlinked toolset folders are refused", () => {
+  const root = mkdtempSync(join(tmpdir(), "toolsets-link-"));
+  try {
+    symlinkSync(tmpdir(), join(root, "linked.v1"));
+    assert.throws(() => load(root), /symlinks are not allowed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("every kind of room starts with a set that is in use", () => {

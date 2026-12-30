@@ -79,19 +79,27 @@ export function checkToolset(folder, files) {
 
 /** A smoke test that goes on after something failed shows nothing. */
 export function checkSmoke(bytes) {
-  const problems = [], lines = Buffer.from(bytes).toString().split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+  const problems = [], lines = Buffer.from(bytes).toString().split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   if (!/^set -[a-z]*e/.test(lines[0] ?? "")) problems.push("has to begin with set -eu, so that it ends at the first failure");
+  if (lines.some((line) => /(?:^|[;|])\s*set\s+\+[a-z]*e\b/.test(line))) problems.push("must not turn set -e off with set +e");
   // `set -e` doesn't count a failure in front of &&.
-  if (lines.some((line) => line.includes("&&") && !/^(?:if|elif|while|until)\s/.test(line))) problems.push("one command to a line instead of &&, because a failure in front of && doesn't end it");
+  if (lines.some((line) => line.includes("&&") && (!/^(?:if|elif|while|until)\s/.test(line) || /\b(?:fi|done)\b.*;.*&&/.test(line)))) {
+    problems.push("one command to a line instead of &&, because a failure in front of && doesn't end it");
+  }
   return problems;
 }
 
 export function checkDockerfile(bytes) {
   if (!bytes) return ["is missing"];
   const problems = [], stages = new Set();
+  const rawLines = Buffer.from(bytes).toString().replace(/^\uFEFF/, "").split(/\r?\n/);
+  let headerComments = 0;
+  while (headerComments < rawLines.length && /^\s*#/.test(rawLines[headerComments])) headerComments++;
+  if (rawLines.slice(0, headerComments).some((line) => /^\s*#\s*(?:syntax|escape)\s*=/i.test(line))) {
+    problems.push("a syntax or escape line loads or changes the builder");
+  }
   // One instruction to a line, comments gone, as Docker reads it.
-  const lines = Buffer.from(bytes).toString().split("\n").filter((line) => !/^\s*#/.test(line)).join("\n").replace(/\\\s*\n/g, " ").split("\n").map((line) => line.trim()).filter(Boolean);
-  if (/^\s*#\s*(?:syntax|escape)\s*=/im.test(Buffer.from(bytes).toString().split("\n")[0] ?? "")) problems.push("a syntax or escape line loads or changes the builder");
+  const lines = rawLines.filter((line) => !/^\s*#/.test(line)).join("\n").replace(/\\\s*\n/g, " ").split("\n").map((line) => line.trim()).filter(Boolean);
   for (const line of lines) {
     const [word, ...rest] = line.split(/\s+/), given = rest.filter((part) => !part.startsWith("--")), flags = rest.filter((part) => part.startsWith("--"));
     switch (word.toUpperCase()) {
@@ -106,8 +114,8 @@ export function checkDockerfile(bytes) {
         break;
       }
       case "RUN":
-        if (/\b(?:curl|wget)\b[^;&]*\|/.test(line)) problems.push("runs what it downloads without checking it");
-        if (/--privileged|--security=insecure|--network=host/.test(flags.join(" "))) problems.push("asks the builder for more rights");
+        if (/\b(?:curl|wget)\b[^;&]*\||(?:\$\(|`|<\()[^)\n`]*\b(?:curl|wget)\b/.test(line)) problems.push("runs what it downloads without checking it");
+        if (/--privileged|--security=insecure|--network=host|--mount=[^\s]*\btype=(?:ssh|secret)\b/.test(flags.join(" "))) problems.push("asks the builder for more rights");
         break;
       case "ENTRYPOINT": case "ONBUILD": case "VOLUME": case "HEALTHCHECK": problems.push(`${word.toUpperCase()} does nothing in a machine`); break;
       default:
@@ -124,7 +132,9 @@ export function checkDefaults(defaults, sets) {
 }
 
 export function load(root = HERE) {
-  return readdirSync(root, { withFileTypes: true }).filter((one) => one.isDirectory()).map(({ name }) => name).sort().map((folder) => {
+  const entries = readdirSync(root, { withFileTypes: true });
+  for (const one of entries) if (one.isSymbolicLink()) throw new Error(`${one.name}: symlinks are not allowed`);
+  return entries.filter((one) => one.isDirectory()).map(({ name }) => name).sort().map((folder) => {
     const files = {};
     for (const one of readdirSync(`${root}/${folder}`, { withFileTypes: true })) {
       if (!one.isFile() || statSync(`${root}/${folder}/${one.name}`).size > 256 * 1024) throw new Error(`${folder}/${one.name}: only plain files up to 256 KiB`);
