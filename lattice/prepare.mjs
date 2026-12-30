@@ -6,7 +6,7 @@
 //   node lattice/prepare.mjs <proposal-dir> [--dry-run]
 import { createHash } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat as defaultLstat, open as defaultOpen } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -27,59 +27,80 @@ function round3(n) {
 }
 
 const NOFOLLOW_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
-const NOFOLLOW_WRITE_FLAGS = constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+// Open destination without O_TRUNC so a concurrent editor save is detected and preserved intact.
+const NOFOLLOW_UPDATE_FLAGS = constants.O_RDWR | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
 
-async function readRegularFile(path, maxBytes) {
-  const preInfo = await lstat(path);
+async function readPinnedRegularFile(path, maxBytes, io = { lstat: defaultLstat, open: defaultOpen }) {
+  const preInfo = await io.lstat(path);
   if (preInfo.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
   if (!preInfo.isFile()) throw new Error(`not a regular file: ${path}`);
   if (preInfo.size > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
   let fh;
   try {
-    fh = await open(path, NOFOLLOW_READ_FLAGS);
+    fh = await io.open(path, NOFOLLOW_READ_FLAGS);
   } catch (err) {
     if (err?.code === "ELOOP") throw new Error(`symbolic link not allowed: ${path}`);
     throw err;
   }
   try {
-    const info = await fh.stat();
+    const info = await fh.stat({ bigint: true });
     if (!info.isFile()) throw new Error(`not a regular file: ${path}`);
-    if (info.size > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
-    const buf = Buffer.allocUnsafe(info.size + 1);
+    const expectedSize = Number(info.size);
+    if (expectedSize > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
+    const buf = Buffer.allocUnsafe(expectedSize + 1);
     let offset = 0;
-    while (offset <= info.size) {
+    while (offset <= expectedSize) {
       const { bytesRead } = await fh.read(buf, offset, buf.length - offset, offset);
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
     if (offset > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes: ${path}`);
-    if (offset > info.size) throw new Error(`file changed size while reading: ${path}`);
-    return buf.subarray(0, offset);
+    if (offset !== expectedSize) throw new Error(`file changed size while reading: ${path}`);
+    return { bytes: buf.subarray(0, offset), stat: info };
   } finally {
     await fh.close();
   }
 }
 
-async function writeRegularFile(path, text) {
-  const preInfo = await lstat(path);
+async function writeRegularFileIfUnchanged(path, original, text, io = { lstat: defaultLstat, open: defaultOpen }) {
+  const preInfo = await io.lstat(path);
   if (preInfo.isSymbolicLink()) throw new Error(`symbolic link not allowed: ${path}`);
   if (!preInfo.isFile()) throw new Error(`not a regular file: ${path}`);
   let fh;
   try {
-    fh = await open(path, NOFOLLOW_WRITE_FLAGS);
+    fh = await io.open(path, NOFOLLOW_UPDATE_FLAGS);
   } catch (err) {
     if (err?.code === "ELOOP") throw new Error(`symbolic link not allowed: ${path}`);
     throw err;
   }
   try {
-    const info = await fh.stat();
+    const info = await fh.stat({ bigint: true });
     if (!info.isFile()) throw new Error(`not a regular file: ${path}`);
+    if (
+      info.dev !== original.stat.dev ||
+      info.ino !== original.stat.ino ||
+      info.size !== original.stat.size ||
+      info.mtimeNs !== original.stat.mtimeNs
+    ) {
+      throw new Error(`proposal changed while preparing: ${path}`);
+    }
+    const verifyBuf = Buffer.allocUnsafe(original.bytes.byteLength + 1);
+    let readOffset = 0;
+    while (readOffset <= original.bytes.byteLength) {
+      const { bytesRead } = await fh.read(verifyBuf, readOffset, verifyBuf.length - readOffset, readOffset);
+      if (bytesRead === 0) break;
+      readOffset += bytesRead;
+    }
+    if (readOffset !== original.bytes.byteLength || Buffer.compare(verifyBuf.subarray(0, readOffset), original.bytes) !== 0) {
+      throw new Error(`proposal changed while preparing: ${path}`);
+    }
     const bytes = Buffer.from(text, "utf8");
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesWritten } = await fh.write(bytes, offset, bytes.length - offset, offset);
       offset += bytesWritten;
     }
+    await fh.truncate(bytes.length);
   } finally {
     await fh.close();
   }
@@ -89,15 +110,15 @@ async function writeRegularFile(path, text) {
  * Inspect each asset GLB in a proposal directory and update sha256, bytes,
  * tris, and size_m in proposal.json. Returns the updated proposal and summary.
  */
-export async function prepareProposalDir(dirPath, { dryRun = false } = {}) {
-  const dirInfo = await lstat(dirPath);
+export async function prepareProposalDir(dirPath, { dryRun = false, io = { lstat: defaultLstat, open: defaultOpen } } = {}) {
+  const dirInfo = await io.lstat(dirPath);
   if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
     throw new Error(`must be a regular directory (not a symlink): ${dirPath}`);
   }
 
   const proposalPath = join(dirPath, "proposal.json");
-  const raw = await readRegularFile(proposalPath, 256 * 1024);
-  const proposal = parseStrictJson(utf8.decode(raw));
+  const pinnedProposal = await readPinnedRegularFile(proposalPath, 256 * 1024, io);
+  const proposal = parseStrictJson(utf8.decode(pinnedProposal.bytes));
   if (!proposal || typeof proposal !== "object" || Array.isArray(proposal)) {
     throw new Error("proposal.json root must be a JSON object");
   }
@@ -114,7 +135,7 @@ export async function prepareProposalDir(dirPath, { dryRun = false } = {}) {
     if (typeof asset.file !== "string" || !SAFE_REL_FILE.test(asset.file) || !asset.file.endsWith(".glb")) {
       throw new Error(`assets[${i}].file must be a relative .glb filename without path separators`);
     }
-    const glbBuf = await readRegularFile(join(dirPath, asset.file), MAX_GLB_BYTES);
+    const { bytes: glbBuf } = await readPinnedRegularFile(join(dirPath, asset.file), MAX_GLB_BYTES, io);
     const info = inspectGlb(glbBuf);
     if (info.tris <= 0) {
       throw new Error(`assets[${i}] (${asset.file}) has no triangles`);
@@ -138,7 +159,7 @@ export async function prepareProposalDir(dirPath, { dryRun = false } = {}) {
   }
 
   if (!dryRun) {
-    await writeRegularFile(proposalPath, JSON.stringify(proposal, null, 2) + "\n");
+    await writeRegularFileIfUnchanged(proposalPath, pinnedProposal, JSON.stringify(proposal, null, 2) + "\n", io);
   }
 
   return { proposal, updates, dryRun };

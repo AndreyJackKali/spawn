@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, open, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -183,5 +183,69 @@ test("prepareProposalDir fills GLB metadata and passes validation", async (t) =>
       assert.match(err.stderr, /Usage: node lattice\/prepare\.mjs <proposal-dir> \[--dry-run\]/);
       return true;
     });
+  });
+
+  await t.test("rejects a short read when proposal.json shrinks between stat and read", async () => {
+    await rm(proposalPath, { force: true });
+    const paddedText = JSON.stringify({ ...rawProposal, notes: "x".repeat(120) }, null, 2) + "\n";
+    const shorterValidText = JSON.stringify(rawProposal) + "\n";
+    await writeFile(proposalPath, paddedText, "utf8");
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+
+    let shrunkOnce = false;
+    const shortReadIo = {
+      lstat,
+      async open(targetPath, flags) {
+        const fh = await open(targetPath, flags);
+        if (!shrunkOnce && targetPath === proposalPath) {
+          const origStat = fh.stat.bind(fh);
+          fh.stat = async (...args) => {
+            const st = await origStat(...args);
+            shrunkOnce = true;
+            await writeFile(proposalPath, shorterValidText, "utf8");
+            return st;
+          };
+        }
+        return fh;
+      },
+    };
+
+    await assert.rejects(prepareProposalDir(dir, { io: shortReadIo }), /file changed size while reading/);
+  });
+
+  await t.test("preserves newer editor saves when proposal.json is modified or replaced during asset inspection", async () => {
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+
+    // Case 1: in-place editor save while bench.glb is being opened/inspected.
+    await writeFile(proposalPath, originalText, "utf8");
+    const inPlaceEditorText = JSON.stringify({ ...rawProposal, title: "Editor In-Place Save" }, null, 2) + "\n";
+    const inPlaceIo = {
+      lstat,
+      async open(targetPath, flags) {
+        if (targetPath.endsWith("bench.glb")) {
+          await writeFile(proposalPath, inPlaceEditorText, "utf8");
+        }
+        return open(targetPath, flags);
+      },
+    };
+    await assert.rejects(prepareProposalDir(dir, { io: inPlaceIo }), /proposal changed while preparing/);
+    assert.equal(await readFile(proposalPath, "utf8"), inPlaceEditorText);
+
+    // Case 2: atomic temp-file + rename editor save while bench.glb is being opened/inspected.
+    await writeFile(proposalPath, originalText, "utf8");
+    const atomicEditorText = JSON.stringify({ ...rawProposal, title: "Editor Atomic Save" }, null, 2) + "\n";
+    const atomicIo = {
+      lstat,
+      async open(targetPath, flags) {
+        if (targetPath.endsWith("bench.glb")) {
+          const tmpSave = join(dir, ".proposal.json.editor.tmp");
+          await writeFile(tmpSave, atomicEditorText, "utf8");
+          await rename(tmpSave, proposalPath);
+        }
+        return open(targetPath, flags);
+      },
+    };
+    await assert.rejects(prepareProposalDir(dir, { io: atomicIo }), /proposal changed while preparing/);
+    assert.equal(await readFile(proposalPath, "utf8"), atomicEditorText);
   });
 });
