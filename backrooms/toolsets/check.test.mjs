@@ -61,9 +61,13 @@ test("a changed or added source file shows", () => {
 });
 
 test("a Dockerfile leaves nothing open", () => {
-  const file = (extra) => checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\n${extra}\nCMD ["sleep", "infinity"]\n`));
-  const refused = (problems, match) => assert(problems.some((one) => match.test(one)), problems.join("; ") || "accepted");
-  refused(checkDockerfile(Buffer.from('FROM ubuntu:24.04\nCMD ["sleep", "infinity"]\n')), /sha256/);
+  const file = (body) => checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\n${body}\nCMD ["sleep", "infinity"]\n`));
+  assert.deepEqual(file("RUN true"), []);
+  refused(checkDockerfile(Buffer.from('FROM debian:trixie\nCMD ["sleep", "infinity"]')), /by its digest/);
+  refused(checkDockerfile(Buffer.from('FROM ubuntu:24.04\nCMD ["sleep", "infinity"]\n')), /by its digest/);
+  refused(checkDockerfile(Buffer.from('CMD ["sleep", "infinity"]\n')), /starts from nothing/);
+  refused(file("COPY --from=somebody/else:latest /a /b"), /by its digest/);
+  assert.deepEqual(file(`COPY --from=debian@sha256:${"c".repeat(64)} /a /b`), []);
   assert.deepEqual(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)} AS made\nFROM made\nCOPY --from=made /a /b\nCMD ["sleep", "infinity"]`)), []);
   assert.deepEqual(file('RUN echo "$(command -v curl)"'), []);
   assert.deepEqual(file('RUN echo "$(curl --version)"'), []);
@@ -86,9 +90,12 @@ test("a Dockerfile leaves nothing open", () => {
 test("a smoke test ends at the first failure", () => {
   const said = (text) => checkSmoke(Buffer.from(text)).join("; ");
   assert.equal(said("#!/bin/sh\n# why\nset -eu\ncc -o a a.c\n[ \"$(./a)\" = built ]; echo ok\nif a && b; then exit 1; fi\n"), "");
+  assert.equal(said("#!/bin/sh\nset -eu\nprintf 'note: never disable errexit with ; set +e in smoke scripts\\n'\nprintf \"set +e is forbidden here\\n\"\n"), "");
   assert.match(said("#!/bin/sh\nset -eu\ncc -o a a.c && [ \"$(./a)\" = built ]; echo ok\n"), /doesn't end it/);
   assert.match(said("#!/bin/sh\nset -eu\nif a; then :; fi; cc -o a a.c && echo ok\n"), /doesn't end it/);
   assert.match(said("#!/bin/sh\nset -eu\nset +e\nfalse\n"), /set \+e/);
+  assert.match(said("#!/bin/sh\nset -eu\ntrue; set +eu\n"), /set \+e/);
+  assert.match(said("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$(set +e; echo bad)\"\n"), /set \+e/);
   assert.match(said("#!/bin/sh\ncc -o a a.c\n"), /set -eu/);
 });
 

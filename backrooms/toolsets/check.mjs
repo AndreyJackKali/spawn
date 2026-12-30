@@ -77,13 +77,80 @@ export function checkToolset(folder, files) {
   return problems;
 }
 
+/**
+ * Strip single- and double-quoted literal prose (and trailing unquoted # comments)
+ * from a shell line while keeping executed command substitutions inside double quotes.
+ */
+function stripQuotedShellProse(line) {
+  let out = "";
+  const extra = [];
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\\") {
+      out += " ";
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      out += "_Q_";
+      i++;
+      while (i < line.length && line[i] !== "'") i++;
+      continue;
+    }
+    if (ch === '"') {
+      out += "_Q_";
+      i++;
+      while (i < line.length && line[i] !== '"') {
+        if (line[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (line[i] === "$" && line[i + 1] === "(") {
+          let depth = 1;
+          let j = i + 2;
+          while (j < line.length && depth > 0) {
+            if (line[j] === "\\") { j += 2; continue; }
+            if (line[j] === "'") { j++; while (j < line.length && line[j] !== "'") j++; j++; continue; }
+            if (line[j] === "(") depth++;
+            else if (line[j] === ")") depth--;
+            j++;
+          }
+          extra.push(stripQuotedShellProse(line.slice(i + 2, Math.max(i + 2, j - 1))));
+          i = j;
+          continue;
+        }
+        if (line[i] === "`") {
+          let j = i + 1;
+          while (j < line.length && line[j] !== "`") {
+            if (line[j] === "\\") j += 2;
+            else j++;
+          }
+          extra.push(stripQuotedShellProse(line.slice(i + 1, j)));
+          i = j + 1;
+          continue;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "#" && (i === 0 || /[\s;|&()]/.test(line[i - 1]))) {
+      break;
+    }
+    out += ch;
+  }
+  return extra.length > 0 ? `${out} ; ${extra.join(" ; ")}` : out;
+}
+
 /** A smoke test that goes on after something failed shows nothing. */
 export function checkSmoke(bytes) {
   const problems = [], lines = Buffer.from(bytes).toString().split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   if (!/^set -[a-z]*e/.test(lines[0] ?? "")) problems.push("has to begin with set -eu, so that it ends at the first failure");
-  if (lines.some((line) => /(?:^|[;|])\s*set\s+\+[a-z]*e\b/.test(line))) problems.push("must not turn set -e off with set +e");
+  const unquoted = lines.map(stripQuotedShellProse);
+  if (unquoted.some((code) => /(?:^|[;|&({]|\b(?:then|else|do))\s*set\s+(?:[-+][a-zA-Z]+\s+)*\+[a-zA-Z]*e[a-zA-Z]*(?=$|[\s;|&)}])/.test(code))) {
+    problems.push("must not turn set -e off with set +e");
+  }
   // `set -e` doesn't count a failure in front of &&.
-  if (lines.some((line) => line.includes("&&") && (!/^(?:if|elif|while|until)\s/.test(line) || /\b(?:fi|done)\b.*;.*&&/.test(line)))) {
+  if (unquoted.some((code) => code.includes("&&") && (!/^(?:if|elif|while|until)\s/.test(code) || /\b(?:fi|done)\b.*;.*&&/.test(code)))) {
     problems.push("one command to a line instead of &&, because a failure in front of && doesn't end it");
   }
   return problems;
@@ -133,10 +200,14 @@ export function checkDockerfile(bytes) {
   for (const line of lines) {
     const [word, ...rest] = line.split(/\s+/), given = rest.filter((part) => !part.startsWith("--")), flags = rest.filter((part) => part.startsWith("--"));
     switch (word.toUpperCase()) {
-      case "FROM": {
-        const [image, as, name] = given;
-        if (!stages.has(image) && !/^[^\s@]+@sha256:[0-9a-f]{64}$/.test(image ?? "")) problems.push(`FROM ${image ?? "(none)"} has no sha256 digest`);
-        if (as?.toUpperCase() === "AS" && name) stages.add(name);
+      case "FROM":
+        if (!stages.has(given[0]) && !/^[^\s@]+@sha256:[0-9a-f]{64}$/.test(given[0] ?? "")) problems.push(`${given[0]} has to be named by its digest`);
+        if (given[1]?.toUpperCase() === "AS" && given[2]) stages.add(given[2]);
+        break;
+      case "ADD": problems.push("use COPY. ADD also fetches and unpacks"); break;
+      case "COPY": {
+        const from = flags.find((flag) => flag.startsWith("--from="))?.slice(7);
+        if (from !== undefined && !stages.has(from) && !/^[^\s@]+@sha256:[0-9a-f]{64}$/.test(from)) problems.push(`${from} has to be named by its digest`);
         break;
       }
       case "RUN":
@@ -145,10 +216,10 @@ export function checkDockerfile(bytes) {
         break;
       case "ENTRYPOINT": case "ONBUILD": case "VOLUME": case "HEALTHCHECK": problems.push(`${word.toUpperCase()} does nothing in a machine`); break;
       default:
-        if (/^ADD$/i.test(word)) problems.push("ADD unpacks and downloads behind your back; use COPY");
     }
   }
-  if ((lines.at(-1) ?? "") !== 'CMD ["sleep", "infinity"]') problems.push('has to end with CMD ["sleep", "infinity"], because the machine runs commands with exec');
+  if (!lines.some((line) => /^FROM\s/i.test(line))) problems.push("starts from nothing");
+  if (!/^CMD \["sleep", "infinity"\]$/.test(lines.at(-1) ?? "")) problems.push('has to end with CMD ["sleep", "infinity"], because a machine stops when its command ends');
   return problems;
 }
 
