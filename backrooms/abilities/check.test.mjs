@@ -18,6 +18,28 @@ test("every catalogue Backroom has valid abilities, and the table says the same"
   assert.equal(readFileSync(new URL("./rooms.md", import.meta.url), "utf8"), table(good));
 });
 
+test("the table includes shared tools in sub-agent rows and room summaries", () => {
+  const abilities = structuredClone(good.abilities), loaded = { ...good, abilities };
+  function share(id) {
+    abilities.every_sub_agent.push(id);
+    for (const room of abilities.rooms) for (const agent of room.sub_agents) {
+      agent.tools = agent.tools.filter((tool) => tool !== id);
+    }
+  }
+  share("sound");
+  for (const room of abilities.rooms) if (room.toolset === "base.v1") room.toolset = "media.v1";
+  assert.deepEqual(checkAbilities(loaded), []);
+  const plannerRoom = table(loaded).split("\n### ").find((section) => section.startsWith("AL1C3-00\n"));
+  assert.match(plannerRoom, /^\| Planner \| .* \| Files, Writing, Sound, Programs \|$/m);
+  assert.ok(plannerRoom.includes("**On its computer** (`media.v1`)"));
+  assert.match(plannerRoom, /^- \*\*From models and services:\*\* Writing$/m);
+
+  share("looking");
+  assert.deepEqual(checkAbilities(loaded), []);
+  const latch = table(loaded).split("\n### ").find((section) => section.startsWith("LATCH-03\n"));
+  assert.match(latch, /^- \*\*From models and services:\*\* Writing, Looking, Repository$/m);
+});
+
 test("no Backroom is missing, unknown or in here twice", () => {
   refused(after(null, (all) => { all.rooms.pop(); }), /has no abilities/);
   refused(after("LATCH-03", (room) => { room.room = "NOBODY-00"; }), /not in the catalogue/);

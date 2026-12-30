@@ -100,20 +100,26 @@ export function checkAbilities({ abilities, catalogue, toolsets }) {
 
 const cell = (value) => value.replaceAll("|", "\\|");
 export function table({ abilities, catalogue }) {
-  const { tools, rooms } = abilities, manifests = new Map(catalogue.map((one) => [one.room_id, one]));
+  const { tools, rooms, every_sub_agent: every } = abilities, manifests = new Map(catalogue.map((one) => [one.room_id, one]));
+  // The README already explains Files and Writing when they are the only shared tools.
+  const compact = sameList(every, ["files", "writing"]);
+  const titles = (ids) => [...ids].map((id) => tools[id].title).join(", ");
   const lines = ["# What each Backroom can do", "", "Written by `node backrooms/abilities/check.mjs --write` from [abilities.v1.json](abilities.v1.json). Don't change it by hand. [How to read it](README.md)."];
   for (const [title, guide] of [["The 11 with a job of their own", "own"], ["The 100 from the blueprints", "blueprint"]]) {
     lines.push("", `## ${title}`);
     for (const room of rooms.filter((one) => one.guide === guide)) {
       const manifest = manifests.get(room.room), service = manifest.services[0];
       const people = manifest.native_stages.filter((stage) => stage.contributor === "human").map((stage) => `${stage.roleName}: ${stage.action}`);
-      const elsewhere = [...new Set(room.sub_agents.flatMap((one) => one.tools))].filter((id) => tools[id].runs_on !== "computer");
+      const elsewhere = new Set();
       lines.push("", `### ${room.room}`, "", `**Job:** ${service.title.replace(/\.$/, "")}. ${service.permitted_outputs_and_rights.outputs.join(" ")}`, "", "| Sub-agent | Does | Tools |", "| --- | --- | --- |");
       for (const agent of room.sub_agents) {
         const steps = manifest.native_stages.filter((stage) => stage.contributor === "agent" && stage.roleId === agent.role);
-        lines.push(`| ${cell(agent.name ?? steps[0].roleName)} | ${cell(agent.does ?? steps.map((stage) => stage.action).join(" "))} | ${agent.tools.map((id) => tools[id].title).join(", ") || "Files, Writing"} |`);
+        const effective = new Set([...every, ...agent.tools]);
+        for (const id of effective) if (tools[id].runs_on !== "computer") elsewhere.add(id);
+        const shown = compact && agent.tools.length ? agent.tools : effective;
+        lines.push(`| ${cell(agent.name ?? steps[0].roleName)} | ${cell(agent.does ?? steps.map((stage) => stage.action).join(" "))} | ${titles(shown)} |`);
       }
-      lines.push("", `- **On its computer** (\`${room.toolset}\`): ${room.computer}`, `- **From models and services:** ${["Writing", ...elsewhere.map((id) => tools[id].title)].join(", ")}`);
+      lines.push("", `- **On its computer** (\`${room.toolset}\`): ${room.computer}`, `- **From models and services:** ${titles(elsewhere)}`);
       if (people.length > 0) lines.push(`- **A person does:** ${people.join(" ")}`);
       lines.push(`- **Sites:** ${room.sites.join(", ") || "none"}${room.personal ? ". It holds personal material" : ""}`, `- **First task that shows it:** ${room.first_task}`);
     }
