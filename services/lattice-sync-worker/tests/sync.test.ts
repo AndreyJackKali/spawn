@@ -5,12 +5,18 @@ import {
   buildPackfile,
   buildTree,
   gitObjectSha,
+  parseCommitTree,
+  parseTree,
   pktLine,
+  unpackPackfile,
+  type GitObject,
   FLUSH_PKT,
 } from "../src/git-http";
-import { encodeGlb, formatYardIndex, type YardIndexEntry } from "../src/glb";
+import { encodeGlb, formatYardIndex, parseYardIndex, YARD_RULES, type YardIndexEntry } from "../src/glb";
 import worker from "../src/index";
 import { syncCatalogToWorld } from "../src/sync";
+import type { Game } from "../src/game-repo";
+import { readSkips, SKIPS_FILE } from "../src/sync-skips";
 import { uploadSpawnAsset } from "../src/spawn-api";
 import { isAllowedSharedUrl, parseSharedCatalog } from "../src/shared-catalog";
 
@@ -519,5 +525,141 @@ describe("MAX_ASSETS_PER_RUN", () => {
     expect(report.missing_count).toBe(3);
     expect(report.imported.map((i) => i.id)).toEqual(["part_0", "part_1"]);
     expect(net.fetched).not.toContain(fileUrl(glbs[2]!));
+  });
+});
+
+describe("runs that follow each other", () => {
+  const REQUEST_LIMIT = 50; // per run, on Cloudflare's free plan
+  const webp = (n: number) => encodeGlb({ asset: { version: "2.0" }, extensionsUsed: ["EXT_texture_webp"] }, new Uint8Array(4 * n));
+
+  /** A game that keeps what is pushed to it. A model in `down` answers 503, and one in `noUpload` can't be uploaded. */
+  function liveGame(models: Array<[string, Uint8Array]>) {
+    const objects = new Map<string, GitObject>();
+    const add = (type: GitObject["type"], data: Uint8Array) => {
+      const id = gitObjectSha(type, data);
+      objects.set(id, { type, data });
+      return id;
+    };
+    const index = add("blob", enc.encode(formatYardIndex({})));
+    const root = add("tree", buildTree([{ mode: "100644", name: "yardIndex.js", sha: index }]));
+    let main = add("commit", buildCommit(root, "0".repeat(40), "init", 1700000000));
+    const state = { down: new Set<string>(), noUpload: new Set<string>(), models, commits: 0, downloads: [] as string[], uploads: [] as string[], requests: 0 };
+    const file = (name: string) => {
+      const entry = parseTree(objects.get(parseCommitTree(objects.get(main)!.data))!.data).find((e) => e.name === name);
+      return entry ? new TextDecoder().decode(objects.get(entry.sha)!.data) : null;
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      state.requests++;
+      if (url === BASE_ENV.CATALOG_URL) {
+        return Response.json({ assets: state.models.map(([id, glb]) => ({ id, role: "part", sha256: sha(glb), bytes: glb.byteLength })) });
+      }
+      if (url.includes("/info/refs?")) return new Response(toBody(concat([pktLine(`${main} refs/heads/main\0ofs-delta\n`), FLUSH_PKT])));
+      if (url.endsWith("/git-upload-pack")) {
+        const chunk = concat([Uint8Array.of(1), buildPackfile([...objects.values()])]);
+        return new Response(toBody(concat([enc.encode((chunk.length + 4).toString(16).padStart(4, "0")), chunk, FLUSH_PKT])));
+      }
+      if (url.endsWith("/git-receive-pack")) {
+        const sent = new Uint8Array(init!.body as ArrayBuffer);
+        const length = parseInt(new TextDecoder().decode(sent.subarray(0, 4)), 16);
+        for (const [id, object] of unpackPackfile(sent.subarray(length + 4))) objects.set(id, object);
+        main = new TextDecoder().decode(sent.subarray(4, length)).split(" ")[1]!;
+        state.commits++;
+        return new Response(toBody(concat([pktLine("unpack ok\n"), pktLine("ok refs/heads/main\n"), FLUSH_PKT])));
+      }
+      const model = state.models.find(([, glb]) => url === `${BASE_ENV.ASSET_BASE_URL}${sha(glb)}.glb`);
+      if (model) {
+        state.downloads.push(model[0]);
+        return state.down.has(model[0]) ? new Response(null, { status: 503 }) : new Response(toBody(model[1]));
+      }
+      if (url.includes("/assets/value.")) {
+        const name = decodeURIComponent(new Headers(init?.headers).get("x-spawn-source-name") ?? "").replace(".glb", "");
+        if (state.noUpload.has(name)) return new Response("no", { status: 500 });
+        state.uploads.push(name);
+        return Response.json({ path: `cdn/${name}.glb` });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const run = async () => {
+      state.requests = 0;
+      state.downloads = [];
+      const report = await syncCatalogToWorld(BASE_ENV);
+      expect(state.requests).toBeLessThanOrEqual(REQUEST_LIMIT);
+      return report;
+    };
+    return { state, file, run, indexed: () => Object.keys(parseYardIndex(file("yardIndex.js")!)) };
+  }
+  const refused = (count: number) => Array.from({ length: count }, (_, i): [string, Uint8Array] => [`webp_${i}`, webp(i + 1)]);
+
+  it("gets past more refused assets than one run may try, and imports the one behind them once", async () => {
+    const desk = makeSampleGlb(1);
+    const game = liveGame([...refused(60), ["desk", desk]]);
+
+    const first = await game.run();
+    expect(first.imported).toEqual([]);
+    expect(game.state.downloads.length).toBeLessThan(60);
+    const second = await game.run();
+    expect(second.imported.map((i) => i.id)).toEqual(["desk"]);
+    expect(second.skipped).toHaveLength(60);
+    expect(game.indexed()).toEqual([sha(desk)]);
+
+    const commits = game.state.commits;
+    const third = await game.run();
+    expect(third.skipped).toHaveLength(60);
+    expect(game.state.downloads).toEqual([]);
+    expect(game.state.commits).toBe(commits);
+    expect(game.state.uploads).toEqual(["desk"]);
+  });
+
+  it("gets past more failing downloads than one run may try, and tries those again later", async () => {
+    const lost = Array.from({ length: 60 }, (_, i): [string, Uint8Array] => [`lost_${i}`, makeSampleGlb(i + 2)]);
+    const game = liveGame([...lost, ["desk", makeSampleGlb(1)]]);
+    for (const [id] of lost) game.state.down.add(id);
+
+    await game.run();
+    expect((await game.run()).imported.map((i) => i.id)).toEqual(["desk"]);
+
+    game.state.down.delete("lost_7");
+    const later = [...(await game.run()).imported, ...(await game.run()).imported];
+    expect(later.map((i) => i.id)).toEqual(["lost_7"]);
+  });
+
+  it("adds no commit while the same few downloads keep failing", async () => {
+    const game = liveGame([["lost_a", makeSampleGlb(2)], ["lost_b", makeSampleGlb(3)]]);
+    game.state.down.add("lost_a").add("lost_b");
+    await game.run();
+    expect(game.state.commits).toBe(1);
+    await game.run();
+    expect(game.state.downloads).toEqual(["lost_a", "lost_b"]);
+    expect(game.state.commits).toBe(1);
+  });
+
+  it("commits the other imports when one upload fails, and reports an error when all of them do", async () => {
+    const game = liveGame([["a", makeSampleGlb(1)], ["b", makeSampleGlb(2)], ["c", makeSampleGlb(3)]]);
+    game.state.noUpload.add("b");
+    const report = await game.run();
+    expect(report.imported.map((i) => i.id)).toEqual(["a", "c"]);
+    expect(report.skipped.map((s) => [s.id, s.reason])).toEqual([["b", "upload_failed"]]);
+    expect(game.indexed()).toHaveLength(2);
+
+    await expect(syncCatalogToWorld(BASE_ENV)).rejects.toThrow(/asset PUT failed \(500\)/);
+    game.state.noUpload.clear();
+    expect((await game.run()).imported.map((i) => i.id)).toEqual(["b"]);
+  });
+
+  it("forgets assets that left the catalog, and refusals made under other rules", async () => {
+    const game = liveGame(refused(3));
+    await game.run();
+    expect(JSON.parse(game.file(SKIPS_FILE)!)).toMatchObject({ rules: YARD_RULES, retry: [] });
+    game.state.models = refused(1);
+    game.state.models.push(["webp_new", webp(9)]);
+    await game.run();
+    expect(game.state.downloads).toEqual(["webp_new"]);
+    expect(Object.keys(JSON.parse(game.file(SKIPS_FILE)!).rejected)).toEqual([sha(webp(1)), sha(webp(9))]);
+
+    const read = (text: string | null) => readSkips({ read: () => text } as unknown as Game, YARD_RULES);
+    const saved = JSON.stringify({ rules: YARD_RULES - 1, rejected: { x: "webp_requires_png_or_jpeg" }, retry: ["y"] });
+    expect(read(saved)).toEqual({ rejected: {}, retry: ["y"] });
+    for (const bad of [null, "", "[]", "{}", "{"]) expect(read(bad)).toEqual({ rejected: {}, retry: [] });
   });
 });

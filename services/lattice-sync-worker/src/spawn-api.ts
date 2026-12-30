@@ -2,7 +2,7 @@
  * Spawn.co HTTP API helpers for CDN asset upload and world publish.
  */
 
-const DIRECT_UPLOAD_MAX = 4_000_000;
+export const DIRECT_UPLOAD_MAX = 4_000_000;
 
 const toBody = (u: Uint8Array): ArrayBuffer => u.slice().buffer as ArrayBuffer;
 

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { openGame, yardFiles } from "./game-repo";
-import { formatYardIndex, prepareGlbForYard } from "./glb";
+import { formatYardIndex, prepareGlbForYard, YARD_RULES } from "./glb";
 import { fetchSharedCatalog, isAllowedSharedUrl, type SharedAsset } from "./shared-catalog";
-import { publishSpawnWorld, uploadSpawnAsset } from "./spawn-api";
+import { DIRECT_UPLOAD_MAX, publishSpawnWorld, uploadSpawnAsset } from "./spawn-api";
+import { readSkips, SKIPS_FILE, skipsToWrite } from "./sync-skips";
 
 export interface CatalogAsset {
   id: string;
@@ -45,6 +46,14 @@ export interface SyncConfig {
 }
 
 type Candidate = (CatalogAsset & { source: "hosted" }) | (SharedAsset & { source: "shared" });
+
+/**
+ * Requests one run may spend on assets. Cloudflare's free plan allows 50 per run and counts each redirect.
+ * The other 10 are kept for both catalogs, reading the game, the commit and the publish.
+ */
+const ASSET_REQUESTS = 40;
+const SHARED_DOWNLOAD_REQUESTS = 3; // github.com can redirect twice
+const LARGE_UPLOAD_REQUESTS = 3;
 
 export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boolean } = {}): Promise<SyncReport> {
   const dryRun = !!opts.dryRun;
@@ -103,84 +112,114 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
     commit_sha: null,
   };
 
+  const skips = readSkips(game, YARD_RULES);
+  const known = (a: Candidate) => Object.hasOwn(skips.rejected, a.sha256);
+  const skip = (asset: Candidate, reason: string) =>
+    report.skipped.push(
+      asset.source === "shared"
+        ? { id: asset.id, sha256: asset.sha256, reason, source: "shared" }
+        : { id: asset.id, sha256: asset.sha256, reason },
+    );
+  for (const asset of missing.filter(known)) skip(asset, skips.rejected[asset.sha256]!);
+
   if (missing.length === 0 || dryRun) {
     return report;
   }
 
   if (!env.SPAWN_TOKEN) throw new Error("SPAWN_TOKEN secret is not configured");
 
+  // New assets first, then the ones that failed before, longest ago first. Neither kind can hold up the other for good.
+  const failedAt = new Map(skips.retry.map((sha, i) => [sha, i]));
+  const queue = missing
+    .filter((a) => !known(a))
+    .sort((a, b) => (failedAt.get(a.sha256) ?? -1) - (failedAt.get(b.sha256) ?? -1));
   const files = new Map<string, string>();
+  let requests = 0;
+  let uploadError: unknown;
+  const settle = (asset: Candidate) => {
+    skips.retry = skips.retry.filter((sha) => sha !== asset.sha256);
+  };
+  const retryLater = (asset: Candidate, reason: string) => {
+    skip(asset, reason);
+    settle(asset);
+    skips.retry.push(asset.sha256);
+  };
 
-  for (const asset of missing) {
-    // Only imports count. A skipped asset stays missing, so counting it would let
-    // the same unusable entries fill every run and hide the ones behind them.
+  for (const asset of queue) {
+    // Only imports count here: a skipped asset must not take the place of a usable one.
     if (report.imported.length >= maxPerRun) break;
-    const skip = (reason: string) =>
-      report.skipped.push(
-        asset.source === "shared"
-          ? { id: asset.id, sha256: asset.sha256, reason, source: "shared" }
-          : { id: asset.id, sha256: asset.sha256, reason },
-      );
-    let raw: Uint8Array;
-    if (asset.source === "shared") {
-      const fetched = await downloadShared(asset);
-      if (typeof fetched === "string") {
-        skip(fetched);
-        continue;
-      }
-      raw = fetched;
-    } else {
-      const glbUrl = `${env.ASSET_BASE_URL.replace(/\/$/, "")}/${asset.sha256}.glb`;
-      // A throw here would end the run before the assets already uploaded are committed.
-      try {
-        const res = await fetch(glbUrl);
-        if (!res.ok) {
-          skip(`download_http_${res.status}`);
-          continue;
-        }
-        raw = new Uint8Array(await res.arrayBuffer());
-      } catch {
-        skip("download_failed");
-        continue;
-      }
+    const download = asset.source === "shared" ? SHARED_DOWNLOAD_REQUESTS : 1;
+    if (requests + download + LARGE_UPLOAD_REQUESTS > ASSET_REQUESTS) break;
+    requests += download;
+
+    const raw = asset.source === "shared" ? await downloadShared(asset) : await downloadHosted(env.ASSET_BASE_URL, asset);
+    if (typeof raw === "string") {
+      retryLater(asset, raw);
+      continue;
     }
     const actualSha = createHash("sha256").update(raw).digest("hex");
     if (raw.byteLength !== asset.bytes || actualSha !== asset.sha256) {
-      skip("integrity_mismatch");
+      retryLater(asset, "integrity_mismatch");
       continue;
     }
 
     const prep = prepareGlbForYard(raw);
     if (!prep.ok) {
-      skip(prep.reason);
+      // These are the exact bytes the catalog names, so the answer can't change until YARD_RULES does.
+      skip(asset, prep.reason);
+      settle(asset);
+      skips.rejected[asset.sha256] = prep.reason;
       continue;
     }
 
     const safeId = asset.id.replace(/[^a-zA-Z0-9_]/g, "_");
     const uploadSha = createHash("sha256").update(prep.bytes).digest("hex");
-    const cdnPath = await uploadSpawnAsset(
-      env.SPAWN_ORIGIN,
-      env.SPAWN_WORLD,
-      env.SPAWN_TOKEN,
-      `value.${uploadSha}.glb`,
-      prep.bytes,
-      uploadSha,
-      "model/gltf-binary",
-      `${safeId}.glb`,
-    );
+    requests += prep.bytes.byteLength > DIRECT_UPLOAD_MAX ? LARGE_UPLOAD_REQUESTS : 1;
+    let cdnPath: string;
+    try {
+      cdnPath = await uploadSpawnAsset(
+        env.SPAWN_ORIGIN,
+        env.SPAWN_WORLD,
+        env.SPAWN_TOKEN,
+        `value.${uploadSha}.glb`,
+        prep.bytes,
+        uploadSha,
+        "model/gltf-binary",
+        `${safeId}.glb`,
+      );
+    } catch (err) {
+      uploadError = err;
+      retryLater(asset, "upload_failed");
+      continue;
+    }
 
     const { path, text, entry } = yardFiles(safeId, cdnPath, prep, asset);
     files.set(path, text);
     yardIndex[asset.sha256] = entry;
+    settle(asset);
 
     report.imported.push({ id: asset.id, sha256: asset.sha256, cdn: cdnPath, mats_patched: prep.matsPatched });
   }
 
-  if (report.imported.length === 0) return report;
+  // Forget assets that left the catalogs. When the shared one couldn't be read, its assets only seem to have left.
+  if (sharedError === null) {
+    const listed = new Set(missing.map((a) => a.sha256));
+    skips.retry = skips.retry.filter((sha) => listed.has(sha));
+    skips.rejected = Object.fromEntries(Object.entries(skips.rejected).filter(([sha]) => listed.has(sha)));
+  }
+  const skipsText = skipsToWrite(game, YARD_RULES, skips);
+  if (skipsText !== null) files.set(SKIPS_FILE, skipsText);
 
-  files.set("yardIndex.js", formatYardIndex(yardIndex));
-  const names = report.imported.map((i) => i.id).join(", ");
-  report.commit_sha = await game.commit(files, `sync: import ${report.imported.length} Lattice asset(s) (${names})`);
+  if (report.imported.length > 0) {
+    files.set("yardIndex.js", formatYardIndex(yardIndex));
+    const names = report.imported.map((i) => i.id).join(", ");
+    report.commit_sha = await game.commit(files, `sync: import ${report.imported.length} Lattice asset(s) (${names})`);
+  } else {
+    if (files.size > 0) report.commit_sha = await game.commit(files, "sync: remember skipped Lattice assets");
+    // Every upload failed, which is more likely a bad token or an outage than bad assets.
+    if (uploadError !== undefined) throw uploadError;
+    return report;
+  }
 
   if (env.AUTO_PUBLISH === "true") {
     const pub = await publishSpawnWorld(env.SPAWN_ORIGIN, env.SPAWN_WORLD, env.SPAWN_TOKEN);
@@ -188,6 +227,17 @@ export async function syncCatalogToWorld(env: SyncConfig, opts: { dryRun?: boole
   }
 
   return report;
+}
+
+/** Download a hosted binary; returns its bytes or a skip reason. */
+async function downloadHosted(base: string, asset: CatalogAsset): Promise<Uint8Array | string> {
+  try {
+    const res = await fetch(`${base.replace(/\/$/, "")}/${asset.sha256}.glb`);
+    if (!res.ok) return `download_http_${res.status}`;
+    return new Uint8Array(await res.arrayBuffer());
+  } catch {
+    return "download_failed";
+  }
 }
 
 /** Download a shared-catalog binary; returns its bytes or a skip reason. */
