@@ -276,8 +276,9 @@ const basenameOfWord = (word) => {
 
 /**
  * Strip leading shell keywords, assignments, and transparent command wrappers
- * (`env`, `command` without `-v`/`-V`, `nice`, `nohup`, `timeout`, `stdbuf`)
+ * (`env`, `command` without `-v`/`-V`, `nohup`, `setsid`, `nice`, `timeout`)
  * to identify the executed command's basename and remaining operand words.
+ * Any other wrapper falls back to conservative pipeline download checks below.
  */
 function resolveSimpleCommand(words) {
   let idx = 0;
@@ -352,15 +353,23 @@ function shellCommandOperands(name, args) {
   return [];
 }
 
+function applyConservativeSmokeFallback(script, state) {
+  for (const raw of script.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))) {
+    if (/(?:^|[\s;|&({'"`])\s*set\s+(?:[-+][a-zA-Z]+\s+)*\+[a-zA-Z]*e[a-zA-Z]*(?=$|[\s;|&)}'"`])/.test(raw)) state.setPlusE = true;
+    if (raw.includes("&&") && !/^(?:if|elif|while|until)\s/.test(raw)) state.badAnd = true;
+  }
+}
+
 function scanSmokeScript(script, state, depth = 0) {
-  if (depth > 8) return;
+  if (depth > 8) {
+    // At the recursion bound, retain conservative refusals on unresolved nested shell text.
+    applyConservativeSmokeFallback(script, state);
+    return;
+  }
   const parsed = tokenizeShell(script);
   if (parsed.unbalanced) {
     // Retain conservative baseline refusals whenever tokenization cannot prove quoted text inert.
-    for (const raw of script.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))) {
-      if (/(?:^|[;|&({]|\b(?:then|else|do))\s*set\s+(?:[-+][a-zA-Z]+\s+)*\+[a-zA-Z]*e[a-zA-Z]*(?=$|[\s;|&)}])/.test(raw)) state.setPlusE = true;
-      if (raw.includes("&&") && !/^(?:if|elif|while|until)\s/.test(raw)) state.badAnd = true;
-    }
+    applyConservativeSmokeFallback(script, state);
     return;
   }
 
@@ -420,9 +429,19 @@ export function checkSmoke(bytes) {
 
 function isDirectDownloadCommand(res) {
   if (!res || res.name === "command_lookup" || LOOKUP_UTILS.has(res.name)) return false;
-  if (res.name !== "curl" && res.name !== "wget") return false;
-  if (res.args.some((a) => /^(?:--version|-V|--help|-h|--manual|-M)$/.test(a.value))) return false;
-  return true;
+  const isVersionOrHelp = res.args.some((a) => /^(?:--version|-V|--help|-h|--manual|-M)$/.test(a.value));
+  if (res.name === "curl" || res.name === "wget") return !isVersionOrHelp;
+  // Preserve main's conservative download refusal when an unresolved wrapper or launcher
+  // (e.g. stdbuf, ionice, busybox, chrt, or dynamic command word) carries a curl/wget argument.
+  if (res.cmdWord !== null && (res.name === null || !INERT_LITERAL_COMMANDS.has(res.name))) {
+    const wrapsDownload = res.args.some((a) => {
+      const base = basenameOfWord(a);
+      if (base === "curl" || base === "wget") return true;
+      return !a.quoted && /\b(?:curl|wget)\b/.test(a.value);
+    });
+    if (wrapsDownload) return !isVersionOrHelp;
+  }
+  return false;
 }
 
 function scriptHasDownloadCommand(script, depth = 0) {

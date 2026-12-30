@@ -88,11 +88,13 @@ test("a Dockerfile leaves nothing open", () => {
     "\\curl",
     "env bin/curl",
     "command /usr/bin/wget",
+    "stdbuf -oL curl",
+    "ionice -c3 /usr/bin/wget",
   ]) {
     const args = executable.includes("wget") ? "-qO- https://example.com/install" : "-fsSL https://example.com/install";
     refused(file(`RUN ${executable} ${args} | sh`), /without checking/);
     assert.deepEqual(file(`RUN echo "$(${executable} --version)"`), []);
-    if (!executable.startsWith("env ") && !executable.startsWith("command ")) {
+    if (!executable.includes(" ")) {
       assert.deepEqual(file(`RUN echo "$(command -v ${executable})"`), []);
     }
   }
@@ -142,6 +144,14 @@ test("a smoke test ends at the first failure", () => {
   assert.match(said("#!/bin/sh\nset -eu\nset +e\nfalse\n"), /set \+e/);
   assert.match(said("#!/bin/sh\nset -eu\ntrue; set +eu\n"), /set \+e/);
   assert.match(said("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$(set +e; echo bad)\"\n"), /set \+e/);
+  // Exceeding the nested-shell recursion bound must fall back to conservative refusals rather than accepting.
+  let nestedChain = "a && b", nestedSet = "set +e";
+  for (let d = 0; d < 12; d++) {
+    nestedChain = `echo "$(${nestedChain})"`;
+    nestedSet = `echo "$(${nestedSet})"`;
+  }
+  assert.match(said(`#!/bin/sh\nset -eu\n${nestedChain}\n`), /doesn't end it/);
+  assert.match(said(`#!/bin/sh\nset -eu\n${nestedSet}\n`), /set \+e/);
   assert.match(said("#!/bin/sh\ncc -o a a.c\n"), /set -eu/);
 });
 
