@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkToolProfiles, load } from "./tool-profiles.mjs";
 
 const loaded = load();
@@ -38,7 +43,24 @@ test("each kind of drift or gap is named", () => {
     [(family) => { family.enabled = true; }, /another shape/],
     [(_family, copy) => { copy.families.push(structuredClone(first)); }, /repeats a family/],
     [(_family, copy) => { copy.results.capabilities["image.edit"] = "nothing"; }, /nothing says what image.edit gives back/],
+    [(_family, copy) => { copy.results.capabilities["image.edit"] = "toString"; }, /nothing says what image.edit gives back/],
+    [(family) => { family.district = "stage"; family.name = "stage.v1.json"; }, /names another family/],
+    [(family) => { family.packet = "toString"; }, /names another family/],
+    [(family) => { family.stages = null; }, /has another shape/],
+    [(family) => { family.stages = []; }, /has another shape/],
+    [(family) => { family.definitions = null; }, /has another shape/],
+    [(family) => { family.definitions = []; }, /has another shape/],
     [(_family, copy) => { copy.map.blueprints.find((item) => item.id === "SALON-06").stages[0].provided_by = "tool"; }, /SALON-06\/step-01 is missing/],
   ];
   for (const [change, expected] of rows) assert.ok(problems(change).some((problem) => expected.test(problem)), String(expected));
+});
+
+test("CLI runs when invoked through a symlink", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "spawn-tool-profiles-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const link = join(dir, "tool-profiles-link.mjs");
+  symlinkSync(fileURLToPath(new URL("./tool-profiles.mjs", import.meta.url)), link);
+  const result = spawnSync(process.execPath, [link], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /95 of 95 tool stages described/);
 });
