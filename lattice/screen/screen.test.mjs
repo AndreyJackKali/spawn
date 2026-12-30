@@ -21,6 +21,39 @@ test("it says who works on what, for how long and how it ended", () => {
   assert.deepEqual([code.status, code.good], ["Ended with code 2", false]);
   assert.equal(describe(view({ commands: [command(), command()] }), { now }).status, "2 commands running");
   assert.deepEqual([span(0, 59_000), span(0, 3_600_000), size(0), size(1536), size(5 * 1024 ** 2)], ["59 s", "1 h 00 min", "0 B", "1.5 KB", "5.0 MB"]);
+  assert.deepEqual([size(1023.5 * 1024), size(1023.5 * 1024 ** 2), size(Infinity), size(NaN), size(-10)], ["1.0 MB", "1.0 GB", "0 B", "0 B", "0 B"]);
+});
+
+test("stale pictures are hidden when a feed drops live status, and mismatched picture hashes are ignored", async () => {
+  const { feed, all } = feedOf();
+  feed.start(); await tick(5);
+  all[0].say("view", { view: view({ picture: { sha256: "expected-sha" } }) });
+  all[0].say("picture", { sha256: "wrong-sha", media_type: "image/png", untrusted_picture: "AAAA" });
+  assert.equal(feed.now.picture, null);
+  all[0].say("picture", { sha256: "expected-sha", media_type: "image/png", untrusted_picture: 12345 });
+  assert.equal(feed.now.picture, null);
+  all[0].say("picture", { sha256: "expected-sha", media_type: "image/png", untrusted_picture: "AAAA" });
+  assert.equal(feed.now.picture?.sha256, "expected-sha");
+  feed.close();
+
+  const nowState = { view: view({ picture: { sha256: "p1" } }), picture: { sha256: "p1", url: "data:image/png;base64,AAAA" }, end: null, live: true, skew: 0 };
+  const fakeFeed = { now: nowState, start() {}, stop() {}, close() {} };
+  let drawImages = 0;
+  const ctx = sheet();
+  const canvas = { getContext: () => new Proxy(ctx, { get: (target, name) => { if (name === "drawImage") return () => { drawImages++; }; return target[name]; } }) };
+  const T = threeStub(), camera = (z) => ({ getWorldPosition: (into) => { into.set(0, 0, z); return into; } });
+  const loadedImages = [];
+  const screen = createRoomScreen({
+    T, address: () => "", room: "LATCH-03", canvas, feed: () => fakeFeed, now: () => now,
+    image: () => { const img = { width: 320, height: 180, onload: null, set src(v) { this._src = v; loadedImages.push(this); } }; return img; },
+  });
+  loadedImages[0].onload();
+  screen.update(camera(2), 1);
+  assert.equal(drawImages, 1);
+  nowState.live = false;
+  screen.update(camera(2), 2);
+  assert.equal(drawImages, 1, "stale picture must not be painted while disconnected");
+  screen.dispose();
 });
 
 test("every state of a computer has its own words, and an unknown one never passes for awake", () => {

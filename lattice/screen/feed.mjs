@@ -24,8 +24,9 @@ export function createFeed({ address, onChange, EventSource = globalThis.EventSo
     const mine = ++turn;
     let url;
     try { url = await address(); } catch { if (mine === turn) drop(true); return; }
-    if (mine !== turn || !wanted || closed) return;
-    const opened = source = new EventSource(url);
+    if (mine !== turn || !wanted || closed || document?.hidden) return;
+    let opened;
+    try { opened = source = new EventSource(url); } catch { if (mine === turn) drop(true); return; }
     const on = (name, act) => opened.addEventListener(name, (event) => {
       if (opened !== source) return;
       let data;
@@ -33,11 +34,13 @@ export function createFeed({ address, onChange, EventSource = globalThis.EventSo
       quiet(); act(data); say();
     });
     on("view", ({ view }) => {
+      if (!view || typeof view !== "object") return;
       tries = 0;
       Object.assign(now, { view, end: null, live: true, skew: Date.parse(view.at) - Date.now() || 0 });
       if (now.picture && now.picture.sha256 !== view.picture?.sha256) now.picture = null;
     });
     on("picture", ({ sha256, media_type, untrusted_picture }) => {
+      if (typeof sha256 !== "string" || sha256 !== now.view?.picture?.sha256 || typeof untrusted_picture !== "string") return;
       // Only these two, and only as a picture: nothing that a page could run.
       if (media_type === "image/png" || media_type === "image/jpeg") now.picture = { sha256, url: `data:${media_type};base64,${untrusted_picture.replace(/[^A-Za-z0-9+/=]/g, "")}` };
     });
