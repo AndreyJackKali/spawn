@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -106,6 +107,72 @@ test("prepareBuild refuses zero-triangle GLBs, path traversal IDs, and symlinked
     await rm(join(dir, "build.json"));
     await symlink(outside, join(dir, "build.json"));
     await assert.rejects(prepareBuild("north-loft", paths), /must be a regular file/);
+
+    // Restore regular build.json and verify write-path identity, symlink-swap, concurrent-save, and partial-write-error guards.
+    await rm(join(dir, "build.json"));
+    await writeFile(join(dir, "build.json"), initialManifest, "utf8");
+    const bystander = join(dir, ".bystander.tmp");
+    await writeFile(bystander, "keep bystander", "utf8");
+
+    // 1. Partial staged write followed by ENOSPC leaves build.json and bystander intact and removes temp file.
+    let writes = 0;
+    const partialFailIo = {
+      lstat,
+      async open(target, flags, mode) {
+        const fh = await open(target, flags, mode);
+        if ((flags & (constants.O_WRONLY | constants.O_RDWR)) !== 0) {
+          const origWrite = fh.write.bind(fh);
+          fh.write = async (buf, off, len, pos) => {
+            writes += 1;
+            if (writes === 1) return origWrite(buf, off, Math.min(20, len), pos);
+            throw Object.assign(new Error("ENOSPC: disk full"), { code: "ENOSPC" });
+          };
+        }
+        return fh;
+      },
+    };
+    await assert.rejects(prepareBuild("north-loft", paths, partialFailIo), /ENOSPC/);
+    assert.equal(writes, 2);
+    assert.equal(await readFile(join(dir, "build.json"), "utf8"), initialManifest);
+    assert.equal(await readFile(bystander, "utf8"), "keep bystander");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".build.json.prepare-")), []);
+
+    // 2. Concurrent editor save while inspecting chair.glb is preserved intact.
+    const newerEditorSave = JSON.stringify({
+      id: "north-loft",
+      rev: 2,
+      models: [{ id: "chair", file: "chair.glb", sha256: "0".repeat(64), bytes: 1, tris: 4, size_m: [1, 1, 1] }],
+    }, null, 2) + "\n";
+    const concurrentSaveIo = {
+      lstat,
+      async open(target, flags, mode) {
+        if (target.endsWith("chair.glb")) {
+          const editorTmp = join(dir, ".editor-save.tmp");
+          await writeFile(editorTmp, newerEditorSave, "utf8");
+          await rename(editorTmp, join(dir, "build.json"));
+        }
+        return open(target, flags, mode);
+      },
+    };
+    await assert.rejects(prepareBuild("north-loft", paths, concurrentSaveIo), /build\.json changed while preparing/);
+    assert.equal(await readFile(join(dir, "build.json"), "utf8"), newerEditorSave);
+    assert.equal(await readFile(bystander, "utf8"), "keep bystander");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".build.json.prepare-")), []);
+
+    // 3. Mid-flight symlink replacement of build.json before write is refused without clobbering target.
+    const swapSymlinkIo = {
+      lstat,
+      async open(target, flags, mode) {
+        if (target.endsWith("chair.glb")) {
+          await rm(join(dir, "build.json"));
+          await symlink(outside, join(dir, "build.json"));
+        }
+        return open(target, flags, mode);
+      },
+    };
+    await assert.rejects(prepareBuild("north-loft", paths, swapSymlinkIo), /must be a regular file/);
+    assert.equal(await readFile(outside, "utf8"), initialManifest);
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".build.json.prepare-")), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
