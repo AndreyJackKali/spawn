@@ -66,7 +66,7 @@ function pickVersion(byteLen) {
   for (let v = 1; v < VERSION_SPEC.length; v++) {
     if (bitsNeeded <= VERSION_SPEC[v].dataCw * 8) return v;
   }
-  return 8;
+  return null;
 }
 
 function encodeDataCodewords(bytes, spec) {
@@ -74,10 +74,9 @@ function encodeDataCodewords(bytes, spec) {
   const push = (val, len) => {
     for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
   };
-  const maxBytes = Math.min(bytes.length, Math.floor((spec.dataCw * 8 - 12) / 8));
   push(0b0100, 4); // Byte mode
-  push(maxBytes, 8);
-  for (let i = 0; i < maxBytes; i++) push(bytes[i], 8);
+  push(bytes.length, 8);
+  for (const byte of bytes) push(byte, 8);
   const maxBits = spec.dataCw * 8;
   const term = Math.min(4, maxBits - bits.length);
   for (let i = 0; i < term; i++) bits.push(0);
@@ -134,9 +133,7 @@ function bchVersionBits(ver) {
   return (ver << 12) | d;
 }
 
-function buildMatrix(text) {
-  const bytes = new TextEncoder().encode(String(text || ""));
-  const ver = pickVersion(bytes.length);
+function buildMatrix(bytes, ver) {
   const spec = VERSION_SPEC[ver];
   const n = spec.size;
   const cw = encodeDataCodewords(bytes, spec);
@@ -251,8 +248,12 @@ function buildMatrix(text) {
   return { n, grid };
 }
 
+// Return no markup if the full target won't fit. A prefix can point somewhere else.
 export function renderQrSvg(text, { fg = "#46ffa8", bg = "transparent", size = 148, margin = 2 } = {}) {
-  const { n, grid } = buildMatrix(text);
+  const bytes = new TextEncoder().encode(String(text || ""));
+  const ver = pickVersion(bytes.length);
+  if (ver === null) return "";
+  const { n, grid } = buildMatrix(bytes, ver);
   const vb = n + margin * 2;
   const parts = [];
   for (let r = 0; r < n; r++) {
