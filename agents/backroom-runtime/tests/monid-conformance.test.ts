@@ -63,3 +63,16 @@ test('every case is different, and runs for both kinds of agent unless only one 
   assert.deepEqual(CONFORMANCE_CASES.filter((item) => item.executors.length < EXECUTORS.length).map((item) => item.id), ['other-version']);
   for (const item of CONFORMANCE_CASES) assert.equal(item.effect === 'none', item.paidRuns === 0);
 });
+
+test('complete requires discovery even when starting and reading the tool succeed', async () => {
+  const withList = (empty: boolean) => run(undefined, undefined, (reply, raw) => ({
+    raw, reply: reply.kind === 'options' ? { ...reply, tools: empty ? [] : [...reply.tools, 'another-tool'] } : reply,
+  }));
+  const empty = await withList(true);
+  const several = await withList(false);
+  for (const executor of EXECUTORS) {
+    const complete = (receipt: typeof empty) => receipt.results.find((entry) => entry.case === 'complete' && entry.executor === executor)!;
+    assert.deepEqual(complete(empty).problems, [{ step: 0, problem: 'wrong-tools' }]);
+    assert.equal(complete(several).passed, true);
+  }
+});
