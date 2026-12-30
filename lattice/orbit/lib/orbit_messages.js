@@ -29,13 +29,21 @@ export function createOrbitMessages({ root, deps, box, esc, isOpen, controls }) 
     badges();
   }
 
+  function selectThread(id) {
+    if (id === selected) return;
+    const input = root.querySelector("#opChatInput");
+    if (input) thread().draft = input.value;
+    selected = id;
+    if (input) input.value = thread().draft;
+  }
+
   // Only a deliberate notification open can change the active conversation.
   // Incoming lines, roster changes and redraws never divert a reply.
   function focusUnread() {
     sync(deps.getState());
     const direct = [...threads.values()].find(t => t.id && count(t));
-    if (direct) selected = direct.id;
-    else if (threads.has("") && count(threads.get(""))) selected = "";
+    if (direct) selectThread(direct.id);
+    else if (threads.has("") && count(threads.get(""))) selectThread("");
   }
 
   function badges() {
@@ -202,9 +210,8 @@ export function createOrbitMessages({ root, deps, box, esc, isOpen, controls }) 
       root.querySelector("[data-threads]").addEventListener("click", e => {
         const button = e.target.closest("[data-thread]");
         if (!button || !root.contains(button) || !isOpen() || button.dataset.thread === selected) return;
-        selected = button.dataset.thread;
+        selectThread(button.dataset.thread);
         thread().name ||= eligible(deps.getState()).find(p => p.id === selected)?.name || "";
-        input.value = thread().draft;
         update(deps.getState(), true);
       });
       input.addEventListener("input", () => {
@@ -225,7 +232,7 @@ export function createOrbitMessages({ root, deps, box, esc, isOpen, controls }) 
     const input = root.querySelector("#opChatInput");
     if (!input || !isOpen()) return;
     if (st.roomInTransit) return update(st);
-    const text = input.value.trim().slice(0, 140);
+    const text = input.value.trim().slice(0, 140).replace(/[\uD800-\uDBFF]$/, "");
     if (!text) return;
     const t = thread();
     if (!present(st) || !deps.sendRoomChat?.(text, selected)) {
