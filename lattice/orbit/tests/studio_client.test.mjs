@@ -21,6 +21,20 @@ test("Markdown links and images keep their labels without URL fragments or marke
   assert.equal(sanitizeModelDesc("[https://example.com](https://example.com)", "Default"), "Default");
 });
 
+test("Markdown links keep only the label for angle-delimited destinations", () => {
+  assert.equal(sanitizeModelDesc("[Fast](<https://example.com/docs>) for art"), "Fast for art");
+  assert.equal(sanitizeModelDesc('[Fast](<https://example.com/a b)> "Docs") for art'), "Fast for art");
+});
+
+test("Markdown titles and nested destination parentheses stay out of descriptions", () => {
+  for (const title of ['"Documentation"', "'Documentation'", "(Documentation)"]) {
+    assert.equal(sanitizeModelDesc(`[Fast](https://example.com/docs ${title}) for art`), "Fast for art");
+  }
+  assert.equal(sanitizeModelDesc('![Fast](https://example.com/a(b(c)) "Docs (v2)" ) for art'), "Fast for art");
+  assert.equal(sanitizeModelDesc('[Fast](https://example.com/a\\)b "A \\"guide\\"") for art'), "Fast for art");
+  assert.equal(sanitizeModelDesc('[Fast](https://example.com/docs) "Sketch" for art'), 'Fast "Sketch" for art');
+});
+
 test("the description limit reserves the ellipsis without splitting emoji", () => {
   assert.equal(sanitizeModelDesc("a".repeat(70) + "🚀more"), "a".repeat(70) + "…");
   assert.equal(sanitizeModelDesc("a".repeat(69) + "🚀more"), "a".repeat(69) + "🚀…");

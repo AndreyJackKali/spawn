@@ -129,26 +129,39 @@ export const APOGEE_SKILLS_LOCAL = [
   { id: "media-video", name: "Veo / Seedance / Aleph Motion Lab", category: "VIDEO", priceUsd: "0.22–0.60", rooms: ["120", "010"], action: "media-video", summary: "Image-to-video loops and video-to-video scene edits from reference frames." },
 ];
 
+function bareUrlEnd(input, end) {
+  // A URL can contain balanced parentheses or an IPv6 host.
+  const closers = [];
+  for (; end < input.length; end++) {
+    const c = input[end];
+    if (/[\s<>]/.test(c)) break;
+    if (c === "\\") {
+      if (/[()[\]\\]/.test(input[end + 1])) end++;
+      continue;
+    }
+    if (c === "(") closers.push(")");
+    if (c === "[") closers.push("]");
+    if ((c === ")" || c === "]") && closers.pop() !== c) break;
+  }
+  return end;
+}
+
 function stripModelLinks(input) {
-  // A URL can contain balanced parentheses or an IPv6 host. Leave enclosing
-  // punctuation in the prose, consuming a Markdown link's own closing paren.
-  const link = /(?:!?\[([^\[\]\r\n]*)\]\(\s*)?https?:\/\//gi;
+  const link = /(?:!?\[([^\[\]\r\n]*)\]\(\s*(<)?)?https?:\/\//gi;
+  // Angle-delimited destinations may contain spaces and unbalanced parentheses.
+  const angleEnd = /(?:\\.|[^<>\\\r\n])*>/y;
+  const linkEnd = /(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?\s*\)/y;
   let text = "", start = 0, match;
   while ((match = link.exec(input))) {
-    const label = match[1];
+    const [, label, angle] = match;
     text += input.slice(start, match.index);
-    const closers = [];
-    let end = link.lastIndex;
-    for (; end < input.length; end++) {
-      const c = input[end];
-      if (/[\s<>]/.test(c)) break;
-      if (c === "(") closers.push(")");
-      if (c === "[") closers.push("]");
-      if ((c === ")" || c === "]") && closers.pop() !== c) break;
-    }
+    angleEnd.lastIndex = link.lastIndex;
+    let end = angle && angleEnd.test(input) ? angleEnd.lastIndex : bareUrlEnd(input, link.lastIndex);
     if (label !== undefined) {
       text += label.replace(/https?:\/\/\S+/gi, "");
-      if (input[end] === ")") end++;
+      // Only consume a title if the link closes immediately after it.
+      linkEnd.lastIndex = end;
+      if (linkEnd.test(input)) end = linkEnd.lastIndex;
     } else if ([")", "]", ">"].includes(input[end])) {
       text = text.trimEnd();
       if (["()", "[]", "<>"].includes(text.slice(-1) + input[end])) {
