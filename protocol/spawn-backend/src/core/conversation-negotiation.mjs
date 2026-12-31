@@ -155,7 +155,15 @@ function parseProposal(p) {
 /** The participation-terms digest an invitee must present to `join`. */
 export const termsDigest = (conversationId, terms) => hash([NEGOTIATION_VERSION, 'terms', conversationId, terms]);
 
-const DEFAULT_LIMITS = {conversations: 1024, messagesPerConversation: 4096, requestsPerConversation: 64, draftsPerConversation: 64, targets: 256, pageSize: 100};
+const DEFAULT_LIMITS = {conversations: 1024, messagesPerConversation: 4096, requestsPerConversation: 64, draftsPerConversation: 64, targets: 256, pageSize: 100, openOriginalsPerConversation: 256};
+// Both open receipt shapes retain the thread and terms digest. This sparse
+// expression index covers legacy and future originals without guessing the
+// operation from an opaque id, rewriting the ledger, or evicting old keys.
+// A malformed retained payload remains a corrupt original on replay; it must
+// not abort index creation or make unrelated valid opens fail.
+const OPEN_ORIGINAL_THREAD_SQL = `CASE WHEN json_valid(response) THEN
+  CASE WHEN json_type(response,'$.conversation_id')='text' AND json_type(response,'$.terms_sha256')='text'
+    THEN json_extract(response,'$.conversation_id') END END`;
 const READ = 'conversations:read', WRITE = 'conversations:write';
 const ACTIONS = {
   register_target: WRITE, list_targets: READ, open: WRITE, join: WRITE, send: WRITE, agree: WRITE,
@@ -177,8 +185,12 @@ export class ConversationNegotiation {
     const l = {...DEFAULT_LIMITS};
     for (const [k, v] of Object.entries(limits)) { check(Object.hasOwn(DEFAULT_LIMITS, k) && isCount(v) && v > 0 && v <= DEFAULT_LIMITS[k]); l[k] = v; }
     this.store = store; this.sql = store.sql; this.access = access; this.limits = Object.freeze(l);
-    store.pinPolicy('conversation-negotiation', {version: NEGOTIATION_VERSION, ...l});
+    // Keep the original v1 policy bytes unchanged on databases created by
+    // older writers; pin only the new cap separately on first upgrade.
+    const {openOriginalsPerConversation, ...retainedLimits} = l;
+    store.pinPolicy('conversation-negotiation', {version: NEGOTIATION_VERSION, ...retainedLimits});
     store.atomic(() => {
+      store.pinPolicy('conversation-negotiation-open-originals', {version: NEGOTIATION_VERSION, openOriginalsPerConversation});
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_targets_v1(target_ref TEXT PRIMARY KEY,principal_key TEXT NOT NULL UNIQUE,body TEXT NOT NULL)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_threads_v1(id TEXT PRIMARY KEY,body TEXT NOT NULL)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_members_v1(conversation_id TEXT NOT NULL,principal_key TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(conversation_id,principal_key))');
@@ -187,6 +199,7 @@ export class ConversationNegotiation {
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_requests_v1(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,body TEXT NOT NULL)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_drafts_v1(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,body TEXT NOT NULL)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_originals_v1(id TEXT PRIMARY KEY,request_sha256 TEXT NOT NULL,response TEXT NOT NULL)');
+      this.sql.exec(`CREATE INDEX IF NOT EXISTS conversation_open_originals_thread_v1 ON conversation_originals_v1(${OPEN_ORIGINAL_THREAD_SQL}) WHERE ${OPEN_ORIGINAL_THREAD_SQL} IS NOT NULL`);
     });
   }
 
@@ -249,13 +262,29 @@ export class ConversationNegotiation {
     const id = hash([NEGOTIATION_VERSION, 'original', op, who.project_ref, who.installation_ref, key]);
     const digest = hash([NEGOTIATION_VERSION, op, request]);
     const row = one(this.sql, 'SELECT request_sha256,response FROM conversation_originals_v1 WHERE id=?', id);
-    if (!row) return {id, digest, prior: null};
+    if (!row) return {id, digest, op, prior: null};
     check(row.request_sha256 === digest, 'CONVERSATION_ORIGINAL_CONFLICT');
     const prior = parseRow(row.response);
     check(validOriginalResponse(op, prior, request), 'CONVERSATION_CORRUPT');
-    return {id, digest, prior};
+    return {id, digest, op, prior};
   }
-  remember(o, response) { this.sql.exec('INSERT INTO conversation_originals_v1 VALUES(?,?,?)', o.id, o.digest, canonicalJson(response)); return response; }
+  remember(o, response) {
+    if (o.op === 'open' || o.op === 'spawn_open_conversation') {
+      // Count actual retained rows, including both records of a descriptor
+      // open, inside the caller's existing atomic transaction. Bound the
+      // indexed scan even for a legacy database already over the new cap.
+      // A tool open that needs two rows rolls back all its nested effects if
+      // either reservation cannot fit. Exact retained replays return before
+      // this point and no original is ever removed.
+      const count = one(this.sql, `SELECT count(*) n FROM (
+        SELECT 1 FROM conversation_originals_v1
+        WHERE ${OPEN_ORIGINAL_THREAD_SQL}=? LIMIT ?
+      )`, response.conversation_id, this.limits.openOriginalsPerConversation);
+      check(count.n < this.limits.openOriginalsPerConversation, 'CONVERSATION_CAPACITY');
+    }
+    this.sql.exec('INSERT INTO conversation_originals_v1 VALUES(?,?,?)', o.id, o.digest, canonicalJson(response));
+    return response;
+  }
   summary(t, who) {
     const m = this.member(t.id, who), counterpart = t.parties.find(p => principalKey(p) !== principalKey(who));
     check(m && t.parties.some(p => principalKey(p) === principalKey(who)) && counterpart, 'CONVERSATION_CORRUPT');
