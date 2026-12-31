@@ -135,14 +135,13 @@ function moves(text: string): boolean {
   const inside = /^(?:#|data:image\/(?:png|jpeg|gif|webp);base64,)/i;
   for (const [, double, single, bare] of text.matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) if (!inside.test((double ?? single ?? bare ?? '').trim())) return true;
   for (const [, address] of text.matchAll(/url\(\s*(?:["']|&quot;|&apos;)?([^)]*)/gi)) if (!inside.test(address!.trim())) return true;
-  // `image-set("https://…")` loads an address without `url(`. An escape inside a style could spell any of the above.
+  // `image-set("https://…")` loads an address without `url(`. A CSS escape
+  // can spell any of the above. This lexical filter cannot reliably isolate
+  // style bodies from XML attributes, comments, CDATA or decoded quotes, so
+  // reject *any* backslash in a document containing CSS. A doubtful file is
+  // refused, not cleaned, even if the backslash belongs to a plain text label.
   if (/@import|image-set\(/i.test(text)) return true;
-  for (const [, double, single] of text.matchAll(/[\s/"']style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
-    if (plainText(double ?? single ?? '').includes('\\')) return true;
-  }
-  for (const [, css] of text.matchAll(/<(?:[\w.-]+:)?style\b[^>]*>([\s\S]*?)(?:<\/(?:[\w.-]+:)?style\s*>|$)/gi)) {
-    if (plainText(css!).includes('\\')) return true;
-  }
+  if (text.includes('\\') && /<\s*(?:[\w.-]+:)?style\b|[\s/"'](?:[\w.-]+:)?style\s*=/i.test(text)) return true;
   return false;
 }
 

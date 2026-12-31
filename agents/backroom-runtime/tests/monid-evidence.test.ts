@@ -345,7 +345,7 @@ test('an SVG is kept only as a still picture', async () => {
   for (const text of [`${open}<rect width="1"/></svg>`, `<?xml version="1.0"?>\n<!-- made by a tool -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">${open}<g/></svg>`,
     `${open}<style>.a{fill:url(#g)}</style><use xlink:href="#a"/><image href="data:image/png;base64,iVBO"/><text>Based on a map</text></svg>`,
     `${open}<style>.b{fill:&#117;rl(#g)}</style><text>Fish &amp; chips &lt; 5 &#8364; caf&#xE9; &#1114112;</text><rect style="font-family:&quot;Inter&quot;"/></svg>`,
-    `${open}<rect style="fill:red"/><text>C:\\dir\\file.png</text></svg>`]) assert.equal(await importing(text), 'stored', text);
+    `${open}<rect fill="red"/><text>C:\\dir\\file.png</text></svg>`, `${open}<rect style="fill:red"/><text>Local file</text></svg>`]) assert.equal(await importing(text), 'stored', text);
   for (const inner of ['<script>x()</script>', '<s:script/>', '<ScRiPt/>', '<foreignObject><body/></foreignObject>', '<rect onload="x()"/>', '<rect/onclick=x()>', '<a href="javascript:x()"/>', '<a xlink:href="&#106;avascript:x()"/>',
     '<image href="https://example.com/pixel.png"/>', "<use href='https://example.com/a.svg#b'/>", '<image href="data:image/svg+xml;base64,PHN2Zz4="/>', '<style>@import "https://example.com/a.css";</style>', '<rect style="fill:url(https://example.com/a)"/>',
     '<style>a{b:\\75rl(https://example.com)}</style>', '<set attributeName="href" to="javascript:x()"/>', '<set attributeName="onclick" to="x()"/>',
@@ -355,6 +355,15 @@ test('an SVG is kept only as a still picture', async () => {
     '<style>a{background:image-set("https://example.com/a.png" 1x)}</style>', '<rect style="background:-webkit-IMAGE-SET(\'https://example.com/a.png\' 1x)"/>', '<style>a{background:image&#45;set("https://example.com/a.png" 1x)}</style>',
     '<rect fill="url&lpar;https://example.com/a)"/>', '<style><![CDATA[a{b:\\75rl(https://example.com)}]]></style>', '<text>&#99999999;</text><script/>',
     '<rect style="font-family:&quot;a&quot;;background:&#92;75rl(https://example.com/a)"/>', "<rect style='font-family:&apos;a&apos;;background:&#92;75rl(https://example.com/a)'/>",
+    "<style><![CDATA[/*</style>*/ rect{fill:\\75rl(https://example.com/a)}]]></style>",
+    "<style><!--</style>-->rect{fill:\\75rl(https://example.com/a)}</style>",
+    "<g data-x=' style=\"' style=\"background:\\75rl(https://example.com/a)\"/>",
+    "<rect style=\"fill:red\"/><text>C:\\dir\\file.png</text>",
+    "<rect style=background:\\75rl(https://example.com/a)>",
+    "<style media=\"all\" data-x=\"a>b\">a{fill:\\75rl(https://example.com/a)}</style>",
+    "<style><![CDATA[a{fill:&#92;75rl(https://example.com/a)}]]></style>",
+    "<g data-x=' style=\"' style=\"background:&#92;75rl(https://example.com/a)\"/>",
+    "<set attributeName=\"src\" to=\"https://example.com/a\"/>",
     '<rect width="1" height="1"><set attributeName="style" to="background:\\75rl(https://example.com/a)"/></rect>']) assert.equal(await importing(`${open}${inner}</svg>`), 'ACTIVE_CONTENT', inner);
   assert.equal(await importing(`<!DOCTYPE svg [<!ENTITY x "y">]>${open}</svg>`), 'CONTENT_MISMATCH');
   assert.equal(await importing(`<?xml-stylesheet href="#a"?>${open}</svg>`), 'ACTIVE_CONTENT');
