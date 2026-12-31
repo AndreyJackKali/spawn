@@ -98,6 +98,17 @@ export function requirePlainName(value: string, code: string): void {
 }
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
   const host = validatedLaunchHost(value, maxBytes, true);
+  // WHATWG parsing resolves dot segments before any fetcher sees the URL, so
+  // a stored URI naming /public/../private.json (or its %2e spellings) is
+  // fetched as /private.json: the resource reviewed is not the resource
+  // retrieved, the same stored-vs-checked gap the percent-authority refusal
+  // closes for the host. New writes only, like .example: stored launch/receipt
+  // reconstruction keeps the old rule. Dotted filenames stay valid.
+  const rawPath = (value as string).replace(/^https:\/\/[^/]*/i, '');
+  requireCondition(!rawPath.split('/').some(segment => {
+    const decoded = segment.replace(/%2e/gi, '.');
+    return decoded === '.' || decoded === '..';
+  }), 'INVALID_PUBLIC_URL');
   // RFC 2606 reserves the .example TLD. Second-level names such as example.com remain valid.
   requireCondition(!host.endsWith('.example'), 'INVALID_PUBLIC_URL');
   // Delegated TLDs are letters only (ccTLD/gTLD) or xn-- punycode for IDN
