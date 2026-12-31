@@ -35,7 +35,7 @@
 		"agents": "0.20.1",
 		"hono": "$hono",
 		"undici": "7.30.2",
-		"ws": "8.23.0",
+		"ws": "8.23.4",
 		"@modelcontextprotocol/sdk": "1.32.2",
 		"@modelcontextprotocol/client": "2.4.0",
 		"@modelcontextprotocol/server": "2.4.0",
