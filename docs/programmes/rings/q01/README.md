@@ -8,7 +8,8 @@ The accepted native requirement and release registers retain authority. This dir
 
 | File | Purpose |
 | --- | --- |
-| `baseline.json` | Public repository/PR pins and changed files, source references, collision guidance, 60-unit index, 123-record crosswalk, explicit unresolved handoffs. |
+| `baseline.json` | Retained November 23 public repository/PR pins and changed files, source references, collision guidance, 60-unit index, 123-record crosswalk, explicit unresolved handoffs. |
+| `source-refresh-2026-12-31.json` | Separate dated public source/PR observation. It does not rewrite historical pins or reconcile native acceptance. |
 | `schema.json` | Versioned JSON Schema with the exact programme, historical and mandatory handoff ID sets, plus the retained historical acceptance groups. Objects reject unrecognized fields. |
 | `validate.mjs` | Dependency-free shape and semantic checks, including the separate reconciliation gate. |
 | `validate.test.mjs` | Focused positive and negative fixtures for integrity, public boundaries and unresolved completion. |
@@ -18,7 +19,22 @@ The accepted native requirement and release registers retain authority. This dir
 | `profile-register.validate.mjs` | Structural validator for the register; `production_authorized` is always false. |
 | `profile-register.test.mjs` | Fixture cases for the profile-register validator, run in CI. |
 
-## Observed public sources
+## Dated source refresh (2026-12-31)
+
+The [December 31 source observation](source-refresh-2026-12-31.json) records public Git and PR metadata separately from the November baseline. Its capture window and final open-PR inventory time are explicit; the open PR list changed during capture.
+
+| Repository | Observed main | Exact non-tree entries | Final observed open PRs |
+| --- | --- | ---: | --- |
+| Core | [`8a078ff4`](https://github.com/Spawn-Backrooms/spawn/tree/8a078ff49c7297f17f3dd0eff7283b0704c4c10a) | 2,640 | [#7773](https://github.com/Spawn-Backrooms/spawn/pull/7773), [#7774](https://github.com/Spawn-Backrooms/spawn/pull/7774) |
+| Rings | [`510b9431`](https://github.com/Spawn-Backrooms/backroom-rings/tree/510b94312dbb6c04e0c948decfc896c9269aa4c9) | 2,774 | None at the final inventory time |
+
+Both recursive tree inventories reported `truncated: false`. The 12 PRs retained from the historical reference are all closed according to GitHub: six marked merged and six closed unmerged. Their historical and final head/base/file references remain visible; incorporation into canonical native source is unassessed. The two current open drafts had no shared paths with each other or the historical PR files; this is a path-overlap observation only, not a semantic integration verdict or permission to edit. The Rings package and root lock manifest both identify `@spawn-backrooms/backroom-rings@0.1.0-dev.5`; the package declares `private: true`. Neither installation nor production qualification was run by this refresh.
+
+To reproduce immutable source observations, inspect each pinned `baseline_tree` and `tree` using `git ls-tree -r --full-tree <tree-sha>` in the corresponding local public checkout, or GitHub's read-only `GET /repos/{owner}/{repo}/git/trees/{tree_sha}?recursive=1`. Compare non-tree entries by exact path, object type, mode and SHA, retaining absence explicitly; reject truncated results. Source references resolve at their recorded commit and blob. The recorded path inventory is the union of the baseline PR paths, the final historical PR paths and final observed open PR paths; group by path to reproduce collision lists. For mutable PR metadata, read `GET /repos/{owner}/{repo}/pulls?state=open&per_page=100&page=1` (paginate until exhausted), each `GET .../pulls/{number}` and `GET .../pulls/{number}/files?per_page=100&page=1` (paginate, match the declared changed-file count and recheck head/base). A later observation can legitimately differ; create a new dated record, never alter the retained historical evidence to imply current acceptance.
+
+The refresh supplies public source and overlap evidence for Q01 only. It does not change the 60-unit or 123-record projection, owners, canonical export mapping, accepted scope, current native source, tests, serving, enabling, qualification or release. All five historical handoffs are still unresolved in this observation. No new implementation or production authority is established.
+
+## Historical public sources (2026-11-23)
 
 The branch and PR observations cover **2026-11-23 12:37:29–12:43:27 UTC**. They are a dated snapshot; refresh the affected head and file ownership immediately before overlapping writes. Source presence and a PR's recorded test results are distinct from tests independently run for this projection.
 
