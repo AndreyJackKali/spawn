@@ -178,6 +178,14 @@ export const backroomManifestSchema = v.pipe(v.strictObject({
     manifest.campus_id === 'C' + manifest.site.slice(4, 6) &&
     (!manifest.video_tool || manifest.archetype === 'video'),
   'Manifest campus must match its site and video_tool requires a video archetype',
+), v.check(
+  // A blueprint executes its defined stages; only non-blueprint sources
+  // may use the runner's synthetic custodian-duty fallback.
+  (manifest) => (manifest.source_kind === 'blueprint') === (manifest.native_stages.length > 0),
+  'Blueprint source must have native stages and non-blueprint sources must not',
+), v.check(
+  (manifest) => manifest.source_kind !== 'blueprint' || manifest.definition_sha256 !== null,
+  'Blueprint source requires its definition digest',
 ));
 export type BackroomManifest = v.InferOutput<typeof backroomManifestSchema>;
 
