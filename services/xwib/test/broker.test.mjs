@@ -423,3 +423,35 @@ test("an operator can stage the first closed world before assigning credentials"
   assert.equal((await fetch("/xwib/start?world=garden")).status, 403);
   assert.equal((await fetch("/.well-known/xwib-world.json")).status, 200);
 });
+
+test("worker network canonicalizes zero-padded IPv6 /64 prefixes and keeps IPv4-mapped clients distinct", async () => {
+  const { network } = await import("../worker.mjs");
+  assert.equal(network(""), "unknown");
+  assert.equal(network(null), "unknown");
+  assert.equal(network("198.51.100.7"), "198.51.100.7");
+  assert.equal(network("2001:db8::1"), "2001:db8:0:0");
+  assert.equal(network("2001:0db8:0000:0000:abcd:0001:0002:0003"), "2001:db8:0:0");
+  assert.equal(network("[2001:0DB8:0001:0002::9]%eth0"), "2001:db8:1:2");
+  assert.equal(network("::ffff:198.51.100.7"), "198.51.100.7");
+  assert.equal(network("0:0:0:0:0:ffff:198.51.100.7"), "198.51.100.7");
+  assert.equal(network("::ffff:c633:6407"), "198.51.100.7");
+  assert.notEqual(network("::ffff:198.51.100.7"), network("::ffff:203.0.113.9"));
+  assert.equal(network("2001:db8::1::2"), "unknown");
+  assert.equal(network("::ffff:999.1.2.3"), "unknown");
+});
+
+test("registry supports IPv6 loopback in local mode and rejects non-URL or missing config cleanly", () => {
+  const { env, route } = setup();
+  const localRegistry = registry(
+    {
+      ...env,
+      XWIB_ORIGIN: "http://[::1]:8787",
+      XWIB_ROUTES: JSON.stringify([{ ...route, origin: "http://[::1]:8788" }]),
+    },
+    true,
+  );
+  assert.equal(localRegistry.routes.get("garden").origin, "http://[::1]:8788");
+  assert.throws(() => registry({ ...env, XWIB_ORIGIN: "http://[::1]:8787" }, false), /Invalid portal configuration/);
+  assert.throws(() => registry({ ...env, XWIB_ORIGIN: "not-a-url" }), /Invalid portal configuration/);
+  assert.throws(() => registry({ ...env, XWIB_ROUTES: undefined }), /Invalid portal configuration/);
+});

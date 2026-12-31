@@ -71,7 +71,7 @@ export function paint(ctx, model, { theme = THEME, far = false, picture = null, 
   if (side) {
     const x = width - EDGE - side;
     let down = 178;
-    if (picture) {
+    if (picture && picture.width > 0 && picture.height > 0) {
       const scale = Math.min(side / picture.width, 280 / picture.height), w = picture.width * scale, h = picture.height * scale;
       ctx.drawImage(picture, x, down - 30, w, h); ctx.strokeStyle = t.line; ctx.lineWidth = 2; ctx.strokeRect(x, down - 30, w, h);
       down += h + 40;

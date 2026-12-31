@@ -11,9 +11,9 @@
  *   node lattice/builds.mjs plan ID > plan.svg       a floor plan of a room, for the reviewer
  *   node lattice/builds.mjs approve ID --by HANDLE   maintainers only: approve exactly this version
  */
-import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { constants, realpathSync } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -33,11 +33,124 @@ export const PATHS = {
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const pretty = (value) => JSON.stringify(value, null, 1).replace(/\[\n\s+((?:[^[\]{}]|\[\])*?)\n\s+\]/g, (_, row) => `[${row.replace(/\n\s+/g, " ")}]`) + "\n";
 
-async function readRegularFile(path, maxBytes) {
-  const info = await lstat(path);
-  if (!info.isFile()) throw new Error("must be a regular file");
-  if (info.size > maxBytes) throw new Error(`is over ${maxBytes} bytes`);
-  return readFile(path);
+const BUILD_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const NOFOLLOW_READ = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+const EXCL_STAGE_WRITE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0);
+const xmlEscape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function assertBuildId(id) {
+  if (typeof id !== "string" || !BUILD_ID.test(id)) throw new Error("build id must be lowercase letters, digits and hyphens");
+}
+
+async function readPinnedRegularFile(path, maxBytes, io = {}) {
+  const ioLstat = io.lstat ?? lstat;
+  const ioOpen = io.open ?? open;
+  const pre = await ioLstat(path);
+  if (pre.isSymbolicLink() || !pre.isFile()) throw new Error("must be a regular file");
+  if (pre.size > maxBytes) throw new Error(`is over ${maxBytes} bytes`);
+  let fh;
+  try {
+    fh = await ioOpen(path, NOFOLLOW_READ);
+  } catch (err) {
+    if (err?.code === "ELOOP") throw new Error("must be a regular file");
+    throw err;
+  }
+  try {
+    const info = await fh.stat({ bigint: true });
+    if (!info.isFile()) throw new Error("must be a regular file");
+    const expectedSize = Number(info.size);
+    if (expectedSize > maxBytes) throw new Error(`is over ${maxBytes} bytes`);
+    const buf = Buffer.allocUnsafe(expectedSize + 1);
+    let offset = 0;
+    while (offset <= expectedSize) {
+      const { bytesRead } = await fh.read(buf, offset, buf.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > maxBytes) throw new Error(`is over ${maxBytes} bytes`);
+    if (offset !== expectedSize) throw new Error("file changed size while reading");
+    return { bytes: buf.subarray(0, offset), stat: info };
+  } finally {
+    await fh.close();
+  }
+}
+
+async function readRegularFile(path, maxBytes, io = {}) {
+  const { bytes } = await readPinnedRegularFile(path, maxBytes, io);
+  return bytes;
+}
+
+async function verifyBuildFileUnchanged(path, original, ioLstat, ioOpen) {
+  const pre = await ioLstat(path);
+  if (pre.isSymbolicLink() || !pre.isFile()) throw new Error("must be a regular file");
+  let fh;
+  try {
+    fh = await ioOpen(path, NOFOLLOW_READ);
+  } catch (err) {
+    if (err?.code === "ELOOP") throw new Error("must be a regular file");
+    throw err;
+  }
+  try {
+    const info = await fh.stat({ bigint: true });
+    if (!info.isFile()) throw new Error("must be a regular file");
+    if (
+      info.dev !== original.stat.dev ||
+      info.ino !== original.stat.ino ||
+      info.size !== original.stat.size ||
+      info.mtimeNs !== original.stat.mtimeNs
+    ) {
+      throw new Error(`build.json changed while preparing: ${path}`);
+    }
+    const verifyBuf = Buffer.allocUnsafe(original.bytes.byteLength + 1);
+    let offset = 0;
+    while (offset <= original.bytes.byteLength) {
+      const { bytesRead } = await fh.read(verifyBuf, offset, verifyBuf.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset !== original.bytes.byteLength || Buffer.compare(verifyBuf.subarray(0, offset), original.bytes) !== 0) {
+      throw new Error(`build.json changed while preparing: ${path}`);
+    }
+  } finally {
+    await fh.close();
+  }
+}
+
+async function writeBuildFileIfUnchanged(path, original, text, io = {}) {
+  const ioLstat = io.lstat ?? lstat;
+  const ioOpen = io.open ?? open;
+  const ioRename = io.rename ?? rename;
+  const ioUnlink = io.unlink ?? unlink;
+
+  const pre = await ioLstat(path);
+  if (pre.isSymbolicLink() || !pre.isFile()) throw new Error("must be a regular file");
+
+  const tmpPath = join(dirname(path), `.build.json.prepare-${process.pid}-${randomBytes(8).toString("hex")}.tmp`);
+  const mode = Number((original.stat.mode ?? 0o644n) & 0o777n) || 0o644;
+  let tmpFh = await ioOpen(tmpPath, EXCL_STAGE_WRITE, mode);
+  let tmpCreated = true;
+  try {
+    const bytes = Buffer.from(text, "utf8");
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesWritten } = await tmpFh.write(bytes, offset, bytes.length - offset, offset);
+      if (!Number.isInteger(bytesWritten) || bytesWritten <= 0) {
+        throw new Error(`failed to write staged build.json: ${tmpPath}`);
+      }
+      offset += bytesWritten;
+    }
+    const toClose = tmpFh;
+    tmpFh = null;
+    await toClose.close();
+
+    await verifyBuildFileUnchanged(path, original, ioLstat, ioOpen);
+    await ioRename(tmpPath, path);
+    tmpCreated = false;
+  } catch (err) {
+    if (tmpFh) await tmpFh.close().catch(() => {});
+    if (tmpCreated) await ioUnlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }
 const readJson = async (path, maxBytes) => parseStrictJson(utf8.decode(await readRegularFile(path, maxBytes)));
 
@@ -46,7 +159,7 @@ const EXTENSION = /^KHR_(?:materials_[a-z_]+|texture_transform|lights_punctual)$
 /** Text hidden inside a model file: links and credits of another author, or an extension that could do more than draw. */
 export function glbErrors(glb) {
   const info = inspectGlb(glb);
-  const gltf = JSON.parse(utf8.decode(glb.subarray(20, 20 + glb.readUInt32LE(12))));
+  const gltf = parseStrictJson(utf8.decode(glb.subarray(20, 20 + glb.readUInt32LE(12))));
   const errors = [];
   for (const ext of new Set([...(gltf.extensionsUsed ?? []), ...(gltf.extensionsRequired ?? [])]))
     if (!EXTENSION.test(ext)) errors.push("uses a model extension that isn't on the allowed list");
@@ -54,7 +167,14 @@ export function glbErrors(glb) {
     if (typeof value === "string") {
       const found = blockedText(value);
       if (found) errors.push(`holds ${found} inside the model file`);
-    } else if (value && typeof value === "object") Object.values(value).forEach(scan);
+    } else if (Array.isArray(value)) {
+      value.forEach(scan);
+    } else if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) {
+        scan(k);
+        scan(v);
+      }
+    }
   };
   scan(gltf);
   return { info, errors: [...new Set(errors)] };
@@ -159,23 +279,36 @@ export async function addBuild(build, paths = PATHS) {
 }
 
 /** Fill in what a model's .glb says about itself. */
-export async function prepareBuild(id, paths = PATHS) {
+export async function prepareBuild(id, paths = PATHS, io = {}) {
+  assertBuildId(id);
+  const ioLstat = io.lstat ?? lstat;
   const dir = join(paths.builds, id);
-  const build = await readJson(join(dir, "build.json"), MAX_BUILD_BYTES);
-  for (const model of build.models.filter((m) => m.file)) {
-    if (!/^[a-z0-9][a-z0-9_-]{0,80}\.glb$/.test(model.file)) throw new Error("file must be a plain .glb file name");
-    const glb = await readRegularFile(join(dir, model.file), MAX_GLB_BYTES);
+  const dirInfo = await ioLstat(dir);
+  if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) throw new Error("build folder must be a regular directory");
+  const buildPath = join(dir, "build.json");
+  const pinnedBuild = await readPinnedRegularFile(buildPath, MAX_BUILD_BYTES, io);
+  const build = parseStrictJson(utf8.decode(pinnedBuild.bytes));
+  if (!build || typeof build !== "object" || Array.isArray(build) || !Array.isArray(build.models)) {
+    throw new Error("build.json models must be an array");
+  }
+  for (const model of build.models) {
+    if (!model || typeof model !== "object" || Array.isArray(model)) throw new Error("every model entry must be an object");
+    if (!model.file) continue;
+    if (typeof model.file !== "string" || !/^[a-z0-9][a-z0-9_-]{0,80}\.glb$/.test(model.file)) throw new Error("file must be a plain .glb file name");
+    const glb = await readRegularFile(join(dir, model.file), MAX_GLB_BYTES, io);
     const info = inspectGlb(glb);
+    if (info.tris <= 0) throw new Error(`${model.file} has no triangles`);
     Object.assign(model, {
       sha256: createHash("sha256").update(glb).digest("hex"), bytes: glb.byteLength, tris: info.tris,
       size_m: info.size_m.map((n) => Math.max(0.001, Math.round(n * 1000) / 1000)),
     });
   }
-  await writeFile(join(dir, "build.json"), pretty(build));
+  await writeBuildFileIfUnchanged(buildPath, pinnedBuild, pretty(build), io);
 }
 
 /** Approve exactly the version in the folder. Any later edit has another digest and is not approved. */
 export async function approveBuild(id, by, paths = PATHS, today = new Date().toISOString().slice(0, 10)) {
+  assertBuildId(id);
   const errors = await buildDirErrors(join(paths.builds, id));
   if (errors.length) throw new Error(errors.join("\n"));
   if (!(await maintainerHandles(paths)).has(String(by).toLowerCase())) throw new Error("only a maintainer named in CODEOWNERS can approve");
@@ -193,8 +326,8 @@ export function floorPlan({ room }) {
   const X = (x) => ((x + ENVELOPE.half_x) * s).toFixed(1);
   const Z = (z) => ((z + ENVELOPE.half_z) * s).toFixed(1);
   const pieces = room.parts.map(([shape, x, , z, w, , d, turn, colour], i) =>
-    `<g transform="translate(${X(x)} ${Z(z)}) rotate(${-turn})"><rect x="${(-w * s) / 2}" y="${(-d * s) / 2}" width="${w * s}" height="${d * s}" fill="${colour}" fill-opacity=".75" stroke="#111"/></g><text x="${X(x)}" y="${Z(z)}">${i} ${shape}</text>`);
-  const lights = room.lights.map(([, x, , z, colour]) => `<circle cx="${X(x)}" cy="${Z(z)}" r="9" fill="none" stroke="${colour}" stroke-width="4"/>`);
+    `<g transform="translate(${X(x)} ${Z(z)}) rotate(${-turn})"><rect x="${(-w * s) / 2}" y="${(-d * s) / 2}" width="${w * s}" height="${d * s}" fill="${xmlEscape(colour)}" fill-opacity=".75" stroke="#111"/></g><text x="${X(x)}" y="${Z(z)}">${i} ${xmlEscape(shape)}</text>`);
+  const lights = room.lights.map(([, x, , z, colour]) => `<circle cx="${X(x)}" cy="${Z(z)}" r="9" fill="none" stroke="${xmlEscape(colour)}" stroke-width="4"/>`);
   const [w, h] = [ENVELOPE.half_x * 2 * s, ENVELOPE.half_z * 2 * s];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" font-family="sans-serif" font-size="13" text-anchor="middle"><rect width="${w}" height="${h}" fill="#e8e8e8"/>${pieces.join("")}${lights.join("")}</svg>\n`;
 }

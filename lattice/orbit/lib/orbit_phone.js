@@ -1218,7 +1218,7 @@ export function createOrbitPhone(deps) {
                   <button class="op-btn op-btn-ghost op-btn-sm" data-apogee-fork="${esc(sel.id)}">FORK →</button>
                 </div>
               </div>
-              <div class="op-cat-qr-dock">${qrSvg}<span>SCAN PHONE</span></div>
+              ${qrSvg ? `<div class="op-cat-qr-dock">${qrSvg}<span>SCAN PHONE</span></div>` : ""}
             </div>
           </div>
           <div class="op-vault-list">
@@ -1511,8 +1511,9 @@ export function createOrbitPhone(deps) {
           </div>`, { ch: 8 })}
         </div>
         ${box(`<div class="op-qr-inner">
-          <div class="op-qr-box">${qrSvg}</div>
-          <div class="op-sub">Scan to save on phone or tablet</div>
+          ${qrSvg ? `<div class="op-qr-box">${qrSvg}</div>
+            <div class="op-sub">Scan to save on phone or tablet</div>`
+            : `<div class="op-sub">This link is too long for a QR code.</div>`}
         </div>`, { ch: 8 })}
       </div>
       <div class="op-vault-dl-row">
@@ -1963,8 +1964,8 @@ export function createOrbitPhone(deps) {
             </div>
           </div>
           ${!canDeposit ? "" : box(`<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px;gap:4px">
-            <div class="op-qr-box" style="width:112px;height:112px;padding:4px">${qrSvg}</div>
-            <div class="op-label" style="font-size:9px;text-align:center">DEPOSIT QR</div>
+            ${qrSvg ? `<div class="op-qr-box" style="width:112px;height:112px;padding:4px">${qrSvg}</div>
+              <div class="op-label" style="font-size:9px;text-align:center">DEPOSIT QR</div>` : ""}
             <button class="op-btn op-btn-ghost op-btn-sm" data-act="copycustody" aria-label="Copy deposit address">COPY</button>
           </div>`, { ch: 6 })}
         </div>

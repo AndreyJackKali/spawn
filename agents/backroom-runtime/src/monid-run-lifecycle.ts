@@ -313,6 +313,8 @@ export class MonidRunStore {
         resultJson = storable(seen.result);
         if (resultJson === null) state = reduceMonidRun(state, { kind: 'attention', reason: 'result-too-large' });
       }
+      // An older active report can arrive while rechecking a completed run for its result.
+      const observedEnding = event.kind === 'observed' && isMonidRunTerminal(event.status);
       let next: number | null = null, nextStop: number | null = null, { stopBy } = run;
       if (!isMonidRunTerminal(state.status)) {
         if (nowMs >= run.scope.resultDueMs) state = reduceMonidRun(state, { kind: 'attention', reason: 'overdue' });
@@ -331,8 +333,8 @@ export class MonidRunStore {
           const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
           next = nowMs + Math.max(backoff, Math.min(seen.retryAfterMs ?? 0, this.polling.maxRetryAfterMs));
         }
-      } else if (run.nextCheckAtMs !== null && event.kind !== 'observed') {
-        if (event.kind !== 'check-failed') next = run.nextCheckAtMs;
+      } else if (run.nextCheckAtMs !== null && !observedEnding) {
+        if (event.kind !== 'check-failed' && event.kind !== 'observed') next = run.nextCheckAtMs;
         else if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
         else {
           const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
@@ -341,7 +343,7 @@ export class MonidRunStore {
       }
       this.sql.exec('UPDATE monid_runs SET state_json = ?, result_json = ?, next_check_ms = ?, stop_by = ?, next_stop_ms = ? WHERE original_id = ?',
         JSON.stringify(state), resultJson, next, JSON.stringify(stopBy), nextStop, originalId);
-      if (event.kind === 'observed' && isMonidRunTerminal(state.status)) this.options.onEnded?.(originalId, state, seen.result);
+      if (observedEnding) this.options.onEnded?.(originalId, state, seen.result);
       return state;
     });
   }

@@ -316,13 +316,30 @@ test('paid-through time after a release is usable only where the contract says s
   for (const [leaves, usable] of [['at-once', false], ['at-paid-through', true]] as const) {
     const b = await bench((contract) => { contract.release.leaves = leaves; });
     const ref = await b.provision();
+    b.disposition = present(b, { paidThroughMs: only(b).paidThroughMs });
+    await b.desk.verify(b.operator, ref);
     await b.call('release', { id: NUMBER }, { released: true });
     await b.poll();
     assert.equal(only(b).usableUntilMs, usable ? only(b).paidThroughMs : null);
+    const release = b.desk.receipts(ref).find((item) => item.event === 'release-ended')!;
+    assert.equal(release.detail.usableUntilMs, only(b).usableUntilMs);
     if (usable) assert.equal(b.desk.use(b.w.principal, ref), NUMBER); else assert.throws(() => b.desk.use(b.w.principal, ref), code('MONID_RESOURCE_NOT_USABLE'));
     b.w.now += PERIOD;
     assert.equal(only(b).usableUntilMs, null);
   }
+});
+
+test('a later task event cannot restore paid time after the provider confirms absence', async () => {
+  const b = await bench((contract) => { contract.release.leaves = 'at-paid-through'; });
+  const ref = await b.provision();
+  await b.call('release', { id: NUMBER }, { released: false });
+  await b.poll();
+  b.disposition = present(b, { state: 'absent' });
+  assert.equal((await b.desk.verify(b.operator, ref)).state, 'released');
+  assert.equal(only(b).usableUntilMs, null);
+
+  b.desk.roomEvent('task-completed', { ownerId: 'owner-01', roomId: 'room-01', stageId: 'step-01', eventRef: 'event-01' });
+  assert.equal(only(b).usableUntilMs, null);
 });
 
 test('each room event follows the contract, once, and leaves a dated duty', async () => {

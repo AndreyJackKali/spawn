@@ -3,7 +3,7 @@
 // never prints the key.
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
-import { portalLinks } from './links.mjs';
+import { checkedOrigin, portalLinks } from './links.mjs';
 
 const agent = { 'user-agent': 'xwib-partner/0.3 (+https://github.com/Spawn-Backrooms/spawn)' };
 
@@ -11,6 +11,7 @@ export async function checkPortal({ world, origin, secret, spawnOrigin = 'https:
   allowLocalhost, fetch: send = globalThis.fetch }) {
   const links = portalLinks({ world, spawnOrigin, allowLocalhost });
   if (!links.start) throw new TypeError('Set the world slug you agreed with SPAWN');
+  const expectedOrigin = origin === undefined ? undefined : checkedOrigin(origin, allowLocalhost);
   if (!/^[A-Za-z0-9_-]{43}$/.test(secret ?? '')) throw new TypeError('The key must be 43 characters: letters, digits, - and _');
   const results = [];
   const step = async (name, run) => {
@@ -24,8 +25,17 @@ export async function checkPortal({ world, origin, secret, spawnOrigin = 'https:
   const found = await step('SPAWN visit service', async () => {
     const response = await get(spawnOrigin + '/.well-known/xwib-world.json');
     if (response.status !== 200) return 'The service is not switched on yet.';
-    const body = await response.json();
-    if (body.protocol !== 'xwib-guest/1' || body.origin !== spawnOrigin) return 'This address does not announce the visit service this kit needs.';
+    const raw = await response.text();
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      body = null;
+    }
+    if (!body || typeof body !== 'object' || body.protocol !== 'xwib-guest/1' || body.origin !== spawnOrigin) {
+      return 'This address does not announce the visit service this kit needs.';
+    }
   });
   if (!found) return results;
   // An unknown random visit creates nothing. A 404 proves that the key matched.
@@ -44,9 +54,19 @@ export async function checkPortal({ world, origin, secret, spawnOrigin = 'https:
   await step('Your portal link', async () => {
     const response = await get(links.start);
     if (response.status === 403) return 'SPAWN has your key but is not letting players in yet. Ask SPAWN to open your world.';
-    const to = response.status === 303 && new URL(response.headers.get('location'));
+    let to = null;
+    if (response.status === 303) {
+      const location = response.headers.get('location');
+      if (location) {
+        try {
+          const parsed = new URL(location);
+          checkedOrigin(parsed.origin, allowLocalhost);
+          to = parsed;
+        } catch {}
+      }
+    }
     if (!to || to.pathname !== '/xwib/authorize') return 'Unexpected answer ' + response.status + '. Try again in a minute.';
-    if (origin && to.origin !== origin) return 'SPAWN would send players to ' + to.origin + ' and not to ' + origin + '.';
+    if (expectedOrigin && to.origin !== expectedOrigin) return 'SPAWN would send players to ' + to.origin + ' and not to ' + expectedOrigin + '.';
   });
   return results;
 }
@@ -54,7 +74,12 @@ export async function checkPortal({ world, origin, secret, spawnOrigin = 'https:
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { XWIB_WORLD: world, XWIB_SECRET: secret, XWIB_ORIGIN: origin, SPAWN_ORIGIN: spawnOrigin } = process.env;
   try {
-    const results = await checkPortal({ world, secret, origin, spawnOrigin });
+    const results = await checkPortal({
+      world,
+      secret,
+      origin: origin || undefined,
+      spawnOrigin: spawnOrigin || undefined,
+    });
     for (const { name, ok, problem } of results) console.log((ok ? 'OK    ' : 'FIX   ') + name + (problem ? ': ' + problem : ''));
     if (results.some(r => !r.ok)) process.exitCode = 1;
     else console.log('Ready. Now make one visit yourself, there and back.');

@@ -36,8 +36,13 @@ export function span(from, to) {
   return `${Math.floor(seconds / 3600)} h ${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")} min`;
 }
 export function size(bytes) {
-  if (!(bytes >= 1024)) return `${Math.max(0, bytes | 0)} B`;
-  const at = Math.min(3, Math.floor(Math.log2(bytes) / 10)), value = bytes / 1024 ** at;
+  if (!Number.isFinite(bytes) || !(bytes >= 1024)) return `${Math.max(0, Number.isFinite(bytes) ? Math.floor(bytes) : 0)} B`;
+  let at = Math.min(3, Math.floor(Math.log2(bytes) / 10));
+  let value = bytes / 1024 ** at;
+  if (at < 3 && (value >= 10 ? Math.round(value) : Number(value.toFixed(1))) >= 1024) {
+    at += 1;
+    value = bytes / 1024 ** at;
+  }
   return `${value >= 10 ? Math.round(value) : value.toFixed(1)} ${["B", "KB", "MB", "GB"][at]}`;
 }
 

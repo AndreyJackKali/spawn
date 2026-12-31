@@ -285,7 +285,10 @@ export class MonidStartQueue {
   }
 
   private nextMs(): number | null {
-    const [row] = this.rows(`SELECT MIN(ready_ms) AS ready, MIN(deadline_ms) AS deadline FROM monid_start_queue WHERE state IN ('waiting', 'starting')`);
+    // A waiting deadline cannot expire an in-flight start. Only its lease can.
+    const [row] = this.rows(`SELECT MIN(ready_ms) AS ready,
+      MIN(CASE WHEN state = 'starting' THEN ready_ms ELSE deadline_ms END) AS deadline
+      FROM monid_start_queue WHERE state IN ('waiting', 'starting')`);
     if (row === undefined || row['ready'] === null) return null;
     // Entries that are ready but held back by a limit wait for the next window or an ended run.
     const nowMs = this.now();

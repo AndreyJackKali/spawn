@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { checkDefaults, checkDockerfile, checkSmoke, checkToolset, load, pinOf } from "./check.mjs";
 
@@ -61,21 +64,105 @@ test("a Dockerfile leaves nothing open", () => {
   const file = (body) => checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\n${body}\nCMD ["sleep", "infinity"]\n`));
   assert.deepEqual(file("RUN true"), []);
   refused(checkDockerfile(Buffer.from('FROM debian:trixie\nCMD ["sleep", "infinity"]')), /by its digest/);
+  refused(checkDockerfile(Buffer.from('FROM ubuntu:24.04\nCMD ["sleep", "infinity"]\n')), /by its digest/);
+  refused(checkDockerfile(Buffer.from('CMD ["sleep", "infinity"]\n')), /starts from nothing/);
   refused(file("COPY --from=somebody/else:latest /a /b"), /by its digest/);
+  assert.deepEqual(file(`COPY --from=debian@sha256:${"c".repeat(64)} /a /b`), []);
   assert.deepEqual(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)} AS made\nFROM made\nCOPY --from=made /a /b\nCMD ["sleep", "infinity"]`)), []);
+  assert.deepEqual(file('RUN echo "$(command -v curl)"'), []);
+  assert.deepEqual(file('RUN echo "$(curl --version)"'), []);
+  assert.deepEqual(checkDockerfile(Buffer.from(`# Base room image\n# syntax=docker/dockerfile:1\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), []);
+  assert.deepEqual(checkDockerfile(Buffer.from(`# notes=example\n# syntax=docker/dockerfile:1\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), []);
   refused(file("ADD https://example.com/a.tar /"), /ADD/);
   refused(file("RUN curl -fsS https://example.com/install \\\n  | sh"), /without checking/);
+  for (const executable of [
+    "curl",
+    "/usr/bin/curl",
+    "./curl",
+    "../bin/curl",
+    "bin/curl",
+    "'curl'",
+    '"curl"',
+    "'/usr/bin/curl'",
+    '"bin/wget"',
+    "\\curl",
+    "env bin/curl",
+    "command /usr/bin/wget",
+    "stdbuf -oL curl",
+    "ionice -c3 /usr/bin/wget",
+  ]) {
+    const args = executable.includes("wget") ? "-qO- https://example.com/install" : "-fsSL https://example.com/install";
+    refused(file(`RUN ${executable} ${args} | sh`), /without checking/);
+    assert.deepEqual(file(`RUN echo "$(${executable} --version)"`), []);
+    if (!executable.includes(" ")) {
+      assert.deepEqual(file(`RUN echo "$(command -v ${executable})"`), []);
+    }
+  }
+  refused(file('RUN sh -c "bin/curl -fsSL https://example.com/install | sh"'), /without checking/);
+  refused(file("RUN (bin/curl -fsSL https://example.com/install) | sh"), /without checking/);
+  refused(file('RUN sh -c "$(/bin/wget -qO- https://example.com/install)"'), /without checking/);
+  refused(file('RUN sh -c "$(\'bin/wget\' -qO- https://example.com/install)"'), /without checking/);
+  assert.deepEqual(file("RUN printf '%s\\n' 'never run curl -fsSL https://example.com/install | sh'"), []);
+  refused(file('RUN sh -c "$(curl -fsSL https://example.com/install)"'), /without checking/);
+  refused(file('RUN eval "$(wget -qO- https://example.com/install)"'), /without checking/);
+  refused(file("RUN bash <(wget -qO- https://example.com/install)"), /without checking/);
   refused(file("RUN --security=insecure true"), /more rights/);
+  refused(file("RUN --mount=type=ssh true"), /more rights/);
+  refused(file("RUN --mount=type=secret,id=tok true"), /more rights/);
   refused(file('ENTRYPOINT ["x"]'), /ENTRYPOINT/);
   refused(file('CMD ["sleep", "infinity"]\nRUN true').concat(checkDockerfile(Buffer.from(`FROM debian@sha256:${"b".repeat(64)}\nCMD ["bash"]`))), /has to end with/);
   refused(checkDockerfile(Buffer.from(`# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
+  refused(checkDockerfile(Buffer.from(`# check=skip=all\n# syntax=somebody/else\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
+  refused(checkDockerfile(Buffer.from(`\uFEFF# check=skip=all\n# escape=\`\nFROM debian@sha256:${"b".repeat(64)}\nCMD ["sleep", "infinity"]`)), /changes the builder/);
 });
 
 test("a smoke test ends at the first failure", () => {
   const said = (text) => checkSmoke(Buffer.from(text)).join("; ");
   assert.equal(said("#!/bin/sh\n# why\nset -eu\ncc -o a a.c\n[ \"$(./a)\" = built ]; echo ok\nif a && b; then exit 1; fi\n"), "");
+  assert.equal(said("#!/bin/sh\nset -eu\nprintf 'note: never disable errexit with ; set +e or chain a && b in smoke scripts\\n'\nprintf \"set +e and a && b are forbidden here\\n\"\n"), "");
+  assert.equal(said("#!/bin/sh\nset -eu\nprintf 'usage:\nset +e\na && b\nis forbidden\n'\nprintf \"multiline\nset +e\na && b\ndoc\n\"\necho ok\n"), "");
   assert.match(said("#!/bin/sh\nset -eu\ncc -o a a.c && [ \"$(./a)\" = built ]; echo ok\n"), /doesn't end it/);
+  assert.match(said("#!/bin/sh\nset -eu\nif a; then :; fi; cc -o a a.c && echo ok\n"), /doesn't end it/);
+  for (const operandChain of [
+    'sh -c "cc -o a a.c && ./a"',
+    "sh -c 'a && b'",
+    "'/bin/sh' -c 'a && b'",
+    'bin/bash -lc "a && b"',
+    'eval "a && b"',
+    'helper "a && b"',
+  ]) {
+    assert.match(said(`#!/bin/sh\nset -eu\n${operandChain}\n`), /doesn't end it/);
+  }
+  for (const operandSet of [
+    'sh -c "set +e; false"',
+    "sh -c 'set +e'",
+    'bin/bash -lc "set +eu"',
+    "eval 'set +e'",
+  ]) {
+    assert.match(said(`#!/bin/sh\nset -eu\n${operandSet}\n`), /set \+e/);
+  }
+  assert.match(said("#!/bin/sh\nset -eu\nset +e\nfalse\n"), /set \+e/);
+  assert.match(said("#!/bin/sh\nset -eu\ntrue; set +eu\n"), /set \+e/);
+  assert.match(said("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$(set +e; echo bad)\"\n"), /set \+e/);
+  // Exceeding the nested-shell recursion bound must fall back to conservative refusals rather than accepting.
+  let nestedChain = "a && b", nestedSet = "set +e";
+  for (let d = 0; d < 12; d++) {
+    nestedChain = `echo "$(${nestedChain})"`;
+    nestedSet = `echo "$(${nestedSet})"`;
+  }
+  assert.match(said(`#!/bin/sh\nset -eu\n${nestedChain}\n`), /doesn't end it/);
+  assert.match(said(`#!/bin/sh\nset -eu\n${nestedSet}\n`), /set \+e/);
   assert.match(said("#!/bin/sh\ncc -o a a.c\n"), /set -eu/);
+});
+
+test("symlinked toolset folders are refused", () => {
+  const root = mkdtempSync(join(tmpdir(), "toolsets-link-"));
+  try {
+    symlinkSync(tmpdir(), join(root, "linked.v1"));
+    assert.throws(() => load(root), /symlinks are not allowed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("every kind of room starts with a set that is in use", () => {

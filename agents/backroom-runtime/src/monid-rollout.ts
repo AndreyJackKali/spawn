@@ -154,9 +154,11 @@ export class MonidRollout {
   /** Where one route stands. For operators: it names rooms. */
   standing(routeId: string) {
     const row = this.current(routeId), waiting = this.ports.operations.dependsOn({ routeId });
-    const state: ReleaseState = this.ports.controls.state({ kind: 'route', ref: routeId }) === 'retired' ? 'retired' : row?.state ?? 'never-opened';
+    const target = { kind: 'route', ref: routeId } as const;
+    const state: ReleaseState = this.ports.controls.state(target) === 'retired' ? 'retired' : row?.state ?? 'never-opened';
+    const last = state === 'retired' ? this.ports.controls.history(target).at(-1) : row;
     return {
-      routeId, state, plan: row?.plan ?? null, since: row?.atMs ?? null, by: row?.by ?? null, reason: row?.reason ?? null,
+      routeId, state, plan: row?.plan ?? null, since: last?.atMs ?? null, by: last?.by ?? null, reason: last?.reason ?? null,
       mostItCouldCostMinor: row?.plan == null ? null : this.exposure(routeId, row.mark, null).most.toString(),
       /** Runs that must still be followed to their end, their bill or their files. */
       stillNeeded: waiting, drained: (state === 'draining' || state === 'retired') && waiting.length === 0,

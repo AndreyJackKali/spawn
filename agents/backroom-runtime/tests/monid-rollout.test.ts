@@ -170,7 +170,10 @@ test('rolling back stops new runs and keeps following the ones already paid for'
   assert.deepEqual([b.h.advanced, b.r.standing(RUN.routeId).drained, b.paid()], [['step-01'], true, 1]);
   assert.throws(() => b.r.retire({ ...b.boss, actorId: 'on-call-01' }, RUN.routeId, 'Only the owner may do this.'), code('MONID_RELEASE_DENIED'));
   b.r.retire(b.boss, RUN.routeId, 'Replaced by another search.');
-  assert.equal(b.r.standing(RUN.routeId).state, 'retired');
+  b.restart();
+  const status = b.r.standing(RUN.routeId);
+  assert.deepEqual([status.state, status.since, status.by, status.reason],
+    ['retired', b.h.w.now, 'operator-01', 'Replaced by another search.']);
   assert.throws(() => b.r.open(b.boss, b.plan(), TRIAL), code('MONID_RELEASE_RETIRED'));
   assert.ok(b.h.evidence.load(id)!.review !== null, 'the evidence outlives the route');
 });
