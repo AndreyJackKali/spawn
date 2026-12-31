@@ -147,12 +147,15 @@ export async function censusRooms(directory: RoomDirectory, routes: readonly Cap
         !Number.isSafeInteger(page.withheld) || page.withheld < 0 ||
         (page.next !== null && typeof page.next !== 'string'))
       return stop('CENSUS_PAGE_METADATA_INVALID');
-    const namedWithheld = page.rooms.filter(room => room.access === 'withheld').length;
+    // Array.isArray narrows readonly arrays to any[]; retain the directory
+    // contract for the already validated collection when counting its rows.
+    const rooms: readonly InstalledRoom[] = page.rooms;
+    const namedWithheld = rooms.filter(room => room.access === 'withheld').length;
     if (!Number.isSafeInteger(census.withheld + page.withheld + namedWithheld))
       return stop('CENSUS_PAGE_COUNT_INVALID');
     census.pages++;
     census.withheld += page.withheld;
-    for (const room of page.rooms) {
+    for (const room of rooms) {
       // The same room on two pages means the listing moved. Counting it twice would inflate coverage.
       if (seen.has(room.roomRef)) return stop('CENSUS_ROOM_REPEATED');
       seen.add(room.roomRef);
