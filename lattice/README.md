@@ -37,6 +37,38 @@ node --test lattice/check.test.mjs lattice/prepare.test.mjs
 
 5. Open one pull request per cohesive room upgrade or asset pack (DCO `git commit -s` required).
 
+### Reusable shared-catalog props
+
+The bundled bench example is intentionally a **platform room 002** proposal. For
+the reusable seating, desks, lighting and display packs requested in
+[#7567](https://github.com/Spawn-Backrooms/spawn/issues/7567), convert the copied
+metadata before preparing your proposal:
+
+- Change the proposal `id` to your new directory name; replace the example
+  title, summary and author with your own contribution details.
+- Replace the whole `target` object with
+  `{"kind":"shared_catalog","room_id":"shared"}`. Do not leave room `002` as
+  the target.
+- For each prop, use `"role": "part"` and `"use": "shared_catalog"`. Give
+  each asset a distinct `id` and descriptive `name`, the actual local
+  `.glb` filename, an appropriate stock `fallback_shape`, and truthful
+  license, source and tags. Omit the example's room-specific `placement`
+  unless proposing a real C12 position to be checked.
+- Replace the example previews with front and three-quarter images of your
+  own pack, showing each prop at a consistent scale. Keep the required
+  filenames in each asset's `previews` list.
+
+Run the same `prepare.mjs` and `check.mjs` commands above after replacing
+the files; preparation calculates the actual GLB hashes, bytes, triangle
+counts and dimensions. Do not retain example measurements. Keep each
+contribution to one coherent pack (1–4 related models).
+
+A passing proposal is a review candidate, not a catalog entry or a live
+model. A maintainer reviews the exact assets and provenance before any
+approved catalog/build admission. Do not edit the approved catalog to
+self-approve a proposal. For putting approved assets into the game, follow
+the separate [builds guide](builds/README.md).
+
 ## Technical & review rules
 
 - **Orientation & units:** glTF 2.0 binary, Y-up, metres, front faces `+Z`, origin at floor centre of the footprint (parts) or floor centre of the room (shell/exterior).
