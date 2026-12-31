@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   affiliateCreativeCommand,
+  affiliateCreativeFingerprint,
   type AffiliateCreativeCommand,
 } from "../../src/api/affiliateExecutionSchemas";
 
@@ -110,5 +111,47 @@ describe("affiliate creative text must be visible", () => {
       },
     });
     expect(parsed.success).toBe(true);
+  });
+});
+
+describe("affiliate creative private-use text (#4123)", () => {
+  const codePoints = [0xE000, 0xF8FF, 0xF0000, 0xFFFFD, 0x100000, 0x10FFFD];
+  it.each(codePoints)("rejects category Co code point %s on every creative field", cp => {
+    const character = String.fromCodePoint(cp);
+    for (const value of [character, "Reviewed " + character + " text"]) {
+      const commands = [
+        { ...validCommand, disclosure: value },
+        { ...validCommand, creative: { ...validCommand.creative, name: value } },
+        { ...validCommand, creative: { ...validCommand.creative, hook: value } },
+        { ...validCommand, creative: { ...validCommand.creative, visual_direction: value } },
+        { ...validCommand, creative: { ...validCommand.creative, call_to_action: value } },
+        { ...validCommand, creative: { ...validCommand.creative,
+          reference_pattern: { reference_id: "ref_1", summary: value } } },
+      ];
+      for (const command of commands) {
+        expect(affiliateCreativeCommand.safeParse(command).success).toBe(false);
+        expect(() => affiliateCreativeFingerprint("room_1", "campaign_1", command)).toThrow();
+      }
+    }
+  });
+
+  it("retains ordinary multilingual prose, script shaping and fingerprint stability", () => {
+    const command: AffiliateCreativeCommand = {
+      ...validCommand,
+      disclosure: "Sponsored partner creative",
+      creative: {
+        ...validCommand.creative,
+        name: "Café \u{1F680}",
+        visual_direction: "First line\n\tSecond line",
+        hook: "می\u200cخواهم",
+        reference_pattern: { reference_id: "ref_1", summary: "Original visual reference" },
+      },
+    };
+    const parsed = affiliateCreativeCommand.safeParse(command);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) throw new Error("ordinary text refused");
+    expect(parsed.data).toEqual(command);
+    expect(affiliateCreativeFingerprint("room_1", "campaign_1", command))
+      .toBe(affiliateCreativeFingerprint("room_1", "campaign_1", parsed.data));
   });
 });
