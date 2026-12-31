@@ -132,14 +132,30 @@ export async function censusRooms(directory: RoomDirectory, routes: readonly Cap
   const seen = new Set<string>(), cursors = new Set<string>(), installed = new Set<string>();
   const add = (disposition: StageDisposition) => { census.stages[disposition] = (census.stages[disposition] ?? 0) + 1; };
   const stop = (problem: string) => { census.problem = problem; census.blueprintsInstalled = installed.size; return census; };
+  // Preserve zero as an explicit no-page limit. Other unusable limits
+  // cannot prove that the listing was completely read.
+  if (!Number.isSafeInteger(maxPages) || maxPages < 0) return stop('CENSUS_PAGE_LIMIT_INVALID');
   let after: string | null = null;
   while (true) {
     if (census.pages >= maxPages) return stop('CENSUS_PAGE_LIMIT');
     let page: Awaited<ReturnType<RoomDirectory['page']>>;
     try { page = await directory.page(after); } catch { return stop('CENSUS_PAGE_UNREADABLE'); }
+    // A host census is only complete when its page metadata and count
+    // arithmetic make sense. Keep previously counted pages, but do not
+    // include this page in the report when its metadata cannot be counted.
+    if (!page || !Array.isArray(page.rooms) ||
+        !Number.isSafeInteger(page.withheld) || page.withheld < 0 ||
+        (page.next !== null && typeof page.next !== 'string'))
+      return stop('CENSUS_PAGE_METADATA_INVALID');
+    // Array.isArray narrows readonly arrays to any[]; retain the directory
+    // contract for the already validated collection when counting its rows.
+    const rooms: readonly InstalledRoom[] = page.rooms;
+    const namedWithheld = rooms.filter(room => room.access === 'withheld').length;
+    if (!Number.isSafeInteger(census.withheld + page.withheld + namedWithheld))
+      return stop('CENSUS_PAGE_COUNT_INVALID');
     census.pages++;
     census.withheld += page.withheld;
-    for (const room of page.rooms) {
+    for (const room of rooms) {
       // The same room on two pages means the listing moved. Counting it twice would inflate coverage.
       if (seen.has(room.roomRef)) return stop('CENSUS_ROOM_REPEATED');
       seen.add(room.roomRef);
