@@ -15,13 +15,16 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 const SUBDIVISION_FLAGS = ['gbeng', 'gbsct', 'gbwls'].map(region =>
   '\u{1f3f4}' + [...region].map(char => String.fromCodePoint(0xe0000 + char.charCodeAt(0))).join('') + '\u{e007f}');
 
-export function validateText(value: unknown, maxBytes: number, code: string, { zeroWidth = 'refuse', allowLoneSurrogate = false }: { zeroWidth?: 'refuse' | 'visible' | 'stored'; allowLoneSurrogate?: boolean } = {}): asserts value is string {
+export function validateText(value: unknown, maxBytes: number, code: string, { zeroWidth = 'refuse', allowLoneSurrogate = false, allowPrivateUse = false }: { zeroWidth?: 'refuse' | 'visible' | 'stored'; allowLoneSurrogate?: boolean; allowPrivateUse?: boolean } = {}): asserts value is string {
   // Private-use characters (category Co) have no agreed glyph: they need a
   // separately agreed font mapping the token page and wallets do not carry,
   // so a name carrying one renders blank or as a box there and distinct
   // names collapse to the same display. Same rule mods/check.mjs applies
-  // to catalogue text. New writes only; 'stored' re-reads keep the old rule.
-  requireCondition(typeof value !== 'string' || zeroWidth === 'stored' || !/\p{Co}/u.test(value), code);
+  // to catalogue text. Fresh names/ids only: stored/visible free text keeps
+  // its original grammar. A historical launch/receipt may opt into only
+  // this compatibility exception; all other text, size and identity guards
+  // still apply. Never use it for new launch signing or public metadata.
+  requireCondition(typeof value !== 'string' || zeroWidth !== 'refuse' || allowPrivateUse === true || !/\p{Co}/u.test(value), code);
   // Zero-width format characters are invisible, and trim() does not remove
   // U+200B, so a name of only U+200B passes the non-empty check above yet
   // displays blank; U+2060 and U+FEFF likewise let distinct names render as

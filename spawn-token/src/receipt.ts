@@ -89,8 +89,11 @@ function validateVerifiedReceipt(value:unknown,mode:'new'|'replay'):VerifiedRece
   // 'not-a-hash' hashes, an http://localhost metadata URI, a prose
   // verified_at or an overlong genesis_hash was previously accepted as
   // a verified receipt.
-  validateText(r.intent_id,128,'UNVERIFIED_RECEIPT');
-  validateText(r.genesis_hash,128,'UNVERIFIED_RECEIPT');
+  // A receipt links an already finalized intent; it does not admit a new
+  // token name or a new intent. Both first linkage of an old launch and
+  // replay must keep its immutable historical identifiers readable.
+  validateText(r.intent_id,128,'UNVERIFIED_RECEIPT',{allowPrivateUse:true});
+  validateText(r.genesis_hash,128,'UNVERIFIED_RECEIPT',{allowPrivateUse:true});
   for(const field of ['parameters_hash','message_hash','metadata_hash'] as const)
     requireCondition(typeof r[field]==='string'&&/^sha256:[0-9a-f]{64}$/.test(r[field]),'UNVERIFIED_RECEIPT');
   requireCondition(typeof r.verified_at==='string'&&Number.isFinite(Date.parse(r.verified_at))&&new Date(r.verified_at).toISOString()===r.verified_at,'UNVERIFIED_RECEIPT');

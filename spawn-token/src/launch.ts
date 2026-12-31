@@ -67,10 +67,13 @@ export function validateLaunchInput(input:LaunchInput):void {
 }
 function validateInput(input:LaunchInput,mode:'new'|'receipt'):void {
   const safe = snapshotOwnInput(input);
-  validateText(safe.intent_id,128,'INVALID_INTENT'); validateText(safe.agent_id,128,'INVALID_AGENT');
+  // Receipt reconstruction must accept previously written immutable text,
+  // without relaxing any of the other launch validation predicates.
+  const allowPrivateUse = mode === 'receipt';
+  validateText(safe.intent_id,128,'INVALID_INTENT',{allowPrivateUse}); validateText(safe.agent_id,128,'INVALID_AGENT',{allowPrivateUse});
   requireCondition(Number.isSafeInteger(safe.agent_version) && safe.agent_version > 0,'INVALID_AGENT_VERSION');
   requireCondition(safe.network === 'mainnet-beta' || safe.network === 'devnet','UNSUPPORTED_NETWORK');
-  validateText(safe.expected_genesis_hash,128,'INVALID_NETWORK_GENESIS');
+  validateText(safe.expected_genesis_hash,128,'INVALID_NETWORK_GENESIS',{allowPrivateUse});
   const wallet = parsePublicKey(safe.wallet_public_key, 'INVALID_MINT_OR_WALLET');
   const mint = parsePublicKey(safe.mint_address, 'INVALID_MINT_OR_WALLET');
   requireCondition(!mint.equals(wallet),'INVALID_MINT_OR_WALLET');
@@ -79,7 +82,7 @@ function validateInput(input:LaunchInput,mode:'new'|'receipt'):void {
   // allocates. A program address in either slot can never do that, so refuse
   // it here instead of letting a prepared launch carry it to simulation.
   requireCondition(safe.wallet_public_key !== OFFICIAL_PUMP_PROGRAM && safe.wallet_public_key !== TOKEN_PROGRAM && safe.mint_address !== OFFICIAL_PUMP_PROGRAM && safe.mint_address !== TOKEN_PROGRAM,'INVALID_MINT_OR_WALLET');
-  validateText(safe.name,32,'INVALID_NAME'); validateText(safe.symbol,13,'INVALID_SYMBOL');
+  validateText(safe.name,32,'INVALID_NAME',{allowPrivateUse}); validateText(safe.symbol,13,'INVALID_SYMBOL',{allowPrivateUse});
   if(mode==='new'){
     // agent_id names an agent that already exists, so it is not judged here.
     requirePlainName(safe.intent_id,'INVALID_INTENT');
