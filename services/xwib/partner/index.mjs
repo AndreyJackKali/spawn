@@ -148,18 +148,26 @@ export function createPartner(options) {
   // Drop the unused code, verifier and visit in the write that thaws the guest.
   const release = (key, row) => save(key, row, { phase: 'aborted', guest: row.guest, spent: row.spent });
 
-  // Run from a trusted scheduler before broker tombstones age out. A missing
-  // prepare can still arrive late, so require an authenticated abort decision.
+  // A missing prepare can still arrive late. Ask for an authenticated abort
+  // and let recover handle explicit refusals from either request.
+  async function recoveryDecision(row) {
+    try { return await call('status', row); }
+    catch (error) {
+      if (!(error instanceof UnknownVisit) || row.phase !== 'preparing') throw error;
+      return call('abort', row);
+    }
+  }
+
+  // Run from a trusted scheduler before broker tombstones age out.
   async function recover(key) {
     try {
       const row = await store.read(key);
       if (!row || home(row.phase) || Date.now() - row.createdAt < MAX_RETRY_MS) return 'skipped';
       let decision;
-      try { decision = await call('status', row); }
+      try { decision = await recoveryDecision(row); }
       catch (error) {
-        if (error instanceof Refused) return await release(key, row) ? 'released' : 'skipped';
-        if (!(error instanceof UnknownVisit) || row.phase !== 'preparing') throw error;
-        decision = await call('abort', row);
+        if (!(error instanceof Refused)) throw error;
+        return await release(key, row) ? 'released' : 'skipped';
       }
       if (decision.phase === row.phase && decision.generation === row.generation) return 'pending';
       if (!await applyDecision(key, row, decision)) return 'skipped';

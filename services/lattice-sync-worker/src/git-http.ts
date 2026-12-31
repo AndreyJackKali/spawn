@@ -6,6 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { deflateSync, inflateSync } from "node:zlib";
+import type { Send } from "./requests";
 
 export type GitObjType = "commit" | "tree" | "blob" | "tag";
 export interface GitObject {
@@ -292,9 +293,9 @@ export function authHeaders(gitAuth?: string): Record<string, string> {
   return gitAuth ? { authorization: gitAuth } : {};
 }
 
-export async function discoverMainRef(gitUrl: string, service: "git-upload-pack" | "git-receive-pack", gitAuth?: string): Promise<string | null> {
+export async function discoverMainRef(gitUrl: string, service: "git-upload-pack" | "git-receive-pack", gitAuth?: string, send: Send = fetch): Promise<string | null> {
   const url = `${gitUrl.replace(/\/$/, "")}/info/refs?service=${service}`;
-  const res = await fetch(url, { headers: authHeaders(gitAuth) });
+  const res = await send(url, { headers: authHeaders(gitAuth) });
   if (!res.ok) throw new Error(`Git info/refs (${service}) failed: HTTP ${res.status}`);
   const lines = parsePktLines(new Uint8Array(await res.arrayBuffer()));
   for (const raw of lines) {
@@ -308,14 +309,14 @@ export async function discoverMainRef(gitUrl: string, service: "git-upload-pack"
 const toBody = (u: Uint8Array): ArrayBuffer => u.slice().buffer as ArrayBuffer;
 
 /** Shallow-fetch `commitSha` (depth 1) and return all unpacked Git objects. */
-export async function fetchShallowObjects(gitUrl: string, commitSha: string, gitAuth?: string): Promise<Map<string, GitObject>> {
+export async function fetchShallowObjects(gitUrl: string, commitSha: string, gitAuth?: string, send: Send = fetch): Promise<Map<string, GitObject>> {
   const reqBody = concatBytes([
     pktLine(`want ${commitSha} side-band-64k ofs-delta\n`),
     pktLine("deepen 1\n"),
     FLUSH_PKT,
     pktLine("done\n"),
   ]);
-  const res = await fetch(`${gitUrl.replace(/\/$/, "")}/git-upload-pack`, {
+  const res = await send(`${gitUrl.replace(/\/$/, "")}/git-upload-pack`, {
     method: "POST",
     headers: {
       ...authHeaders(gitAuth),
@@ -336,10 +337,10 @@ export async function fetchShallowObjects(gitUrl: string, commitSha: string, git
 }
 
 /** Push a packfile updating `refs/heads/main` from `oldSha` to `newSha`. */
-export async function pushMainPack(gitUrl: string, oldSha: string, newSha: string, pack: Uint8Array, gitAuth?: string): Promise<string> {
+export async function pushMainPack(gitUrl: string, oldSha: string, newSha: string, pack: Uint8Array, gitAuth?: string, send: Send = fetch): Promise<string> {
   const cmd = pktLine(`${oldSha} ${newSha} refs/heads/main\0report-status\n`);
   const body = concatBytes([cmd, FLUSH_PKT, pack]);
-  const res = await fetch(`${gitUrl.replace(/\/$/, "")}/git-receive-pack`, {
+  const res = await send(`${gitUrl.replace(/\/$/, "")}/git-receive-pack`, {
     method: "POST",
     headers: {
       ...authHeaders(gitAuth),

@@ -70,6 +70,8 @@ describe("SECRET_PATTERNS", () => {
       "00D" + body("m", 12) + "!" + body("n", 48), "S" + "a1B2c3D4e-" + "f5G6h7I8j9-" + "k0L1m2N3o4",
       "cnvca" + "aB1c".repeat(8), "AQVN" + body("o", 36), "EAACEdEose0cBA" + body("p", 40),
       "1//0" + body("k", 50),
+      "GOCSPX-" + body("goc1", 28),
+      "GOCSPX-" + body("goc2", 26, "abcdefghijklmnopqrstuvwxyz") + "_-",
       "secret-live-" + hex("l", 8) + "-" + hex("m", 4) + "-4" + hex("n", 3) + "-a" + hex("o", 3) + "-" + hex("p", 12),
       "sec-c-" + hex("q", 8) + "-" + hex("r", 4) + "-4" + hex("s", 3) + "-a" + hex("t", 3) + "-" + hex("u", 12),
       "amzn.mws." + hex("mws", 8) + "-" + hex("mwsa", 4) + "-4" + hex("mwsb", 3) + "-a" + hex("mwsc", 3) + "-" + hex("mwsd", 12),
@@ -85,7 +87,10 @@ describe("SECRET_PATTERNS", () => {
   });
 
   it("passes ordinary words with the same outline", () => {
-    for (const text of ["Submission-management-department", "pit-stop-2026", "pat-on-the-back", "sk_test_placeholder", "cnvcatalogue_of_public_rooms"])
+    for (const text of [
+      "Submission-management-department", "pit-stop-2026", "pat-on-the-back", "sk_test_placeholder", "cnvcatalogue_of_public_rooms",
+      "GOCSPX-" + "a".repeat(27), "GOCSPX-" + "a".repeat(29), "gocspx-" + "a".repeat(28),
+    ])
       expect(SECRET_PATTERNS.find((pattern) => pattern.test(text)), text).toBeUndefined();
   });
 

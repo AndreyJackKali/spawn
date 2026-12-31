@@ -586,3 +586,90 @@ test('uncertain storage keeps the game available without replacing or clearing t
   assert.deepEqual(anonymous.headers.getSetCookie(), ['theme=dark']);
   assert.equal(attempts, 1);
 });
+
+test('checkPortal reports a network failure when a 200 discovery response breaks mid-body', async () => {
+  const { checkPortal } = await import('./check.mjs');
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"protocol":')); },
+    pull(controller) { controller.error(new TypeError('terminated')); },
+  });
+  const steps = await checkPortal({
+    world,
+    secret,
+    spawnOrigin,
+    fetch: async () => new Response(body, { status: 200 }),
+  });
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].ok, false);
+  assert.equal(steps[0].problem, 'No answer from https://spawn.example. Check the address and your network.');
+});
+
+test('checkPortal validates canonical origin upfront and handles malformed discovery or 303 redirects cleanly', async () => {
+  const { checkPortal } = await import('./check.mjs');
+  await assert.rejects(
+    () => checkPortal({ world, secret, origin: 'https://north.example/', spawnOrigin, fetch: async () => assert.fail('must not fetch') }),
+    TypeError,
+  );
+  await assert.rejects(
+    () => checkPortal({ world, secret, origin: 'http://north.example', spawnOrigin, fetch: async () => assert.fail('must not fetch') }),
+    TypeError,
+  );
+
+  // Non-JSON or JSON-null 200 discovery response reports invalid announcement rather than network failure
+  for (const badBody of ['null', '<html>ok</html>']) {
+    const res = await checkPortal({
+      world,
+      secret,
+      spawnOrigin,
+      fetch: async () => new Response(badBody, { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+    assert.deepEqual(res, [{
+      name: 'SPAWN visit service',
+      ok: false,
+      problem: 'This address does not announce the visit service this kit needs.',
+    }]);
+  }
+
+  // Missing, relative, or insecure http:// Location on 303 reports Unexpected answer 303 instead of network outage or OK
+  for (const loc of [null, '/xwib/authorize', 'http://north.example/xwib/authorize']) {
+    const headers = loc ? { location: loc } : {};
+    const res = await checkPortal({
+      world,
+      secret,
+      spawnOrigin,
+      fetch: async (url) => {
+        if (url.endsWith('/.well-known/xwib-world.json')) {
+          return Response.json({ protocol: 'xwib-guest/1', origin: spawnOrigin });
+        }
+        if (url.endsWith('/xwib/v1/status')) {
+          return Response.json({ error: 'unknown_visit' }, { status: 404 });
+        }
+        return new Response(null, { status: 303, headers });
+      },
+    });
+    assert.equal(res.length, 3);
+    assert.deepEqual(res[2], {
+      name: 'Your portal link',
+      ok: false,
+      problem: 'Unexpected answer 303. Try again in a minute.',
+    });
+  }
+
+  // Valid HTTPS 303 redirect passes both with and without explicit origin
+  const okRes = await checkPortal({
+    world,
+    secret,
+    origin,
+    spawnOrigin,
+    fetch: async (url) => {
+      if (url.endsWith('/.well-known/xwib-world.json')) {
+        return Response.json({ protocol: 'xwib-guest/1', origin: spawnOrigin });
+      }
+      if (url.endsWith('/xwib/v1/status')) {
+        return Response.json({ error: 'unknown_visit' }, { status: 404 });
+      }
+      return new Response(null, { status: 303, headers: { location: origin + '/xwib/authorize?state=abc' } });
+    },
+  });
+  assert.ok(okRes.every(r => r.ok));
+});

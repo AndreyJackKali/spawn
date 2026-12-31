@@ -133,3 +133,38 @@ test("only a deliberate click on a live invitation in this room starts a flight"
   click();
   assert.deepEqual(flights, [120]);
 });
+
+test("opening unread threads on a mounted inbox keeps each draft with its recipient", () => {
+  const { inbox, mount, state, input, row, sends } = setup();
+  mount();
+  row.top = 0;
+  input.value = "For everyone";
+  inbox.receive(dm);
+  inbox.focusUnread();
+  inbox.update(state);
+  assert.equal(input.value, "");
+
+  input.value = "For Kite only";
+  inbox.receive(line);
+  inbox.focusUnread();
+  inbox.update(state);
+  assert.equal(input.value, "For everyone");
+  inbox.send();
+
+  inbox.receive({ ...dm, id: "next" });
+  inbox.focusUnread();
+  inbox.update(state);
+  assert.equal(input.value, "For Kite only");
+  inbox.send();
+  assert.deepEqual(sends, [["For everyone", ""], ["For Kite only", "pilot"]]);
+});
+
+test("chat truncation keeps whole emoji within the 140 code unit limit", () => {
+  const { inbox, mount, input, sends } = setup();
+  mount();
+  for (const n of [138, 139]) {
+    input.value = "a".repeat(n) + "🚀more";
+    inbox.send();
+  }
+  assert.deepEqual(sends, [["a".repeat(138) + "🚀", ""], ["a".repeat(139), ""]]);
+});

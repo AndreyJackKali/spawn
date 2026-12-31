@@ -309,6 +309,7 @@ test("rejects consolidated provider secret patterns without false positives on p
     `pypi-${"aB1c_".repeat(11)}`,
     `dop_v1_${"0123456789abcdef".repeat(4)}`,
     `AIza${"a1-_".repeat(8)}abc`,
+    `GOCSPX-${"abcd_-e".repeat(4)}`,
     `xoxb-123456-${"abcd".repeat(3)}`,
   ];
   for (const s of secrets) {

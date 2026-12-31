@@ -91,7 +91,7 @@ function readState(game: Game): { head: string; builds: Builds; log: Log } {
     const empty = typeof found === "object" && found !== null && Object.keys(found).length === 0;
     const log = empty ? { version: 1 as const, builds: {}, previous: {}, undone: [], history: [] } : (found as Log);
     if (log.version !== 1 || !isRecord(log.builds) || !isRecord(log.previous) || !Array.isArray(log.undone) || !Array.isArray(log.history)) throw new Error("log");
-    return { head: start.trimStart().startsWith("export") ? HEAD : start, builds: builds as Builds, log };
+    return { head: /^\s*export const communityBuilds\s*=\s*$/.test(start) ? HEAD : start, builds: builds as Builds, log };
   } catch {
     throw new PushRefused(`${BUILDS_FILE} or ${LOG_FILE} in the game holds something this push can't read, so nothing was changed`);
   }

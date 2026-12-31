@@ -606,7 +606,9 @@ export class MonidResourceDesk implements MonidResourcePort {
     return resource.state === 'released' && resource.contract.release.leaves === 'at-paid-through' && this.gaveBack(resource) ? until : null;
   }
   /** Released on request, and not later found to be gone. */
-  private gaveBack(resource: Resource): boolean { return this.receipts(resource.resourceRef).at(-1)?.event !== 'verified'; }
+  private gaveBack(resource: Resource): boolean {
+    return !this.receipts(resource.resourceRef).some((receipt) => receipt.event === 'verified' && receipt.outcome === 'released');
+  }
   private view(resource: Resource): MonidResourceView {
     const state = this.stateOf(resource), { renewal } = resource, paid = resource.paidThroughMs;
     const renews = state === 'active' && renewal !== null && renewal.left > 0 && paid !== null && this.now() < renewal.untilMs;

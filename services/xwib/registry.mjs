@@ -9,11 +9,17 @@ export const exact = (obj, keys) =>
   keys.every((key) => Object.hasOwn(obj, key));
 
 function validOrigin(value, local) {
-  const url = new URL(value);
+  if (typeof value !== "string") return false;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
   return (
     value === url.origin &&
     (url.protocol === "https:" ||
-      (local && url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)))
+      (local && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)))
   );
 }
 
@@ -28,7 +34,8 @@ const routeFields = ["world", "label", "origin", "admit"];
 const keyPrefix = "XWIB_KEY_";
 export const keyName = (world) => keyPrefix + world.toUpperCase().replaceAll("-", "_");
 function readSecrets(env) {
-  const raw = env.XWIB_SECRETS ?? "{}";
+  const raw = env?.XWIB_SECRETS ?? "{}";
+  if (typeof raw !== "string") throw Error("Invalid or duplicate credential");
   const shared = JSON.parse(raw);
   const entries = isRecord(shared) ? Object.entries(shared) : [];
   if (
@@ -53,6 +60,7 @@ function readSecrets(env) {
 
 export function registry(env, local = false) {
   const origin = env.XWIB_ORIGIN;
+  if (typeof env?.XWIB_ROUTES !== "string") throw Error("Invalid portal configuration");
   const worlds = JSON.parse(env.XWIB_ROUTES);
   const secrets = readSecrets(env);
   if (
