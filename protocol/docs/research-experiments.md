@@ -81,6 +81,48 @@ Public records use release-cleared references and synthetic data. Keep credentia
 
 The three [synthetic records](../spawn-backend/tests/fixtures/) demonstrate negative findings, unknown outcomes and zero eligible cohorts. Their costs, measurements, intervals and artifact labels are fabricated examples, not measured scientific results or authenticated source receipts. The validator does not calculate a whitepaper score or statistical interval. Each real experiment must reference its released canonical endpoint definitions and independently verified evaluation implementation.
 
+## Inspect the released synthetic summaries
+
+The three released fixtures exercise distinct E03 outcome-record shapes. To inspect the descriptive receipt rather than just the test runner's pass count, run this from `protocol` after installing its pinned dependencies. Node 24's local resolve hook adds the `.ts` suffix for this package's extensionless source imports; it does not load a provider or change the source.
+
+```sh
+node --input-type=module <<'NODE'
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { extname } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = pathToFileURL(process.cwd() + "/").href;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (context.parentURL?.startsWith(root) &&
+        !context.parentURL.includes("/node_modules/") &&
+        specifier.startsWith(".") && extname(specifier) === "") {
+      return nextResolve(specifier + ".ts", context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
+const { summarizeResearchExperiment } =
+  await import("./spawn-backend/src/core/research-experiment-record.ts");
+for (const name of ["negative", "missing", "zero-cohorts"]) {
+  const path = `spawn-backend/tests/fixtures/research-experiment.${name}.synthetic.v1.json`;
+  const record = JSON.parse(readFileSync(path, "utf8"));
+  console.log(JSON.stringify(summarizeResearchExperiment(record)));
+}
+NODE
+```
+
+Expected receipt fields for the pinned fixtures (blob prefixes identify the fixture bytes; money quantities are integer micro-USD strings):
+
+| Fixture / Git blob | Eligible units | Completed / failed / abandoned / unknown / not started | Finding | Observed subtotal | Unknown money entries | Full actual external total | Amortization numerator / scheduled attempts |
+| --- | ---: | --- | --- | ---: | ---: | --- | --- |
+| Negative / `a8b73adc` | 2 | 2 / 1 / 1 / 0 / 0 | `negative` | 1002000 | 0 | `"1002000"` | 1002000 / 4 |
+| Missing / `dcb7d367` | 2 | 2 / 1 / 1 / 1 / 1 | `inconclusive` | 1002000 | 1 | `null` | `null` |
+| Zero cohorts / `5038d3a9` | 0 | 0 / 0 / 0 / 0 / 0 | `not_evaluated` | 0 | 0 | `"0"` | `null` |
+
+All three receipts must label `evidence_mode: "synthetic"`, `preregistration_binding: "self_consistent_only"` and `authority: "descriptive_only"`. The fixture itself is not an externally retained registration. These results demonstrate that the accounting and reporting contract preserves negative, missing and zero-denominator outcomes. They are not observed scientific or economic results; the E03 native acceptance and canonical scoring-definition/evaluator evidence remain open.
+
 ## Verify the contract
 
 Run from `protocol`:
