@@ -132,11 +132,24 @@ export async function censusRooms(directory: RoomDirectory, routes: readonly Cap
   const seen = new Set<string>(), cursors = new Set<string>(), installed = new Set<string>();
   const add = (disposition: StageDisposition) => { census.stages[disposition] = (census.stages[disposition] ?? 0) + 1; };
   const stop = (problem: string) => { census.problem = problem; census.blueprintsInstalled = installed.size; return census; };
+  // Preserve zero as an explicit no-page limit. Other unusable limits
+  // cannot prove that the listing was completely read.
+  if (!Number.isSafeInteger(maxPages) || maxPages < 0) return stop('CENSUS_PAGE_LIMIT_INVALID');
   let after: string | null = null;
   while (true) {
     if (census.pages >= maxPages) return stop('CENSUS_PAGE_LIMIT');
     let page: Awaited<ReturnType<RoomDirectory['page']>>;
     try { page = await directory.page(after); } catch { return stop('CENSUS_PAGE_UNREADABLE'); }
+    // A host census is only complete when its page metadata and count
+    // arithmetic make sense. Keep previously counted pages, but do not
+    // include this page in the report when its metadata cannot be counted.
+    if (!page || !Array.isArray(page.rooms) ||
+        !Number.isSafeInteger(page.withheld) || page.withheld < 0 ||
+        (page.next !== null && typeof page.next !== 'string'))
+      return stop('CENSUS_PAGE_METADATA_INVALID');
+    const namedWithheld = page.rooms.filter(room => room.access === 'withheld').length;
+    if (!Number.isSafeInteger(census.withheld + page.withheld + namedWithheld))
+      return stop('CENSUS_PAGE_COUNT_INVALID');
     census.pages++;
     census.withheld += page.withheld;
     for (const room of page.rooms) {

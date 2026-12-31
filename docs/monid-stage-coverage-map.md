@@ -42,7 +42,7 @@ The check fails and names the blueprint and the change: omitted, duplicated, unk
 
 - **New rooms** call `provisionRoomProfile`. The profile enables nothing: no route, payer or budget. Reopening a room returns its existing profile unchanged, and says when a review is needed.
 - **`stageDisposition`** answers for one live stage. It says `qualified-enabled` only when M01's own check would let the route run.
-- **`censusRooms`** counts installed rooms across all pages, including withheld and denied ones. If any page fails, the census says it is incomplete. It returns counts only, for the host's operators.
+- **`censusRooms`** counts installed rooms across all pages, including withheld and denied ones. If any page fails, the census says it is incomplete. It returns counts only, for the host's operators. Invalid page limits or invalid/unsafe directory counts also return an incomplete report with the previously accepted-page totals, rather than a completed census.
 - A custom room supplies its own stages. It is never matched to a blueprint by likeness.
 
 The 100 blueprints, 8 native references and 6 platform seeds are counted separately. None of them proves that a room exists.
