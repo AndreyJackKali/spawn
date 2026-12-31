@@ -7,7 +7,7 @@ import bs58 from 'bs58';
 import * as metadata from '../src/metadata.js';
 import { prepareLaunch,validatePreparedLaunch } from '../src/launch.js';
 import * as candidate from '../src/receipt.js';
-import type { PreparedLaunch,ReceiptRpc,ReceiptResult,Clock,VerifiedReceipt } from '../src/types.js';
+import type { LaunchInput,PreparedLaunch,ReceiptRpc,ReceiptResult,Clock,VerifiedReceipt } from '../src/types.js';
 import { input,rpc,clock } from './fixtures.js';
 const api=candidate as unknown as {
  verifyLaunchReceipt(launch:PreparedLaunch,signature:string,rpc:ReceiptRpc,clock?:Clock):Promise<ReceiptResult>;
@@ -16,8 +16,8 @@ const api=candidate as unknown as {
 // Public synthetic test vector keys with fake genesis. Never network-used or user credentials.
 const wallet=Keypair.fromSeed(new Uint8Array(32).fill(17)),mint=Keypair.fromSeed(new Uint8Array(32).fill(19));
 const account=(data:Buffer,owner:PublicKey):AccountInfo<Buffer>=>({data,owner,executable:false,lamports:2000000,rentEpoch:0});
-const fixture=async(overrides:Partial<ReceiptRpc>={},metadata_uri=input.metadata_uri,curveCreator:PublicKey=wallet.publicKey,quoteMint:PublicKey=PublicKey.default,name=input.name)=>{
- const launch=await prepareLaunch({...input,name,metadata_uri,wallet_public_key:wallet.publicKey.toBase58(),mint_address:mint.publicKey.toBase58()},rpc(),clock);
+const fixture=async(overrides:Partial<ReceiptRpc>={},metadata_uri=input.metadata_uri,curveCreator:PublicKey=wallet.publicKey,quoteMint:PublicKey=PublicKey.default,name=input.name,legacyFields:Partial<Pick<LaunchInput,'symbol'|'intent_id'|'agent_id'>>={})=>{
+ const launch=await prepareLaunch({...input,...legacyFields,name,metadata_uri,wallet_public_key:wallet.publicKey.toBase58(),mint_address:mint.publicKey.toBase58()},rpc(),clock);
  const tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));tx.partialSign(wallet,mint);
  const signature=bs58.encode(tx.signature!);
  const mintData=Buffer.alloc(166);MintLayout.encode({mintAuthorityOption:0,mintAuthority:PublicKey.default,supply:1000000000000000n,decimals:6,isInitialized:true,freezeAuthorityOption:0,freezeAuthority:PublicKey.default},mintData);mintData[165]=1;
@@ -147,4 +147,40 @@ it('reconciles and links a launch whose look-alike name predates the rule, witho
  if(result.status!=='finalized')throw new Error('not finalized');
  expect(api.receiptLinkDecision(result.receipt)).toBe('new');
  expect(api.receiptLinkDecision(result.receipt,{...result.receipt})).toBe('duplicate');
+});
+
+// #3779 — the private-use ban must not invalidate a genuinely finalized
+// launch prepared under the old text rule. This fixture uses only synthetic
+// keys, the real SDK transaction encoder/verifier and fake RPC responses.
+describe('historical private-use token text compatibility',()=>{
+ const name='Neon\uE000Karaoke',symbol='SP\uE001WN';
+ it('refuses fresh private-use launch name and symbol before any RPC read',async()=>{
+  const getGenesisHash=vi.fn(async()=>input.expected_genesis_hash);
+  await expect(prepareLaunch({...input,name},rpc({getGenesisHash}),clock)).rejects.toMatchObject({code:'INVALID_NAME'});
+  await expect(prepareLaunch({...input,symbol},rpc({getGenesisHash}),clock)).rejects.toMatchObject({code:'INVALID_SYMBOL'});
+  expect(getGenesisHash).not.toHaveBeenCalled();
+ });
+ it.each([
+  {label:'historical name and symbol',fields:{symbol}},
+  {label:'historical name, symbol and original identifiers',fields:{symbol,intent_id:'launch_\uE002old',agent_id:'agent_\uE003old'}},
+ ])('reconstructs and links the original $label without reopening signing',async({fields})=>{
+  // Disable only the Co guard for fixture preparation, using a validation
+  // copy with equal UTF-8 byte widths; the actual SDK sees the old text.
+  // Restore before invoking any current historical or fresh validator.
+  const validate:typeof metadata.validateText=metadata.validateText;
+  const prior=vi.spyOn(metadata,'validateText').mockImplementation((value,maxBytes,code,options)=>{
+   const copy=typeof value==='string'?value.replace(/\p{Co}/gu,c=>c.codePointAt(0)!>0xffff?'\u{10000}':'\u4e00'):value;
+   validate(copy,maxBytes,code,options);
+  });
+  const f=await fixture({},input.metadata_uri,wallet.publicKey,PublicKey.default,name,fields).finally(()=>prior.mockRestore());
+  await expect(validatePreparedLaunch(f.launch)).rejects.toMatchObject({name:'LaunchError',code:fields.intent_id?'INVALID_INTENT':'INVALID_NAME'});
+  const result=await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock);
+  expect(result.status).toBe('finalized');if(result.status!=='finalized')throw new Error('missing historical receipt');
+  expect(result.receipt.intent_id).toBe(f.launch.intent_id);
+  expect(result.receipt.parameters_hash).toBe(f.launch.parameters_hash);
+  expect(result.receipt.message_hash).toBe(f.launch.message_hash);
+  expect(api.receiptLinkDecision(result.receipt)).toBe('new');
+  expect(api.receiptLinkDecision(result.receipt,{...result.receipt})).toBe('duplicate');
+  expect((await api.verifyLaunchReceipt({...f.launch,symbol:'SPOOF'},f.signature,f.provider,clock)).status).toBe('rejected');
+ });
 });

@@ -34,8 +34,27 @@ describe('token text refuses private-use characters', () => {
     );
   });
 
+  it('refuses fresh metadata names and symbols containing private-use code points', () => {
+    const metadata = {
+      name: 'Neon Karaoke', symbol: 'SPWN', description: 'Fictional archivist',
+      image: 'https://assets.example.org/image.png', showName: true,
+      createdOn: 'https://spawn.example.org',
+    };
+    expect(() => validatePublicMetadata({ ...metadata, name: 'Neon\uE000Karaoke' })).toThrow(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_NAME' }),
+    );
+    expect(() => validatePublicMetadata({ ...metadata, symbol: 'SP\uE001WN' })).toThrow(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_SYMBOL' }),
+    );
+  });
+
   it('keeps stored re-reads and ordinary text working', () => {
     expect(() => validateText('\uE000', 32, 'INVALID_NAME', { zeroWidth: 'stored' })).not.toThrow();
+    expect(() => validateText('Neon\uE000Karaoke', 32, 'INVALID_NAME', { zeroWidth: 'visible' })).not.toThrow();
+    expect(() => validateText('Neon\uE000Karaoke', 32, 'INVALID_NAME', { allowPrivateUse: true })).not.toThrow();
+    expect(() => validateText('Neon\uE000\u200bKaraoke', 32, 'INVALID_NAME', { allowPrivateUse: true })).toThrow('INVALID_NAME');
+    expect(() => validateText('Neon\uE000\uffffKaraoke', 32, 'INVALID_NAME', { allowPrivateUse: true })).toThrow('INVALID_NAME');
+    expect(() => validateText('Neon\uE000\ud800Karaoke', 32, 'INVALID_NAME', { allowPrivateUse: true })).toThrow('INVALID_NAME');
     expect(() => validateText('Neon Karaoke', 32, 'INVALID_NAME')).not.toThrow();
     expect(() => validateText('Cafe\u0301 \u{1F600}', 32, 'INVALID_NAME')).not.toThrow();
   });
