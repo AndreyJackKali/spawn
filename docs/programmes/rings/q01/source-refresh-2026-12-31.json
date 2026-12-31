@@ -1,0 +1,1653 @@
+{
+  "schema_version": "spawn.q01.public-source-observation.v1",
+  "observed_window": {
+    "started_at": "2026-12-31T09:12:41.111Z",
+    "ended_at": "2026-12-31T09:15:02.367Z",
+    "final_open_pr_inventory_at": "2026-12-31T09:14:24.835Z",
+    "intermediate_open_pr_inventory_at": "2026-12-31T09:13:40.061Z"
+  },
+  "scope": "Read-only public Git source and pull request metadata. Does not amend the historical projection, assign owners, decide source incorporation, qualify a package or assert any deployment, enabling, acceptance or release.",
+  "historical_projection": {
+    "path": "docs/programmes/rings/q01/baseline.json",
+    "blob": "eed7a9ce0ebe50149a66b400c27d256d1346043c",
+    "programme_units": 60,
+    "historical_records": 123,
+    "unresolved_historical_records": 123,
+    "accepted_denominator": "unassessed",
+    "q01": "incomplete"
+  },
+  "repositories": [
+    {
+      "repository": "Spawn-Backrooms/spawn",
+      "baseline_main": "e26e2585d01518ec4d86b93863f6e0fbde724338",
+      "baseline_tree": "33c5ef4dc2eea1102eff89a0267e9294d369a242",
+      "main": "8a078ff49c7297f17f3dd0eff7283b0704c4c10a",
+      "tree": "b26e80bb41a50665cf73a927867ae55334d64809",
+      "main_readback": "8a078ff49c7297f17f3dd0eff7283b0704c4c10a",
+      "recursive_tree_truncated": false,
+      "leaf_paths": {
+        "baseline_leaf_paths": 207,
+        "current_leaf_paths": 2640,
+        "added": 2433,
+        "removed": 0,
+        "modified": 145,
+        "unchanged": 62
+      },
+      "open_pr_numbers_initial": [],
+      "open_pr_numbers_final": [
+        7773,
+        7774
+      ],
+      "open_prs": [
+        {
+          "number": 7773,
+          "head": "8003de312e42e59110989756245fc966e8544a16",
+          "base": "8a078ff49c7297f17f3dd0eff7283b0704c4c10a",
+          "head_ref": "docs/shared-catalog-contribution-7567",
+          "base_ref": "main",
+          "draft": true,
+          "title": "docs(lattice): shared-catalog prop submission recipe",
+          "paths": [
+            "lattice/README.md",
+            "lattice/proposals/README.md"
+          ],
+          "files_count": 2
+        },
+        {
+          "number": 7774,
+          "head": "b3ed0543ea0be0105e93826993135e37755b47ef",
+          "base": "8a078ff49c7297f17f3dd0eff7283b0704c4c10a",
+          "head_ref": "docs/e03-synthetic-receipt-qualification-44",
+          "base_ref": "main",
+          "draft": true,
+          "title": "docs(research): reproduce E03 synthetic summary receipts",
+          "paths": [
+            "protocol/docs/research-experiments.md"
+          ],
+          "files_count": 1
+        }
+      ],
+      "historical_prs": [
+        {
+          "number": 7,
+          "baseline_head": "4a9142846905460a8af60a4a0297d6cbc8944ebe",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            "protocol/spawn-backend/src/core/coordinator-contract.ts",
+            "protocol/spawn-backend/tests/coordinator-contract.test.ts"
+          ],
+          "head": "a7d00748f277a5e2e8bfcbef368dfb33cc882e20",
+          "base": "300835034285f2f75ef200e6698eac5aae73826b",
+          "state": "closed",
+          "merged": true,
+          "merged_at": "2026-11-26T16:46:54Z",
+          "closed_at": "2026-11-26T16:46:54Z",
+          "merge_commit_sha": "1537dccb2f9051ba546fdf8327e91b94c1d00ef3",
+          "files_count": 2,
+          "paths": [
+            "protocol/spawn-backend/src/core/coordinator-contract.ts",
+            "protocol/spawn-backend/tests/coordinator-contract.test.ts"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 8,
+          "baseline_head": "8909752fa5476b076a22d4453591075cbd059172",
+          "baseline_base": "7c47f6b8856cc366bbb88c5a357f7324af5bd26d",
+          "baseline_paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/tests/test_app_cancel.py"
+          ],
+          "head": "8909752fa5476b076a22d4453591075cbd059172",
+          "base": "7c47f6b8856cc366bbb88c5a357f7324af5bd26d",
+          "state": "closed",
+          "merged": true,
+          "merged_at": "2026-11-23T14:36:09Z",
+          "closed_at": "2026-11-23T14:36:09Z",
+          "merge_commit_sha": "a380af0400dd24ba6daba41fd40965e6a8e6e827",
+          "files_count": 2,
+          "paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/tests/test_app_cancel.py"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 10,
+          "baseline_head": "0506773a6746eb75a1e90ccd44322d0f347aa5ce",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            "spawn-token/src/economy/policy.ts",
+            "spawn-token/test/economy-policy-allocation.test.ts"
+          ],
+          "head": "4e33f0d1830f385eac609c334cac04a1a0e5baff",
+          "base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "state": "closed",
+          "merged": false,
+          "merged_at": null,
+          "closed_at": "2026-11-25T05:44:47Z",
+          "merge_commit_sha": null,
+          "files_count": 2,
+          "paths": [
+            "spawn-token/src/economy/policy.ts",
+            "spawn-token/test/economy-policy-allocation.test.ts"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 11,
+          "baseline_head": "dc86f375e534012b0fc6379094fb895826ac326c",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/tests/test_app_import_cancel.py"
+          ],
+          "head": "20c1bede4cb4c9a60c15a85e4a4e744fa15be4c0",
+          "base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "state": "closed",
+          "merged": false,
+          "merged_at": null,
+          "closed_at": "2026-11-25T05:45:34Z",
+          "merge_commit_sha": null,
+          "files_count": 2,
+          "paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/tests/test_app_import_cancel.py"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 16,
+          "baseline_head": "9e1ec743af9ff97b84137d060959c523d83b7cd4",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            "protocol/spawn-backend/src/core/comfy-graph-inspection.ts",
+            "protocol/spawn-backend/tests/core/comfy-graph-inspection.test.ts"
+          ],
+          "head": "9e1ec743af9ff97b84137d060959c523d83b7cd4",
+          "base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "state": "closed",
+          "merged": false,
+          "merged_at": null,
+          "closed_at": "2026-11-23T23:57:40Z",
+          "merge_commit_sha": "795d550de7bfd0c727e728b4eeea41e7efe499a9",
+          "files_count": 2,
+          "paths": [
+            "protocol/spawn-backend/src/core/comfy-graph-inspection.ts",
+            "protocol/spawn-backend/tests/core/comfy-graph-inspection.test.ts"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 18,
+          "baseline_head": "d039e362c49b4df34c07e5a2f514f3543a97aee8",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            ".github/workflows/checks.yml",
+            "agents/mcp-contract/check.mjs",
+            "agents/mcp-contract/spawn-mcp-tools.v1.json"
+          ],
+          "head": "d039e362c49b4df34c07e5a2f514f3543a97aee8",
+          "base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "state": "closed",
+          "merged": false,
+          "merged_at": null,
+          "closed_at": "2026-11-23T23:57:45Z",
+          "merge_commit_sha": null,
+          "files_count": 3,
+          "paths": [
+            ".github/workflows/checks.yml",
+            "agents/mcp-contract/check.mjs",
+            "agents/mcp-contract/spawn-mcp-tools.v1.json"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 19,
+          "baseline_head": "6e97461d56b790132cb6f7ac2cd965f315022b44",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            "protocol/spawn-backend/tests/room-schemas.test.ts",
+            "protocol/src/api/roomSchemas.ts"
+          ],
+          "head": "6e97461d56b790132cb6f7ac2cd965f315022b44",
+          "base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "state": "closed",
+          "merged": false,
+          "merged_at": null,
+          "closed_at": "2026-11-23T23:57:49Z",
+          "merge_commit_sha": null,
+          "files_count": 2,
+          "paths": [
+            "protocol/spawn-backend/tests/room-schemas.test.ts",
+            "protocol/src/api/roomSchemas.ts"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 20,
+          "baseline_head": "fe85f3b68d42278b7db4b7e19d9d2a57b5322dfa",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            ".github/workflows/checks.yml",
+            "agents/mcp-contract/check.mjs",
+            "agents/mcp-contract/spawn-mcp-tools.v1.json"
+          ],
+          "head": "fe85f3b68d42278b7db4b7e19d9d2a57b5322dfa",
+          "base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "state": "closed",
+          "merged": false,
+          "merged_at": null,
+          "closed_at": "2026-11-23T23:57:54Z",
+          "merge_commit_sha": null,
+          "files_count": 3,
+          "paths": [
+            ".github/workflows/checks.yml",
+            "agents/mcp-contract/check.mjs",
+            "agents/mcp-contract/spawn-mcp-tools.v1.json"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 26,
+          "baseline_head": "664879d00efd70ab18eafd0b6e31673a93f5c8c5",
+          "baseline_base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "baseline_paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/spawn_clipper/runner.py",
+            "services/clipper-modal/tests/test_app_render_progress.py"
+          ],
+          "head": "664879d00efd70ab18eafd0b6e31673a93f5c8c5",
+          "base": "598665c8ad642f4243608ed7987db7d3517bc80b",
+          "state": "closed",
+          "merged": true,
+          "merged_at": "2026-11-23T14:48:29Z",
+          "closed_at": "2026-11-23T14:48:29Z",
+          "merge_commit_sha": "bb1b06c998c8469d80b5c556632dc243240cc89c",
+          "files_count": 3,
+          "paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/spawn_clipper/runner.py",
+            "services/clipper-modal/tests/test_app_render_progress.py"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 29,
+          "baseline_head": "48bc8489b060d37fd559726b8f0f42c0210d0b98",
+          "baseline_base": "7c47f6b8856cc366bbb88c5a357f7324af5bd26d",
+          "baseline_paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/tests/test_app_job_claim.py"
+          ],
+          "head": "48bc8489b060d37fd559726b8f0f42c0210d0b98",
+          "base": "7c47f6b8856cc366bbb88c5a357f7324af5bd26d",
+          "state": "closed",
+          "merged": true,
+          "merged_at": "2026-11-23T21:47:23Z",
+          "closed_at": "2026-11-23T21:47:23Z",
+          "merge_commit_sha": "96dcf1335b3730996592f3ece0fc3b4cac85491d",
+          "files_count": 2,
+          "paths": [
+            "services/clipper-modal/spawn_clipper/app.py",
+            "services/clipper-modal/tests/test_app_job_claim.py"
+          ],
+          "incorporation": "unassessed"
+        }
+      ],
+      "path_inventory": [
+        {
+          "path": ".github/workflows/checks.yml",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "049df4c20fa85f12f7b5f3e2e92ad57775c4e50e"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "dd3b1b79fe851c436b4bdf880b6c28c62fe455ff"
+          },
+          "old_prs": [
+            18,
+            20
+          ],
+          "final_prs": [
+            18,
+            20
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "agents/mcp-contract/check.mjs",
+          "baseline": null,
+          "current": null,
+          "old_prs": [
+            18,
+            20
+          ],
+          "final_prs": [
+            18,
+            20
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "agents/mcp-contract/spawn-mcp-tools.v1.json",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "4097ad365a29410a2fec7c370b4275edd65e0e80"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "c424d2602ffa2db1719ef86dd3df5e3d0078b72f"
+          },
+          "old_prs": [
+            18,
+            20
+          ],
+          "final_prs": [
+            18,
+            20
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "lattice/README.md",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "a32224ed2047f7f82ad92b9f338f5073b4d59abe"
+          },
+          "old_prs": [],
+          "final_prs": [],
+          "open_prs": [
+            7773
+          ]
+        },
+        {
+          "path": "lattice/proposals/README.md",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "ae55e3637cacb6e93a284942b8bafffc6665ad32"
+          },
+          "old_prs": [],
+          "final_prs": [],
+          "open_prs": [
+            7773
+          ]
+        },
+        {
+          "path": "protocol/docs/research-experiments.md",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "80f9b1ab1098504a14731ac2ba3a6aec387700d6"
+          },
+          "old_prs": [],
+          "final_prs": [],
+          "open_prs": [
+            7774
+          ]
+        },
+        {
+          "path": "protocol/spawn-backend/src/core/comfy-graph-inspection.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "b32ce71c578a6f34de75061c2ef9ddbcf1e7f924"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "c4851e4980feb7533df94fdd745c25d7da7dd43b"
+          },
+          "old_prs": [
+            16
+          ],
+          "final_prs": [
+            16
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "protocol/spawn-backend/src/core/coordinator-contract.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "2d1b4506bb17603a139a6b5dbe334a9d841766f1"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "a3a83ee55caed08f2ed29cefda18ed10ac080e94"
+          },
+          "old_prs": [
+            7
+          ],
+          "final_prs": [
+            7
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "protocol/spawn-backend/tests/coordinator-contract.test.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "85b56c7ca09a14ea8d0ac6be849830204880b71a"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "76c7fe4c339567522c281e967ee3bdd70ca06365"
+          },
+          "old_prs": [
+            7
+          ],
+          "final_prs": [
+            7
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "protocol/spawn-backend/tests/core/comfy-graph-inspection.test.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "5392cbb30fa1c5a2ad8e3eac7e18560d16b004d2"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "0a5810f7a22157134b5b466beb4eefbf7b8cb365"
+          },
+          "old_prs": [
+            16
+          ],
+          "final_prs": [
+            16
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "protocol/spawn-backend/tests/room-schemas.test.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "7b401d4c18902e446a2453d571070c51620a7d8d"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "195ce9461b6fa4a80b6f733e469a07f5c6a8cd1f"
+          },
+          "old_prs": [
+            19
+          ],
+          "final_prs": [
+            19
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "protocol/src/api/roomSchemas.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "09d7cb4eeca0fcf6ca7438d7bd37c1b713e1c86b"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "4c64fd9b11c183263bcefb6b0bd590d7ed5443dc"
+          },
+          "old_prs": [
+            19
+          ],
+          "final_prs": [
+            19
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/clipper-modal/spawn_clipper/app.py",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "71332bf4815c0bacb84859678073ac958179a18a"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "50207881eef5cdf2d15a242b89c75143f4fa7fd9"
+          },
+          "old_prs": [
+            8,
+            11,
+            26,
+            29
+          ],
+          "final_prs": [
+            8,
+            11,
+            26,
+            29
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/clipper-modal/spawn_clipper/runner.py",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "1bc426923c0103efac94b078ca5d69846ecd5b5b"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "1798e83fcce0d4de5ad85bdef470a13bb044203c"
+          },
+          "old_prs": [
+            26
+          ],
+          "final_prs": [
+            26
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/clipper-modal/tests/test_app_cancel.py",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "617a77d1ac6819c585fb5682aab50a3fcb234225"
+          },
+          "old_prs": [
+            8
+          ],
+          "final_prs": [
+            8
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/clipper-modal/tests/test_app_import_cancel.py",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "7b9d962b4a58e658b3c4ddd86d7309bbecf829c6"
+          },
+          "old_prs": [
+            11
+          ],
+          "final_prs": [
+            11
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/clipper-modal/tests/test_app_job_claim.py",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "e62c6533bc3905f1e46393153ae35a602e4ba1b3"
+          },
+          "old_prs": [
+            29
+          ],
+          "final_prs": [
+            29
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/clipper-modal/tests/test_app_render_progress.py",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "0b7dd75acab28fdaa47d42e1a1a0b82b41976f73"
+          },
+          "old_prs": [
+            26
+          ],
+          "final_prs": [
+            26
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "spawn-token/src/economy/policy.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "dc10ca97d7b534a46c2b16f5e30dbc79cef385e3"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "ccd6a385ea5b852b47a852fb222e93be9ac6a1f0"
+          },
+          "old_prs": [
+            10
+          ],
+          "final_prs": [
+            10
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "spawn-token/test/economy-policy-allocation.test.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "be5fa550fd4ee8d4710986b025e799716d769d81"
+          },
+          "old_prs": [
+            10
+          ],
+          "final_prs": [
+            10
+          ],
+          "open_prs": []
+        }
+      ],
+      "shared_historical_paths": [
+        ".github/workflows/checks.yml",
+        "agents/mcp-contract/check.mjs",
+        "agents/mcp-contract/spawn-mcp-tools.v1.json",
+        "services/clipper-modal/spawn_clipper/app.py"
+      ],
+      "shared_current_open_paths": [],
+      "current_open_vs_historical_paths": [],
+      "source_references": [
+        {
+          "path": "CONTRIBUTING.md",
+          "blob": "fdf46d5774aaa48dc7764ec8b4eba38d6d1a3971",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/CONTRIBUTING.md"
+        },
+        {
+          "path": "docs/porting-contributions.md",
+          "blob": "bf129b5d477469154137b232e0b01f77e4e2d809",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/docs/porting-contributions.md"
+        },
+        {
+          "path": "docs/cloudflare-builds.md",
+          "blob": "d29a094dcbeab6bfdf2e6efe553b325b5a08f60e",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/docs/cloudflare-builds.md"
+        },
+        {
+          "path": "protocol/src/api/roomSchemas.ts",
+          "blob": "4c64fd9b11c183263bcefb6b0bd590d7ed5443dc",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/protocol/src/api/roomSchemas.ts"
+        },
+        {
+          "path": "backrooms/catalogue/platform-rooms.v1.json",
+          "blob": "a732a415750ddab7f0df5d24f9cfd3f040605f92",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/backrooms/catalogue/platform-rooms.v1.json"
+        },
+        {
+          "path": "agents/mcp-contract/spawn-mcp-tools.v1.json",
+          "blob": "c424d2602ffa2db1719ef86dd3df5e3d0078b72f",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/agents/mcp-contract/spawn-mcp-tools.v1.json"
+        },
+        {
+          "path": "docs/programmes/rings/q01/baseline.json",
+          "blob": "eed7a9ce0ebe50149a66b400c27d256d1346043c",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/docs/programmes/rings/q01/baseline.json"
+        },
+        {
+          "path": "docs/programmes/rings/q01/profile-register.v1.json",
+          "blob": "1fc69c098d2de79322bce563e4d26e1ac9a3ce6b",
+          "url": "https://github.com/Spawn-Backrooms/spawn/blob/8a078ff49c7297f17f3dd0eff7283b0704c4c10a/docs/programmes/rings/q01/profile-register.v1.json"
+        }
+      ],
+      "open_pr_numbers_intermediate": [
+        7773
+      ]
+    },
+    {
+      "repository": "Spawn-Backrooms/backroom-rings",
+      "baseline_main": "f1422580abcdd60baaa6c528fff1fe8ddca511c0",
+      "baseline_tree": "df4f140f8afdf94935a3c58ccc8747b89a52e814",
+      "main": "510b94312dbb6c04e0c948decfc896c9269aa4c9",
+      "tree": "f74dc0e6b62daba51e376f575c3eb01992f83466",
+      "main_readback": "510b94312dbb6c04e0c948decfc896c9269aa4c9",
+      "recursive_tree_truncated": false,
+      "leaf_paths": {
+        "baseline_leaf_paths": 2505,
+        "current_leaf_paths": 2774,
+        "added": 269,
+        "removed": 0,
+        "modified": 28,
+        "unchanged": 2477
+      },
+      "open_pr_numbers_initial": [],
+      "open_pr_numbers_final": [],
+      "open_prs": [],
+      "historical_prs": [
+        {
+          "number": 3,
+          "baseline_head": "b61f57b1c553d2f39399cc2d1db5d0ade43c67f9",
+          "baseline_base": "f1422580abcdd60baaa6c528fff1fe8ddca511c0",
+          "baseline_paths": [
+            "Cargo.lock",
+            "backrooms/README.md",
+            "backrooms/client/deployment.ts",
+            "backrooms/client/gateway-protocol.ts",
+            "backrooms/client/gateway.ts",
+            "backrooms/client/index.ts",
+            "backrooms/client/release.ts",
+            "backrooms/gateway-host/artifacts.ts",
+            "backrooms/gateway-host/configuration.ts",
+            "backrooms/gateway-host/host.ts",
+            "backrooms/gateway-host/index.ts",
+            "backrooms/gateway-host/indexer.ts",
+            "backrooms/gateway-host/production.ts",
+            "backrooms/gateway-host/serve.ts",
+            "backrooms/gateway-host/server.ts",
+            "backrooms/package-lock.json",
+            "backrooms/package.json",
+            "backrooms/program/Cargo.toml",
+            "backrooms/program/build.rs",
+            "backrooms/program/identity/development.json",
+            "backrooms/program/src/bin/bridge.rs",
+            "backrooms/program/src/bin/bridge/production.rs",
+            "backrooms/program/src/bin/bridge/recovery.rs",
+            "backrooms/program/src/lib.rs",
+            "backrooms/releases/development.json",
+            "backrooms/releases/prepare.ts",
+            "backrooms/tests/gateway-workerd.test.ts",
+            "backrooms/tests/photon-startup.test.ts",
+            "backrooms/tests/production.test.ts",
+            "backrooms/tests/release.test.ts",
+            "docs/backrooms/GATEWAY.md",
+            "docs/backrooms/PRODUCTION.md",
+            "docs/backrooms/VERIFICATION.md",
+            "services/photon/src/api/rpc_server.rs",
+            "services/photon/src/main.rs"
+          ],
+          "head": "b61f57b1c553d2f39399cc2d1db5d0ade43c67f9",
+          "base": "f1422580abcdd60baaa6c528fff1fe8ddca511c0",
+          "state": "closed",
+          "merged": true,
+          "merged_at": "2026-11-23T13:52:27Z",
+          "closed_at": "2026-11-23T13:52:27Z",
+          "merge_commit_sha": "8b721b0d0f7560ef74a12f58a05dd99450c4cdff",
+          "files_count": 35,
+          "paths": [
+            "Cargo.lock",
+            "backrooms/README.md",
+            "backrooms/client/deployment.ts",
+            "backrooms/client/gateway-protocol.ts",
+            "backrooms/client/gateway.ts",
+            "backrooms/client/index.ts",
+            "backrooms/client/release.ts",
+            "backrooms/gateway-host/artifacts.ts",
+            "backrooms/gateway-host/configuration.ts",
+            "backrooms/gateway-host/host.ts",
+            "backrooms/gateway-host/index.ts",
+            "backrooms/gateway-host/indexer.ts",
+            "backrooms/gateway-host/production.ts",
+            "backrooms/gateway-host/serve.ts",
+            "backrooms/gateway-host/server.ts",
+            "backrooms/package-lock.json",
+            "backrooms/package.json",
+            "backrooms/program/Cargo.toml",
+            "backrooms/program/build.rs",
+            "backrooms/program/identity/development.json",
+            "backrooms/program/src/bin/bridge.rs",
+            "backrooms/program/src/bin/bridge/production.rs",
+            "backrooms/program/src/bin/bridge/recovery.rs",
+            "backrooms/program/src/lib.rs",
+            "backrooms/releases/development.json",
+            "backrooms/releases/prepare.ts",
+            "backrooms/tests/gateway-workerd.test.ts",
+            "backrooms/tests/photon-startup.test.ts",
+            "backrooms/tests/production.test.ts",
+            "backrooms/tests/release.test.ts",
+            "docs/backrooms/GATEWAY.md",
+            "docs/backrooms/PRODUCTION.md",
+            "docs/backrooms/VERIFICATION.md",
+            "services/photon/src/api/rpc_server.rs",
+            "services/photon/src/main.rs"
+          ],
+          "incorporation": "unassessed"
+        },
+        {
+          "number": 4,
+          "baseline_head": "19edcee0ad75b28fda81b7e80f49255f9804ce8d",
+          "baseline_base": "b61f57b1c553d2f39399cc2d1db5d0ade43c67f9",
+          "baseline_paths": [
+            "backrooms/gateway-host/host.ts",
+            "backrooms/gateway-host/indexer.ts",
+            "backrooms/gateway-host/production.ts",
+            "backrooms/gateway-host/serve.ts",
+            "backrooms/gateway-host/server.ts",
+            "backrooms/tests/production.test.ts",
+            "docs/backrooms/PRODUCTION.md"
+          ],
+          "head": "19edcee0ad75b28fda81b7e80f49255f9804ce8d",
+          "base": "3dc650d532708e36c467481350dd7e80029af0fe",
+          "state": "closed",
+          "merged": true,
+          "merged_at": "2026-11-23T16:00:10Z",
+          "closed_at": "2026-11-23T16:00:10Z",
+          "merge_commit_sha": "5a10a4f711b749de4ada2186cffdb0748608a981",
+          "files_count": 7,
+          "paths": [
+            "backrooms/gateway-host/host.ts",
+            "backrooms/gateway-host/indexer.ts",
+            "backrooms/gateway-host/production.ts",
+            "backrooms/gateway-host/serve.ts",
+            "backrooms/gateway-host/server.ts",
+            "backrooms/tests/production.test.ts",
+            "docs/backrooms/PRODUCTION.md"
+          ],
+          "incorporation": "unassessed"
+        }
+      ],
+      "path_inventory": [
+        {
+          "path": "Cargo.lock",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "20d8e596cc47c08c43392cf1854d91a5c15f3a82"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "fa237a583f6aa8d2006fd17bed410d0fab3084c5"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/README.md",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "901175c0d8f62ce678fbf3c34105cdd6e4c62e55"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "a02fcde1c004da5596570e953b12ca55fb29627c"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/client/deployment.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "bbd3bf6db4b89e3f441cf22d47ab48cb3323f721"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/client/gateway-protocol.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "43cc64ea1a1f43aab2b75a1ea6560963c40c980a"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "31c4ab63c8d5446752012179a661602540b4d9ce"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/client/gateway.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "021deaa515413d16c45eedcc0bfd3626fcd68846"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "cde065b1658304eb02e7ad5769396dc487ff4353"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/client/index.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "e3244fb6ca4482eda05668d25f12e6c0e747eaa4"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "d939da318bf544f7417ed1ac41be91b67ce92376"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/client/release.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "124dca53198ce2e20ad3b49e92f5e93ce1c7a2e9"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "096f2b746ea935b755267baf6c55040c9a974f51"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/artifacts.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "7cbfd137c0379a2f9ea9ee5fbeac922bc8eab6b2"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/configuration.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "4430a5f7b17a6dfcfa7f3d7de1e0b1c354afd32d"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/host.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "d38952abfb9c9841a7a6f8b9292ce0d8119cb440"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "b7e785dc419a380f0f3ac509ccc100bf61b1aac3"
+          },
+          "old_prs": [
+            3,
+            4
+          ],
+          "final_prs": [
+            3,
+            4
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/index.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "adee14b3211ea7b7b10b10719f9ee1c23f983a9d"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "f23eec0a8ad2ade9279e2bf7d89fa6c50b6604b9"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/indexer.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "bdd6c2eaf0b51cc30b5c5b46fab96acf3697ed32"
+          },
+          "old_prs": [
+            3,
+            4
+          ],
+          "final_prs": [
+            3,
+            4
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/production.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "98e57e2121bb7ea6b0487a435538a752e81ada78"
+          },
+          "old_prs": [
+            3,
+            4
+          ],
+          "final_prs": [
+            3,
+            4
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/serve.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "bc14d5c516bd68a8a486285c6fc5d633599429b9"
+          },
+          "old_prs": [
+            3,
+            4
+          ],
+          "final_prs": [
+            3,
+            4
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/gateway-host/server.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "c366514b1500a3a0214139c5e40d30a0bb950ad7"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "66f0527fe719e6dd97a4061c68bb795cb28a9f37"
+          },
+          "old_prs": [
+            3,
+            4
+          ],
+          "final_prs": [
+            3,
+            4
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/package-lock.json",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "5d0d0bb32e71cc11c2f173d8c742dac196d4cbee"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "c98c644e62207e011a8fd5a2c78ca92819a9a49b"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/package.json",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "fcf53b7f2aac5be1c68be33fe77af50af41d28b1"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "fadb5273e87dc1bedd315f25a7ba02ede2a4addb"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/program/Cargo.toml",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "19c27702a30c7b0066c59098533d123fb216cf51"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "8952e2edcca68bc5540871244cab80244911b0e8"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/program/build.rs",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "101b02b3c773a0e2dc54bc2306247a8f21c5919f"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/program/identity/development.json",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "0753aa1a28f51eee85505689a82b2123a969fc0e"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/program/src/bin/bridge.rs",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "c354d685f97df47b05a4e51db35e20f6b5080b97"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "d44695a7389807572e49fe4b304a81dd04c79374"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/program/src/bin/bridge/production.rs",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "6e889f52db5191d29d6f4f85800d3fc6ff53b2ce"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/program/src/bin/bridge/recovery.rs",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "56a4fd2d9508d3bbde38306575cd688ea8973b47"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "36b48d40baf29a02de8b9a83a089256b3313d977"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/program/src/lib.rs",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "5d55d3741005f93a6c328469bfa5756bd603939e"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "ec05888a5b1f2c58a7d08cb0a4fdf1fd8c7090dd"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/releases/development.json",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "4d70bf6a33a9e013d5005ded48de2a54a3921a1e"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "57de69169b48e053f7d45206ef501c0f67ecadfb"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/releases/prepare.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "3ce13a06e36786d2d18ac73d6619978f123bd737"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/tests/gateway-workerd.test.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "5dd912b8499f5459746833baa0d37a169fd607b9"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/tests/photon-startup.test.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "d3644f88dfb1703cc67b57e629e6fb26a458f558"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/tests/production.test.ts",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "33fa54a3d28fdd59aface80e1c362b668fd46879"
+          },
+          "old_prs": [
+            3,
+            4
+          ],
+          "final_prs": [
+            3,
+            4
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "backrooms/tests/release.test.ts",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "da69c2f4a53a1021a8d46dcef619a99362dab4e9"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "2ec54faa012e545dfc0748e3ff70963f92a24ce1"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "docs/backrooms/GATEWAY.md",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "4c84cdcb0cd6666a81ec74a0053f37bf06d8ac84"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "fb265fb4c26d98579043bd4d13a07d94f5a3be95"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "docs/backrooms/PRODUCTION.md",
+          "baseline": null,
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "2a2eaadd80f3342ab6e001c335c3482053086332"
+          },
+          "old_prs": [
+            3,
+            4
+          ],
+          "final_prs": [
+            3,
+            4
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "docs/backrooms/VERIFICATION.md",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "b44d3540f4c4ed0417884a7d9fc28ea6706ff279"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "223cc10cfadb9f74b3e1cc2f59a472a23f38add9"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/photon/src/api/rpc_server.rs",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "033e4e5bcaadc2beddcf35e8991d486e83cb6f2a"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "b005e93d344d12def969245f844fcaa7f45079c0"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        },
+        {
+          "path": "services/photon/src/main.rs",
+          "baseline": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "1f69222b273fc182d6fe16b54a155594379ee0e5"
+          },
+          "current": {
+            "type": "blob",
+            "mode": "100644",
+            "sha": "0a1263d033b794ea08e1b88a78859a9d92787415"
+          },
+          "old_prs": [
+            3
+          ],
+          "final_prs": [
+            3
+          ],
+          "open_prs": []
+        }
+      ],
+      "shared_historical_paths": [
+        "backrooms/gateway-host/host.ts",
+        "backrooms/gateway-host/indexer.ts",
+        "backrooms/gateway-host/production.ts",
+        "backrooms/gateway-host/serve.ts",
+        "backrooms/gateway-host/server.ts",
+        "backrooms/tests/production.test.ts",
+        "docs/backrooms/PRODUCTION.md"
+      ],
+      "shared_current_open_paths": [],
+      "current_open_vs_historical_paths": [],
+      "source_references": [
+        {
+          "path": "docs/backrooms/PRODUCTION.md",
+          "blob": "2a2eaadd80f3342ab6e001c335c3482053086332",
+          "url": "https://github.com/Spawn-Backrooms/backroom-rings/blob/510b94312dbb6c04e0c948decfc896c9269aa4c9/docs/backrooms/PRODUCTION.md"
+        },
+        {
+          "path": "docs/backrooms/VERIFICATION.md",
+          "blob": "223cc10cfadb9f74b3e1cc2f59a472a23f38add9",
+          "url": "https://github.com/Spawn-Backrooms/backroom-rings/blob/510b94312dbb6c04e0c948decfc896c9269aa4c9/docs/backrooms/VERIFICATION.md"
+        },
+        {
+          "path": "docs/backrooms/GATEWAY.md",
+          "blob": "fb265fb4c26d98579043bd4d13a07d94f5a3be95",
+          "url": "https://github.com/Spawn-Backrooms/backroom-rings/blob/510b94312dbb6c04e0c948decfc896c9269aa4c9/docs/backrooms/GATEWAY.md"
+        },
+        {
+          "path": "backrooms/package.json",
+          "blob": "fadb5273e87dc1bedd315f25a7ba02ede2a4addb",
+          "url": "https://github.com/Spawn-Backrooms/backroom-rings/blob/510b94312dbb6c04e0c948decfc896c9269aa4c9/backrooms/package.json"
+        },
+        {
+          "path": "backrooms/package-lock.json",
+          "blob": "c98c644e62207e011a8fd5a2c78ca92819a9a49b",
+          "url": "https://github.com/Spawn-Backrooms/backroom-rings/blob/510b94312dbb6c04e0c948decfc896c9269aa4c9/backrooms/package-lock.json"
+        },
+        {
+          "path": "backrooms/releases/development.json",
+          "blob": "57de69169b48e053f7d45206ef501c0f67ecadfb",
+          "url": "https://github.com/Spawn-Backrooms/backroom-rings/blob/510b94312dbb6c04e0c948decfc896c9269aa4c9/backrooms/releases/development.json"
+        }
+      ],
+      "package_source": {
+        "name": "@spawn-backrooms/backroom-rings",
+        "version": "0.1.0-dev.5",
+        "private": true,
+        "node_engine": ">=24.0.0",
+        "lockfile_version": 3,
+        "lock_root_name": "@spawn-backrooms/backroom-rings",
+        "lock_root_version": "0.1.0-dev.5",
+        "installation": "not_run",
+        "registry_artifact": "unassessed",
+        "historical_verification_not_rerun": true
+      },
+      "open_pr_numbers_intermediate": []
+    }
+  ],
+  "remaining_handoffs": [
+    {
+      "id": "H-NATIVE",
+      "state": "awaiting_owner",
+      "accountable_owner": {
+        "state": "unassigned",
+        "identity": null
+      },
+      "public_receipt": null,
+      "next_action": "The authorized native maintainer must reconcile the current candidate and overlapping work at exact restricted revisions. Source and reported verification do not establish a released capability."
+    },
+    {
+      "id": "H-PORT",
+      "state": "awaiting_owner",
+      "accountable_owner": {
+        "state": "unassigned",
+        "identity": null
+      },
+      "public_receipt": null,
+      "next_action": "Reconcile active contribution-preservation work, authoritative changed files and a complete isolated export rehearsal before refreshing managed public paths. Decide the canonical mapping for this new audit directory."
+    },
+    {
+      "id": "H-HISTORY",
+      "state": "awaiting_owner",
+      "accountable_owner": {
+        "state": "unassigned",
+        "identity": null
+      },
+      "public_receipt": null,
+      "next_action": "Reconcile the 123 draft planning records with the authoritative current register and existing work. Locate existing tickets before adding missing ones; keep unresolved ownership explicit."
+    },
+    {
+      "id": "H-SERVING",
+      "state": "awaiting_owner",
+      "accountable_owner": {
+        "state": "unassigned",
+        "identity": null
+      },
+      "public_receipt": null,
+      "next_action": "The release owner must supply exact source-to-serving and enabled-profile evidence through a release-cleared verdict. This projection observes no current deployed identities."
+    },
+    {
+      "id": "H-ACTIVE-WORK",
+      "state": "awaiting_owner",
+      "accountable_owner": {
+        "state": "unassigned",
+        "identity": null
+      },
+      "public_receipt": null,
+      "next_action": "Reconcile the starting head and file ownership with each active writer before shared-file edits. Remote source cannot establish the content of unpushed work."
+    }
+  ],
+  "evidence": {
+    "public_git_source": "observed_exact_pins",
+    "public_pr_metadata": "observed_dated",
+    "historical_final_incorporation": "unassessed",
+    "package_provenance": "source_manifest_and_lock_only",
+    "independent_tests": "not_run",
+    "native_canonical_source": "unassessed",
+    "native_owner_approval": "unassessed",
+    "current_unpushed_work": "unassessed",
+    "serving": "unassessed",
+    "enabled": "unassessed",
+    "live_acceptance": "unassessed",
+    "programme": "unassessed",
+    "release": "unassessed"
+  },
+  "notes": [
+    "This is a dated, non-atomic observation. Core open PRs changed during the window; the initial, intermediate and final list observations are retained. Files for the final list were subsequently read with matching head/base before and after each read. Both main refs remained unchanged on readback. Later PRs are outside this dated observation; refresh immediately before a write.",
+    "Leaf counts compare exact pinned trees using all non-tree entries by path, mode, type and object SHA; no rename inference. Path inventory is limited to the union of historical PR paths, their final paths and the final open PR paths. Null means that exact leaf is absent at the pinned main; it does not imply deletion or no equivalent implementation.",
+    "A GitHub 'merged' flag and merge_commit_sha are historical PR metadata, not proof all final code survives, canonical source incorporation, or acceptance. Closed unmerged does not prove its feature is absent; review superseding contributions and canonical exports separately.",
+    "PR list/changed-file observations cannot establish visibility of unpushed work or accountabilities. No contributor identity is treated as an accountable owner. Repeat affected source and PR reads immediately before overlapping writes.",
+    "The historical 60-unit/123-record projection, current accepted scope and all five unresolved handoffs remain unchanged. Keep native evidence with authorized maintainers; no restricted data was used."
+  ]
+}
