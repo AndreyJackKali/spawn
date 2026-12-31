@@ -184,6 +184,22 @@ function validateReviewIdentity(
   );
 }
 
+// Proposal bodies also carry their own identity at the top level. Preserve
+// legacy bodies without these fields, but never bind a named proposal or
+// room to a different storage slot on either write path.
+function validateProposalIdentity(
+  snapshot: Record<string, unknown>,
+  room: string,
+  id: string,
+) {
+  assert(
+    (snapshot.proposal_id === undefined || snapshot.proposal_id === id) &&
+      (snapshot.room_id === undefined || snapshot.room_id === room),
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+}
+
 export class CreatorPipelineRecords {
   constructor(
     private readonly sql: SqlLike,
@@ -347,8 +363,18 @@ export class CreatorPipelineRecords {
     // the continuation reader already fails closed on those.
     const { body, snapshot, bodyHash } = serializeRecord(value, kind === "run");
     const runRecord = kind === "run" ? validateRunRecord(snapshot, id, room) : undefined;
-    if (kind === "review")
+    if (kind === "proposal") validateProposalIdentity(snapshot, room, id);
+    if (kind === "review") {
       validateReviewIdentity(snapshot, room, id, "CREATOR_RECORD_INVALID", 422);
+      // Refuse fresh records that retention cannot safely compare against
+      // its positive safe-integer clock. Existing retained rows are unchanged.
+      const expires = snapshot.expires_at;
+      assert(
+        typeof expires === "number" && Number.isSafeInteger(expires) && expires > 0,
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
+    }
     this.assertSlot(kind, room, id);
     if (runRecord) {
       const indexed = rows<{ owner: string; project: string; room: string; pipeline: string }>(
@@ -641,6 +667,7 @@ export class CreatorPipelineRecords {
         409,
       );
     }
+    if (kind === "proposal") validateProposalIdentity(snapshot, room, id);
     // Archive moves the stored record, so the body it writes must be that
     // record's body: a different one (a stale snapshot taken before a newer
     // put(), or a body never stored under this slot) would delete the live
