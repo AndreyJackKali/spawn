@@ -163,6 +163,25 @@ test('a cost that settles later is read then, however late, without using up tri
   assert.equal(h.settlement.liability(id).state, 'charged');
 });
 
+test('a provisional bill that fails with a non-mutating error after its settle date exhausts tries instead of looping forever', async () => {
+  const wait = 30 * 86_400_000;
+  const { h, id } = await ended(({ billing }) => { billing.rule = { settlesAfterMs: wait }; });
+  const endedMs = h.w.now;
+  assert.equal((await h.tools.tick()).nextWakeMs, endedMs + wait);
+  h.w.reconciliation = 'denied';
+  h.w.now = endedMs + wait;
+  let tries = 0;
+  for (let next: number | null = h.w.now; next !== null; ) {
+    h.w.now = next;
+    const tick = await h.tools.tick();
+    tries++;
+    next = tick.nextWakeMs;
+    assert.ok(tries <= MONID_COLLECT_TRIES, `exceeded ${MONID_COLLECT_TRIES} tries`);
+  }
+  assert.equal(tries, MONID_COLLECT_TRIES);
+  assert.deepEqual(h.tools.givenUp(), [{ originalId: id, owed: ['bill'] }]);
+});
+
 test('a file that failed to arrive is fetched again; one that was refused is not', async () => {
   let answer: () => Promise<unknown> = async () => { throw new Error('reset'); }, fetched = 0;
   const { h, id } = await ended(({ evidence }) => withFile(evidence, () => { fetched++; return answer(); }));
@@ -304,7 +323,7 @@ test('a stage that needs a person, a clarification or another kind of help start
 
 test('a refused start says so and may be tried again within the room\'s attempts', async () => {
   const h = await toolHost();
-  h.w.response = () => ({ status: 402, headers: {}, text: '{}' });
+  h.w.response = () => ({ status: 402, headers: {}, text: '{"code":402,"errorCode":"WALLET_INSUFFICIENT_FUNDS","message":"Insufficient wallet balance"}' });
   const refused = operation(await run(h));
   assert.deepEqual([refused.status, refused.code, refused.cost], ['refused', 'MONID_PAYMENT_REQUIRED', { held_minor: '0', net_minor: '0', unsettled: null }]);
   assert.equal((await run(h)).kind, 'not-started');

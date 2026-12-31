@@ -23,8 +23,8 @@ it("downgrades exposure whose lock or terminal identifiers render blank", () => 
     const order = { terms, order_digest: hash(terms), status: state, funding_tx: "tx-" + id,
       lock: { transaction_hash: "tx-" + id, agreement_id: id }, terminal: null,
       deferred_credit: null, settlement_check: null, ...fields };
-    sql.exec("INSERT INTO bull_funded_orders(order_id,chain,body) VALUES(?,?,?)",
-      id, "base", JSON.stringify(order));
+    sql.exec("INSERT INTO bull_funded_orders(order_id,chain,funding_tx,agreement_id,body) VALUES(?,?,?,?,?)",
+      id, "base", order.funding_tx ?? null, order.lock?.agreement_id ?? null, JSON.stringify(order));
     facts.set(id, fact(exposure));
   }
   try {
@@ -40,7 +40,7 @@ it("downgrades exposure whose lock or terminal identifiers render blank", () => 
         settlement_check: "confirmed" });
     // A blank-rendering funding transaction is not an unknown effect either.
     put("d", "funding_submitted", "effect_unknown",
-      { funding_tx: blank, lock: null });
+      { funding_tx: blank + blank, lock: null });
     // A visible original lock still reports locked.
     put("e", "funded", "locked", {});
     // A legitimate released_unreviewed order (observed settlement receipt is

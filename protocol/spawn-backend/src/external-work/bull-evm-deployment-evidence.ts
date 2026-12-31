@@ -40,7 +40,14 @@ function check(ok: unknown): asserts ok {
   assert(ok, "BULL_EVM_DEPLOYMENT_EVIDENCE_MISMATCH", 409);
 }
 function parse<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
-  const p = schema.safeParse(value); check(p.success); return p.data;
+  try {
+    const p = schema.safeParse(value);
+    if (p.success) return p.data;
+  } catch {
+    // A hostile value can throw an arbitrary object, including a revoked
+    // proxy. Do not inspect or preserve the thrown value as trusted evidence.
+  }
+  throw new DomainError("BULL_EVM_DEPLOYMENT_EVIDENCE_MISMATCH", 409);
 }
 async function read(rpc: BullDeploymentRpc, method: string, params: readonly unknown[]) {
   try { return await rpc(method, params); }
@@ -117,7 +124,7 @@ export async function observeBullEvmDeployment(
   rpc: BullDeploymentRpc, independentRpc: BullDeploymentRpc,
 ) {
   const { chain, replay } = parse(inputSchema, input);
-  check(rpc !== independentRpc);
+  check(typeof rpc === "function" && typeof independentRpc === "function" && rpc !== independentRpc);
   const ports = [rpc, independentRpc];
   for (const port of ports) await network(port, chain);
   const [genesis, otherGenesis] = await Promise.all(ports.map(p => header(p, "0x0")));

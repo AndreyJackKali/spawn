@@ -1,0 +1,25 @@
+{
+  "schema": "spawn.toolset.v1",
+  "id": "base",
+  "version": 1,
+  "title": "Shell, Git, Python and Node.js",
+  "image": null,
+  "size": "small",
+  "boot_disk_gib": 8,
+  "user": "room",
+  "provides": [
+    { "name": "Git", "check": ["git", "--version"], "license": "GPL-2.0-only" },
+    { "name": "Python", "check": ["python3", "--version"], "license": "PSF-2.0" },
+    { "name": "Node.js", "check": ["node", "--version"], "license": "MIT" },
+    { "name": "GCC", "check": ["cc", "--version"], "license": "GPL-3.0-or-later WITH GCC-exception-3.1" }
+  ],
+  "sites": ["deb.debian.org", "files.pythonhosted.org", "pypi.org", "registry.npmjs.org"],
+  "smoke_test": "smoke.sh",
+  "restart": [],
+  "files": {
+    "Dockerfile": "sha256:8e6143ddcd996f3b196f9849c5eee056ec91a115f5d77e4fa18b2d1c922dd18a",
+    "packages.txt": "sha256:b6c42ede3dc7cb0ed9660db3b1049bb3cd213ed882198f974e7f3b846aadea5c",
+    "smoke.sh": "sha256:54d4b23b72a78a5518bc05a322e60aec09143362ab29de7f848ab2aa288d4942"
+  },
+  "review": { "state": "proposed", "reviewed_by": null }
+}

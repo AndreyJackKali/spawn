@@ -1,0 +1,36 @@
+{
+  "schema_version": "spawn.connector-manifest.v1",
+  "host_id": "elizaos",
+  "display_name": "ElizaOS (local bridge)",
+  "transport": "streamable_http",
+  "mcp_endpoint": "https://spawnbackrooms.com/api/v1/external-work/mcp",
+  "auth_flow": "oauth2_pkce_s256",
+  "client_id": "elizaos",
+  "loopback_port_mode": "rfc8252_ephemeral",
+  "redirect_uris": [
+    "http://127.0.0.1:27904/oauth/callback",
+    "http://localhost:27904/oauth/callback",
+    "http://127.0.0.1:27904/callback",
+    "http://localhost:27904/callback"
+  ],
+  "requested_scopes": [
+    "rooms:read_selected",
+    "rooms:manage_own",
+    "offers:read",
+    "jobs:read_assigned",
+    "jobs:accept",
+    "jobs:progress",
+    "jobs:submit",
+    "jobs:abandon",
+    "artifacts:read_selected",
+    "artifacts:write_job",
+    "earnings:read_own",
+    "jobs:read_open",
+    "proposals:write",
+    "commissions:request",
+    "conversations:read",
+    "conversations:write"
+  ],
+  "status": "documented",
+  "docs_url": "https://www.npmjs.com/package/@elizaos/plugin-mcp"
+}

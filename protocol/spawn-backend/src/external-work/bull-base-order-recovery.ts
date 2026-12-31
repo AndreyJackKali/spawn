@@ -1,6 +1,7 @@
 import { Transaction } from "ethers/transaction";
 import { z } from "zod";
 import { assert, DomainError, hash, rows, type SqlLike, parseStoredJson } from "../common";
+import { BullStandaloneOrderIdentityError } from "./bull-cross-rail-lock";
 import { BullFundedOrderStore, type BullOrder } from "./bull-funded-order";
 import { BullBaseBuyerWalletJournal } from "./bull-base-buyer-wallet";
 import { BullBaseAttestationWalletJournal } from "./bull-base-attestation-reservation";
@@ -180,7 +181,14 @@ export class BullBaseOrderRecoveryJournal {
     } catch { throw new DomainError("BULL_RECOVERY_ORIGINAL_MISMATCH", 409); }
   }
   private snapshot(id: string) {
-    const order = this.orders.read(id);
+    let order: BullOrder | null;
+    try { order = this.orders.read(id); }
+    catch (error) {
+      // A mismatched original is corrupt recovery evidence. Preserve the
+      // read-side diagnostic without hiding other storage or shared-rail errors.
+      if (error instanceof BullStandaloneOrderIdentityError) throw new DomainError("BULL_RECOVERY_EVIDENCE_CORRUPT", 500);
+      throw error;
+    }
     if (!order) {
       check(!this.observations("order_id=? LIMIT 1", id).length,
         "BULL_RECOVERY_ORIGINAL_CHANGED");

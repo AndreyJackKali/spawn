@@ -152,9 +152,11 @@ describe("BullFundedOrderStore terminal_tx persistence and uniqueness", () => {
       const before = store.read(otherTerms.order_id);
       expect(() =>
         store.planSettlement(otherTerms.order_id, "refund", terminal_tx),
-      ).toThrow(
-        /UNIQUE constraint failed: bull_funded_orders\.chain, bull_funded_orders\.terminal_tx/,
-      );
+      ).toThrowError(expect.objectContaining({ code: "BULL_ORIGINAL_SETTLEMENT_REQUIRED", status: 409 }));
+      expect(() => sql.exec(
+        "UPDATE bull_funded_orders SET terminal_tx=? WHERE order_id=?",
+        terminal_tx, otherTerms.order_id,
+      )).toThrow(/UNIQUE constraint failed: bull_funded_orders\.chain, bull_funded_orders\.terminal_tx/);
       expect(store.read(otherTerms.order_id)).toEqual(before);
 
       await store.reconcileBaseSettlement(otherTerms.order_id, otherRpc);

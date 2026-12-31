@@ -462,6 +462,47 @@ it.each([
       })).rejects.toThrow("BULL_PEER_BOUNDED_INPUT_REQUIRED");
 
       const policy = req.selected_input_policy;
+      let preflightCancelled = false;
+      await expect(parent.releaseBoundedInput(id, recipient, readOrder, async () => {
+        inputGrant = false;
+        return {
+          media_type: policy.media_type,
+          byte_length: policy.byte_length,
+          body: new ReadableStream<Uint8Array>({
+            cancel() { preflightCancelled = true; },
+          }),
+        };
+      })).rejects.toThrow("BULL_PEER_INPUT_DENIED");
+      expect(preflightCancelled).toBe(true);
+      inputGrant = true;
+
+      let bodyReads = 0, originalCancelled = false, alternateCancelled = false;
+      const originalBody = new ReadableStream<Uint8Array>({
+        cancel() { originalCancelled = true; },
+      });
+      const alternateBody = new ReadableStream<Uint8Array>({
+        cancel() { alternateCancelled = true; },
+      });
+      await expect(parent.releaseBoundedInput(id, recipient, readOrder, async () => ({
+        get body() { return ++bodyReads === 1 ? originalBody : alternateBody; },
+        get media_type(): string { throw new Error("metadata unavailable"); },
+        byte_length: policy.byte_length,
+      }))).rejects.toMatchObject({code: "BULL_PEER_ARTIFACT_MISMATCH", status: 409});
+      expect(bodyReads).toBe(1);
+      expect(originalCancelled).toBe(true);
+      expect(alternateCancelled).toBe(false);
+
+      let sizeReads = 0;
+      const exactSnapshot = await selectedInput();
+      await expect(parent.releaseBoundedInput(id, recipient, readOrder, async () => ({
+        media_type: policy.media_type,
+        get byte_length() { return ++sizeReads === 1 ? policy.byte_length : policy.byte_length + 1; },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) { controller.enqueue(exactSnapshot); controller.close(); },
+        }),
+      }))).resolves.toEqual(exactSnapshot);
+      expect(sizeReads).toBe(1);
+
       await expect(release(recipient, async () =>
         new Uint8Array(policy.byte_length + 1),
       )).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");

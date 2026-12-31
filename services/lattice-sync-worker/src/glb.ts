@@ -137,6 +137,9 @@ export function encodeGlb(gltf: GltfJson, bin: Uint8Array): Uint8Array {
  * when missing so Spawn 7's `yardGlow` shader renders glowing screens instead of black,
  * and return pivot/bounds/shader metadata.
  */
+/** Raise this when `prepareGlbForYard` starts to accept something it refused, so that sync tries refused assets again. */
+export const YARD_RULES = 1;
+
 export function prepareGlbForYard(raw: Uint8Array): YardInspectResult | YardSkipResult {
   if (raw.byteLength > MAX_GLB_BYTES) return { ok: false, reason: "exceeds_max_glb_bytes" };
 

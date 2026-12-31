@@ -1,0 +1,16 @@
+.room-screen { --light: #5cf0b0; --warm: #ffa08f; --text: #eefcf5; --dim: #9dbfb0; --ground: #03110c; --card: #082019; --line: rgb(92 240 176 / .28);
+  display: grid; gap: 10px; padding: 18px; color: var(--text); background: linear-gradient(var(--card), var(--ground)); border: 1px solid var(--line); font: 15px/1.45 system-ui, sans-serif; min-width: 0; }
+.room-screen > *, .room-screen header > * { margin: 0; min-width: 0; }
+.room-screen [hidden] { display: none; }
+.room-screen header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+.room-screen h2 { font-size: 18px; flex: 1 1 auto; }
+.room-screen-status { color: var(--dim); }
+.room-screen[data-state="working"] .room-screen-status, .room-screen[data-state="ready"] .room-screen-status { color: var(--light); }
+.room-screen-stand-in { color: var(--ground); background: var(--warm); padding: 2px 8px; font-size: 12px; letter-spacing: .06em; }
+.room-screen-command { font: 600 15px/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
+.room-screen-about { color: var(--dim); }
+.room-screen-output { max-height: 60vh; min-height: 9em; overflow: auto; padding: 12px; background: var(--ground); font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-screen-output:focus-visible, .room-screen-again:focus-visible { outline: 2px solid var(--light); outline-offset: 2px; }
+.room-screen ul { list-style: none; padding: 0; color: var(--dim); font: 13px/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+.room-screen-picture { max-width: 100%; max-height: 50vh; object-fit: contain; justify-self: start; border: 1px solid var(--line); }
+.room-screen-again { justify-self: start; min-height: 44px; padding: 0 18px; color: var(--ground); background: var(--light); border: 0; font: 600 15px system-ui, sans-serif; cursor: pointer; }

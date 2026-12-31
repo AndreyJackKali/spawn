@@ -167,6 +167,38 @@ test('a route or credential is free to go only when nothing depends on it', asyn
   assert.deepEqual(lost.ops.dependsOn({ routeId: RUN.routeId }), [{ originalId: gone, roomId: 'room-01', needs: ['find-the-lost-start', 'read-the-bill'] }]);
 });
 
+test('reviewed evidence with uncopied wanted artifacts does not block route or credential removal', async () => {
+  const b = await bench();
+  b.h.artifacts = [{ name: 'optional-report', url: 'https://files.example.com/r', required: false, types: ['application/pdf'], maxBytes: 1000, license: null, retainable: true }];
+  b.h.w.response = reply('RUNNING');
+  const id = await b.run();
+  b.h.w.response = reply('COMPLETED', DONE);
+  b.h.w.now += 10_000;
+  await b.h.w.driver.tick();
+  await b.h.settlement.reconcile(b.h.w.principal, id);
+  b.h.evidence.open(id);
+  const evidence = b.h.evidence.load(id)!;
+  assert.equal(evidence.artifacts[0]!.state, 'wanted');
+  assert.deepEqual(b.ops.dependsOn({ routeId: RUN.routeId })[0]!.needs, ['copy-files']);
+
+  b.h.evidence.review({ ...b.h.w.principal, actorId: 'reviewer-01' }, { evidenceId: id, subjectDigest: evidence.subjectDigest, decision: 'accepted', meetsAcceptance: true, reasons: 'Optional file not needed.' });
+  assert.equal(b.h.evidence.load(id)!.artifacts[0]!.state, 'wanted');
+  assert.deepEqual(b.ops.dependsOn({ routeId: RUN.routeId }), []);
+
+  // An unreviewed artifact whose download failed with FETCH_FAILED is still queued for retry and keeps the route in use.
+  const retrying = await bench();
+  retrying.h.artifacts = [{ name: 'report', url: 'https://files.example.com/r', required: true, types: ['application/pdf'], maxBytes: 1000, license: null, retainable: true }];
+  retrying.h.w.response = reply('COMPLETED', DONE);
+  const retryId = await retrying.run();
+  await retrying.h.tools.tick();
+  await retrying.h.settlement.reconcile(retrying.h.w.principal, retryId);
+  const retryEv = retrying.h.evidence.load(retryId)!;
+  assert.deepEqual(retryEv.artifacts.map(({ state, problem }) => [state, problem]), [['missing', 'FETCH_FAILED']]);
+  assert.deepEqual(retrying.ops.dependsOn({ routeId: RUN.routeId })[0]!.needs, ['copy-files']);
+  await retrying.h.evidence.erase(retryId);
+  assert.deepEqual(retrying.ops.dependsOn({ routeId: RUN.routeId }), []);
+});
+
 test('a room report agrees with the ledger and never calls a part the whole', async () => {
   const b = await bench();
   const room = { ownerId: 'owner-01', roomId: 'room-01' };
@@ -214,4 +246,52 @@ test('public counts describe no single room', async () => {
   assert.equal(b.ops.publicCounts(1), null, 'one room is never published');
   b.h.w.sql.exec(`INSERT INTO monid_originals SELECT 'original-2', owner_id, 'room-02', stage_id, operation_id, attempt, 'admission-2', scope_json, request_json, request_digest, 'key-2', key_expires_ms, state, sends, fence, lease_until_ms, provider_run_id, last_code FROM monid_originals WHERE original_id = ?`, id);
   assert.deepEqual(Object.keys(b.ops.publicCounts(2)!), ['rooms', 'runs', 'accepted', 'openItems']);
+});
+
+test('a required artifact still wanted after collection gives up is listed as lost-file', async () => {
+  const b = await bench();
+  b.h.artifacts = [{ name: 'report', url: 'https://files.example.com/r', required: true, types: ['application/pdf'], maxBytes: 1000, license: null, retainable: true }];
+  b.h.w.response = reply('RUNNING');
+  const id = await b.run();
+  b.h.w.response = reply('COMPLETED', DONE);
+  b.h.w.now += 10_000;
+  await b.h.w.driver.tick();
+  // Accounting access allows settling the bill, while refusing artifact import so the file stays wanted.
+  b.h.w.reconciliation = 'accounting';
+  for (let tick = await b.h.tools.tick(); tick.nextWakeMs !== null; ) {
+    b.h.w.now = tick.nextWakeMs;
+    tick = await b.h.tools.tick();
+  }
+  assert.deepEqual(b.h.tools.givenUp(), [{ originalId: id, owed: ['files'] }]);
+  assert.equal(b.h.evidence.load(id)!.artifacts[0]!.state, 'wanted');
+  assert.deepEqual(items(b), [['lost-file', 'FILES_NOT_COPIED', 'judge-without-the-file', 0]]);
+});
+
+test('a resource obligation that moves directly to a later deadline escalates anew', async () => {
+  const b = await bench();
+  let duty = { resourceRef: 'resource-01', ownerId: 'owner-01', roomId: 'room-01', role: 'resource-role', action: 'await-provision' as const, deadlineMs: b.h.w.now + HOUR };
+  const ops = new MonidOperations(b.h.w.sql, {
+    gate: b.h.w.gate, store: b.h.w.store, runs: b.h.w.runs, evidence: b.h.evidence, settlement: b.h.settlement, tools: b.h.tools, queue: b.queue,
+    resources: { obligations: () => [duty], held: () => [] } as never,
+    endpointOf: () => null, mayReport: () => true, overheads: () => [],
+  }, POLICY, { now: () => b.h.w.now });
+
+  // First obligation escalates all the way to MONID_MAX_ESCALATION.
+  b.h.w.now += HOUR * (MONID_MAX_ESCALATION + 1);
+  assert.deepEqual(ops.escalations().map((item) => [item.reason, item.level]), [['await-provision', MONID_MAX_ESCALATION]]);
+  assert.deepEqual(ops.escalations(), []);
+
+  // Resource transitions directly to a new obligation with a later deadline (no closed gap).
+  const firstDeadline = duty.deadlineMs;
+  duty = { ...duty, action: 'find-out-if-created' as never, deadlineMs: b.h.w.now + 2 * HOUR };
+  assert.deepEqual(ops.refresh().map((item) => [item.reason, item.level]), [['find-out-if-created', 0]]);
+  // If a temporary retry reverts back to the earlier deadline, its already-emitted watermark is preserved.
+  duty = { ...duty, action: 'await-provision', deadlineMs: firstDeadline };
+  assert.deepEqual(ops.escalations(), []);
+
+  // Returning to the new later deadline escalates anew once that deadline arrives.
+  duty = { ...duty, action: 'find-out-if-created' as never, deadlineMs: b.h.w.now + 2 * HOUR };
+  assert.deepEqual(ops.refresh().map((item) => [item.reason, item.level]), [['find-out-if-created', 0]]);
+  b.h.w.now += 2 * HOUR;
+  assert.deepEqual(ops.escalations().map((item) => [item.reason, item.level]), [['find-out-if-created', 1]]);
 });

@@ -1,0 +1,52 @@
+/* The launcher and the curved console share the same room-local count. */
+#orbitBtn[data-unread] { position: relative; }
+/* The launcher already uses ::after for its selected corner marks. */
+#orbitBtn[data-unread]::before, .oh-key[data-unread]::after { content: attr(data-unread); }
+#orbitBtn[data-unread]::before, .oh-key[data-unread]::after, .op-app-card[data-unread] .op-card-badge {
+  position: absolute; top: 0; right: 2px; min-width: 17px; padding-inline: 4px;
+  border-radius: 10px; background: #4cffa9; color: #06100b;
+  font: 700 11px/17px ui-monospace, monospace; letter-spacing: 0; text-shadow: none;
+  box-shadow: 0 0 0 1px #071711, 0 0 12px #4cffa950; pointer-events: none;
+}
+.oh-mode .op-app-card[data-unread] .op-card-badge { top: 3px; right: 3px; }
+.oh-mode .om-line [data-follow-flight] { display: block; margin-top: 6px; min-height: 44px; }
+.oh-mode .om-threads {
+  display: flex; gap: 6px; flex: none; overflow: auto hidden;
+  overscroll-behavior: contain; scrollbar-width: thin; padding-bottom: 2px;
+}
+.oh-mode .om-threads .op-btn {
+  flex: none; min-height: 38px; max-width: 82%; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; text-transform: none; font-size: 13px;
+}
+.oh-mode :is(.om-threads, .om-error):empty { display: none; }
+.oh-mode [data-channel] {
+  padding: 10px 12px; color: var(--op-mint); font-size: 12px;
+  border-bottom: 1px solid var(--op-line); line-height: 1.4; overflow-wrap: anywhere;
+}
+.oh-mode [data-chat-messages] {
+  overflow: auto; flex: 1 1 0; min-height: 0;
+  scrollbar-width: thin; padding: 8px 12px; overflow-wrap: anywhere;
+}
+.oh-mode [data-chat-messages]:focus-visible { outline: 2px solid var(--op-mint); outline-offset: -2px; }
+.oh-mode .om-line { font: 14px/1.45 system-ui, sans-serif; padding-block: 4px; }
+.oh-mode .om-line strong { color: var(--op-mint); margin-right: .35em; }
+.oh-mode .om-line small { margin-left: .6em; color: var(--op-dim); }
+.oh-mode .om-error { font-size: 13px; color: var(--op-amber); overflow-wrap: anywhere; }
+.oh-mode #opChatInput + .op-send-btn { height: 44px; width: 44px; font-size: 19px; }
+.oh-mode #opChatInput { font-size: 16px; }
+@media (max-width: 560px) {
+  .oh-mode .om-threads .op-btn { min-height: 44px; }
+  .oh-key[data-unread]::after { top: -3px; right: 1px; }
+}
+/* The header and the scrollable log share one pane. An overflowing log
+   could acknowledge messages hidden behind the composer. */
+.oh-mode .op-inner:has(> [data-chat-messages]) { display: flex; flex-direction: column; }
+.oh-mode .oh-work.split .op-content > .op-border:has(> .op-inner > [data-chat-messages]) { min-height: 144px; }
+@media (max-width: 660px) {
+  .oh-mode .op-content:has([data-chat-messages]) { gap: 6px; }
+  .oh-work.split:has([data-chat-messages]) { grid-template-rows: clamp(60px, calc(100dvh - 700px), 150px) minmax(0, 1fr); }
+}
+@media (max-width: 660px) and (max-height: 714px) {
+  .oh-work.split:has([data-chat-messages]) { grid-template-rows: minmax(0, 1fr); }
+  .oh-work.split:has([data-chat-messages]) > .oh-stage { display: none; }
+}

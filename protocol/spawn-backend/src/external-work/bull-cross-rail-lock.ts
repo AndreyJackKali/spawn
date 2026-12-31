@@ -62,13 +62,21 @@ function optionalOwnData(obj:unknown,key:string):{ok:true;value:unknown}|{ok:fal
   }catch{return {ok:false};}
 }
 
-/** When co-located, refuse a legacy order with a hidden/mismatched original
- * in its body versus its indexed columns. Do not rewrite an index or choose
- * a winning rail based on an index mismatch. */
+/** A standalone read detected disagreement with its own stored index. */
+export class BullStandaloneOrderIdentityError extends DomainError {
+  constructor() { super("BULL_ORDER_CORRUPT", 500); }
+}
+
+function requireStoredOrderIdentity(ok: unknown, shared: boolean): asserts ok {
+  if (!ok && !shared) throw new BullStandaloneOrderIdentityError();
+  assert(ok, "BULL_CROSS_RAIL_LOCK_INDEX_INVALID", 500);
+}
+
+/** Never choose a winning original or repair an index on read. */
 export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
   order_id:string;chain:string;funding_tx:string|null;agreement_id:string|null;
 },order:{terms?:{order_id?:unknown;chain?:unknown};funding_tx?:unknown;lock?:{agreement_id?:unknown}|null}){
-  if(!exists(sql,x402Table))return;
+  const shared=exists(sql,x402Table);
   const rowOrderId=ownData(row,"order_id");
   const rowChain=ownData(row,"chain");
   const rowFundingTx=ownData(row,"funding_tx");
@@ -81,7 +89,7 @@ export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
   const orderAgreementId=orderLock.ok&&(orderLock.value===null||orderLock.value===undefined)
     ?{ok:true as const,value:null}
     :orderLock.ok?optionalOwnData(orderLock.value,"agreement_id"):{ok:false as const};
-  assert(
+  requireStoredOrderIdentity(
     rowOrderId.ok&&rowChain.ok&&rowFundingTx.ok&&rowAgreementId.ok&&
     orderOrderId.ok&&orderChain.ok&&orderFundingTx.ok&&orderAgreementId.ok&&
     typeof rowOrderId.value==="string"&&typeof rowChain.value==="string"&&
@@ -89,9 +97,8 @@ export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
     (rowAgreementId.value===null||typeof rowAgreementId.value==="string")&&
     orderOrderId.value===rowOrderId.value&&orderChain.value===rowChain.value&&
     (orderFundingTx.value??null)===rowFundingTx.value&&
-    (orderAgreementId.value??null)===rowAgreementId.value,
-    "BULL_CROSS_RAIL_LOCK_INDEX_INVALID",500);
-  if(rowChain.value==="base")requireBaseBullCrossRailExclusive(sql,"funded-order",{fundingTx:rowFundingTx.value,agreementId:rowAgreementId.value});
+    (orderAgreementId.value??null)===rowAgreementId.value, shared);
+  if(shared&&rowChain.value==="base")requireBaseBullCrossRailExclusive(sql,"funded-order",{fundingTx:rowFundingTx.value,agreementId:rowAgreementId.value});
 }
 
 /** Presence is a necessary per-transaction guard, not the mount audit or

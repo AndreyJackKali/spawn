@@ -9,6 +9,7 @@
  * import candidates.
  */
 import { MAX_GLB_BYTES } from "./glb";
+import type { Send } from "./requests";
 
 export const SHARED_CATALOG_SCHEMA = "spawn.lattice.shared-catalog.v1";
 export const MAX_SHARED_CATALOG_BYTES = 1024 * 1024;
@@ -129,8 +130,8 @@ export function parseSharedCatalog(doc: unknown): ParsedSharedCatalog {
 }
 
 /** Fetch and parse the shared catalog, bounding the response size. */
-export async function fetchSharedCatalog(url: string): Promise<ParsedSharedCatalog> {
-  const res = await fetch(url, { headers: { accept: "application/json" } });
+export async function fetchSharedCatalog(url: string, send: Send = fetch): Promise<ParsedSharedCatalog> {
+  const res = await send(url, { headers: { accept: "application/json" } });
   if (!res.ok) throw new Error(`shared catalog fetch failed: HTTP ${res.status}`);
   const declared = Number(res.headers.get("content-length") ?? "0");
   if (declared > MAX_SHARED_CATALOG_BYTES) throw new Error("shared catalog exceeds 1 MiB");

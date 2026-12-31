@@ -1,0 +1,10 @@
+{
+  "server": "SERVER_ID",
+  "listen": { "address": "127.0.0.1", "port": 8443 },
+  "journal": "/var/lib/spawn-host/journal.db",
+  "signing_keys": { "spawn-1": "PUBLIC_KEY" },
+  "tls": { "key_file": "/etc/spawn/key.pem", "cert_file": "/etc/spawn/cert.pem" },
+  "gateway": { "control": "/run/spawn-gateway/control.sock", "address": "http://10.64.0.10" },
+  "virtax": { "endpoint": "ADDRESS", "api_key_file": "/etc/spawn/virtax-key" },
+  "toolsets": "/etc/spawn/toolsets"
+}

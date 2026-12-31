@@ -313,6 +313,8 @@ export class MonidRunStore {
         resultJson = storable(seen.result);
         if (resultJson === null) state = reduceMonidRun(state, { kind: 'attention', reason: 'result-too-large' });
       }
+      // An older active report can arrive while rechecking a completed run for its result.
+      const observedEnding = event.kind === 'observed' && isMonidRunTerminal(event.status);
       let next: number | null = null, nextStop: number | null = null, { stopBy } = run;
       if (!isMonidRunTerminal(state.status)) {
         if (nowMs >= run.scope.resultDueMs) state = reduceMonidRun(state, { kind: 'attention', reason: 'overdue' });
@@ -325,13 +327,15 @@ export class MonidRunStore {
         }
         if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
         // Nothing was learned about the run, so its next check stays where it was.
-        else if (event.kind === 'stop-requested' || (event.kind === 'stop-answered' && event.answer === 'unanswered')) next = run.nextCheckAtMs;
+        else if (event.kind === 'stop-requested' || event.kind === 'attention' ||
+          (event.kind === 'stop-answered' && (event.answer === 'unanswered' || run.state.stop !== 'requested' || run.nextCheckAtMs !== null))) next = run.nextCheckAtMs;
         else {
           const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
           next = nowMs + Math.max(backoff, Math.min(seen.retryAfterMs ?? 0, this.polling.maxRetryAfterMs));
         }
-      } else if (event.kind === 'check-failed' && run.nextCheckAtMs !== null) {
-        if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
+      } else if (run.nextCheckAtMs !== null && !observedEnding) {
+        if (event.kind !== 'check-failed' && event.kind !== 'observed') next = run.nextCheckAtMs;
+        else if (state.checks >= this.polling.maxChecks) state = reduceMonidRun(state, { kind: 'attention', reason: 'checks-exhausted' });
         else {
           const backoff = Math.min(this.polling.firstDelayMs * 2 ** Math.min(state.quietChecks, 30), this.polling.maxDelayMs);
           next = nowMs + Math.max(backoff, Math.min(seen.retryAfterMs ?? 0, this.polling.maxRetryAfterMs));
@@ -339,7 +343,7 @@ export class MonidRunStore {
       }
       this.sql.exec('UPDATE monid_runs SET state_json = ?, result_json = ?, next_check_ms = ?, stop_by = ?, next_stop_ms = ? WHERE original_id = ?',
         JSON.stringify(state), resultJson, next, JSON.stringify(stopBy), nextStop, originalId);
-      if (event.kind === 'observed' && isMonidRunTerminal(state.status)) this.options.onEnded?.(originalId, state, seen.result);
+      if (observedEnding) this.options.onEnded?.(originalId, state, seen.result);
       return state;
     });
   }
@@ -485,7 +489,7 @@ function observationOf(result: ReadResult): MonidRunEvent {
   const seen = result as { status: MonidRunStatus; costMinor?: string; providerError?: unknown; providerHttpStatus?: number };
   let completion: 'ok' | 'provider-error' | null = null;
   if (result.status === 'COMPLETED' && !('withheld' in result)) {
-    const failed = (seen.providerError !== undefined && seen.providerError !== null) || (seen.providerHttpStatus !== undefined && seen.providerHttpStatus >= 400);
+    const failed = (seen.providerError !== undefined && seen.providerError !== null) || (seen.providerHttpStatus !== undefined && (seen.providerHttpStatus < 200 || seen.providerHttpStatus >= 300));
     completion = failed ? 'provider-error' : 'ok';
   }
   return { kind: 'observed', status: result.status, completion, costMinor: seen.costMinor ?? null };

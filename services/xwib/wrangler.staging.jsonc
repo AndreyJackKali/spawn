@@ -1,0 +1,23 @@
+{
+  "name": "spawn-xwib-staging",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  // No public address. Only a service binding from the site reaches it.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Request URLs carry one-use codes, so keep request logs off.
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "VISITS", "class_name": "GuestVisit" }]
+  },
+  "migrations": [{ "tag": "v1-guest-visits", "new_sqlite_classes": ["GuestVisit"] }],
+  // Per Cloudflare location. The service refuses to run without both. An id
+  // must be unused by any other Worker in the account.
+  "ratelimits": [
+    { "name": "VISITOR_LIMIT", "namespace_id": "765201", "simple": { "limit": 600, "period": 60 } },
+    { "name": "PARTNER_LIMIT", "namespace_id": "765202", "simple": { "limit": 1200, "period": 60 } }
+  ],
+  // Staging template only. Set your own origin. Each approved world needs a
+  // Worker secret named XWIB_KEY_ and its slug, such as XWIB_KEY_NORTH_GARDEN.
+  "vars": { "XWIB_ORIGIN": "https://spawn.example", "XWIB_ROUTES": "[]" }
+}

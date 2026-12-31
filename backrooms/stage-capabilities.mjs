@@ -66,7 +66,11 @@ export function findDrift({ requirements, atlas, definitions }) {
   if (requirements.version !== REQUIREMENTS_VERSION) return [{ code: "REQUIREMENTS_VERSION_UNKNOWN", where: String(requirements.version) }];
   const capabilities = new Map(Object.entries(requirements.capabilities));
   for (const [name, item] of capabilities) {
-    if (!PROVIDERS.includes(item.provided_by) || item.effects.some((effect) => !EFFECTS.includes(effect))) report("CAPABILITY_INVALID", name);
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      report("CAPABILITY_INVALID", name);
+      continue;
+    }
+    if (!PROVIDERS.includes(item.provided_by) || !Array.isArray(item.effects) || new Set(item.effects).size !== item.effects.length || item.effects.some((effect) => !EFFECTS.includes(effect))) report("CAPABILITY_INVALID", name);
   }
   const index = (rows, label) => {
     const found = new Map();
@@ -87,10 +91,10 @@ export function findDrift({ requirements, atlas, definitions }) {
     if (row.exchanges_hash !== digest(blueprint.exchanges)) report("EXCHANGE_CHANGED", id);
     const now = blueprint.stages.map((stage) => stage.id);
     const then = row.stages.map(([stageId]) => stageId);
-    if (new Set(then).size !== then.length) report("STAGE_DUPLICATED", id);
+    if (new Set(now).size !== now.length || new Set(then).size !== then.length) report("STAGE_DUPLICATED", id);
     for (const stageId of now) if (!then.includes(stageId)) report("STAGE_OMITTED", `${id}/${stageId}`);
     for (const stageId of then) if (!now.includes(stageId)) report("STAGE_UNKNOWN", `${id}/${stageId}`);
-    if (now.length === then.length && now.every((stageId) => then.includes(stageId)) && now.join() !== then.join()) report("STAGE_REORDERED", id);
+    if (now.length === then.length && now.every((stageId) => then.includes(stageId)) && now.some((stageId, index) => stageId !== then[index])) report("STAGE_REORDERED", id);
     for (const [stageId, capability] of row.stages) {
       const provider = capabilities.get(capability)?.provided_by;
       if (provider === undefined) { report("CAPABILITY_UNKNOWN", `${id}/${stageId}`); continue; }
@@ -99,9 +103,10 @@ export function findDrift({ requirements, atlas, definitions }) {
       if (stage !== undefined && (stage.contributor === "human") !== (provider === "person")) report("CONTRIBUTOR_MISMATCH", `${id}/${stageId}`);
     }
   }
-  const packets = requirements.packets.map((packet) => packet.district);
-  if (new Set(packets).size !== packets.length) report("PACKET_DUPLICATED", "packets");
-  for (const district of packets) if (!definitions.districts.some((item) => item.id === district)) report("PACKET_DISTRICT_UNKNOWN", district);
+  const districts = requirements.packets.map((packet) => packet.district);
+  const packetIds = requirements.packets.map((packet) => packet.packet);
+  if (new Set(districts).size !== districts.length || new Set(packetIds).size !== packetIds.length) report("PACKET_DUPLICATED", "packets");
+  for (const district of districts) if (!definitions.districts.some((item) => item.id === district)) report("PACKET_DISTRICT_UNKNOWN", district);
   return problems;
 }
 

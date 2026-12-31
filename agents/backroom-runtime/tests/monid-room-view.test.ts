@@ -124,6 +124,15 @@ test('a viewer sees and may do only what the host says', async () => {
   assert.deepEqual([none.state, none.actions, none.money, none.details, none.result, none.by, none.plan, none.synthetic], ['access-denied', [], [], [], null, null, [], false]);
   const money = await reload(h, id, { viewer: { ...facts().viewer, sees: 'accounting' } });
   assert.deepEqual([money.result, enabled(money), money.money.length > 0], [null, [], true]);
+  assert.equal(money.actions[0]!.about.subjectDigest, null);
+  assert.ok(!money.details.some((item) => item.label === 'Result digest'));
+
+  const bad = await toolHost();
+  bad.w.response = reply('COMPLETED', { ...DONE, output: 'not-an-object' });
+  const badId = await start(bad);
+  const accountingBad = await reload(bad, badId, { viewer: { ...facts().viewer, sees: 'accounting' } });
+  assert.deepEqual([accountingBad.result, accountingBad.title, accountingBad.announce, accountingBad.actions[0]!.about.subjectDigest], [null, 'Ready for review', 'polite', null]);
+  assert.ok(!accountingBad.details.some((item) => item.label === 'Result digest'));
   const looker = await reload(h, id, { viewer: { ...facts().viewer, mayReview: false } });
   assert.deepEqual([enabled(looker), looker.actions[0]!.why], [[], 'You are not a reviewer of this stage.']);
 });
@@ -145,6 +154,42 @@ test('every reason a tool cannot be used is plain words, and a person’s stage 
   assert.equal(roomToolView(facts()).state, 'unavailable', 'no list is not permission');
   const queued = (state: string, code: string | null) => roomToolView(facts({ options, queue: { entryRef: 'start-1', state, code } as never }));
   assert.deepEqual([queued('waiting', null).state, queued('stuck', null).state, queued('lost', 'START_LOST').state, queued('expired', 'NO_CAPACITY_IN_TIME').state], ['admitted', 'outcome-unknown', 'outcome-unknown', 'blocked']);
+});
+
+test('reloading without a tool list keeps the reason a queued start ended', () => {
+  for (const [state, code, reason] of [['expired', 'NO_CAPACITY_IN_TIME', /before its deadline/], ['refused', 'WITHDRAWN', /withdrawn/]] as const) {
+    const queue = {
+      entryRef: 'start-1', ownerId: 'owner-1', roomId: PLACE.roomId, stageId: PLACE.stageId, routeId: RUN.routeId, state, code,
+      tries: 0, enqueuedMs: 0, readyMs: 0, deadlineMs: 1, startedMs: null, originalId: null,
+    };
+    const view = roomToolView(facts({ options: null, queue }));
+    assert.equal(view.state, 'blocked');
+    assert.match(view.message, reason);
+    assert.match(view.message, /Nothing was charged/);
+    assert.deepEqual(enabled(view), ['check-again']);
+    assert.equal(roomToolView(facts({ queue, proposal: { optionId: RUN.routeId, by: 'Agent' } })).state, 'unavailable');
+  }
+});
+
+test('withdrawing after a start attempt leaves its outcome unknown', async () => {
+  const h = await toolHost();
+  const listed = await h.tools.handle(h.w.principal, PLACE, { action: 'options' });
+  assert.ok(listed.kind === 'options');
+  const queue: NonNullable<RoomToolViewFacts['queue']> = {
+    entryRef: 'start-1', ownerId: 'owner-1', roomId: PLACE.roomId, stageId: PLACE.stageId, routeId: RUN.routeId,
+    state: 'refused', code: 'WITHDRAWN', tries: 1, enqueuedMs: 0, readyMs: 10, deadlineMs: 100, startedMs: null, originalId: null,
+  };
+  const proposal = { optionId: RUN.routeId, by: 'Agent' };
+  for (const options of [null, listed]) {
+    for (const pending of [null, proposal]) {
+      const view = roomToolView(facts({ options, queue, proposal: pending }));
+      assert.equal(view.state, 'outcome-unknown');
+      assert.match(view.message, /may have started/);
+      assert.deepEqual(progress(view), ['Not known', 'Nothing to review', 'May have been charged']);
+      assert.deepEqual(view.actions.map((action) => action.id), ['check-again', 'open-recovery']);
+    }
+  }
+  assert.equal(roomToolView(facts({ options: listed, queue: { ...queue, tries: 0 }, proposal })).state, 'proposed');
 });
 
 test('money is exact, and a missing amount is never zero', () => {

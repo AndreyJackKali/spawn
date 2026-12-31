@@ -52,6 +52,8 @@ export interface ConformanceStep {
   do: ConformanceAction;
   /** `options`, a status such as `running`, or a refusal code. One of several where the adapters word one refusal differently. */
   expect: string | string[];
+  /** Whether the host must offer at least one tool, regardless of catalogue size. */
+  requireTool?: true;
   /** How many different tools the list names. */
   tools?: number;
   /** What the reply shows of the result. */
@@ -76,7 +78,7 @@ const define = (id: string, rule: string, paidRuns: number, steps: ConformanceSt
 
 export const CONFORMANCE_CASES: readonly ConformanceCase[] = [
   define('complete', 'The assignee can find, start and read a tool, and gets a result to review.', 1, [
-    { do: 'list', expect: 'options' }, { do: 'run', expect: 'running' }, { given: 'run-finishes', do: 'read', expect: 'in-review', shows: 'result', sameOriginal: true }]),
+    { do: 'list', expect: 'options', requireTool: true }, { do: 'run', expect: 'running' }, { given: 'run-finishes', do: 'read', expect: 'in-review', shows: 'result', sameOriginal: true }]),
   define('repeat', 'Asking for the same thing again is the same paid run.', 1, [{ do: 'run', expect: 'running' }, { do: 'run', expect: 'running', sameOriginal: true }]),
   define('restart', 'A restart keeps the run and its identity.', 1, [{ do: 'run', expect: 'running' }, { given: 'host-restarted', do: 'read', expect: 'running', sameOriginal: true }, { do: 'run', expect: 'running', sameOriginal: true }]),
   define('lost-reply', 'A lost reply stays unknown when read, and is recovered as the same paid run.', 1, [
@@ -167,6 +169,7 @@ export async function runConformance(host: ConformanceHost, about: { level: Conf
           if (step.sameOriginal && reply.operationRef !== original) note('wrong-original');
           original ??= reply.operationRef;
         }
+        if (step.requireTool && !(reply.kind === 'options' && reply.tools.length > 0)) note('wrong-tools');
         if (step.tools !== undefined && !(reply.kind === 'options' && reply.tools.length === step.tools && new Set(reply.tools).size === step.tools)) note('wrong-tools');
         const seen = reply.kind === 'operation' && reply.showsResult;
         if (step.shows === 'result' && !seen) note('result-missing');

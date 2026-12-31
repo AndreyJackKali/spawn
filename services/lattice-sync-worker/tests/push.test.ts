@@ -184,6 +184,18 @@ describe("pushing approved builds", () => {
     expect(game.pushes).toBe(1);
   });
 
+  it("keeps a builder's earlier export when adding and undoing a community build", async () => {
+    const game = await setup();
+    const prefix = "export const catalogVersion = 1;\n";
+    game.save({ ...game.files(), [BUILDS_FILE]: prefix + "export const communityBuilds = {};\n" });
+    expect((await pushBuilds(ON, { apply: true })).ok).toBe(true);
+    expect(game.files()[BUILDS_FILE].startsWith(prefix)).toBe(true);
+    expect(Object.keys(builtRooms(game))).toEqual(["switchyard"]);
+    expect((await pushBuilds(ON, { build: "switchyard", undo: true, apply: true })).ok).toBe(true);
+    expect(game.files()[BUILDS_FILE].startsWith(prefix)).toBe(true);
+    expect(builtRooms(game)).toEqual({});
+  });
+
   it("starts from files the game's builder has begun, keeps what is in them and stops at what it can't read", async () => {
     for (const [started, log] of [
       ["export const communityBuilds={}\n", "{}\n"],

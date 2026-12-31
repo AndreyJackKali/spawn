@@ -9,6 +9,7 @@ import {
   pushMainPack, type GitObject, type TreeEntry,
 } from "./git-http";
 import { parseYardIndex, renderYardJs, type YardIndexEntry, type YardInspectResult } from "./glb";
+import type { Send } from "./requests";
 
 export interface GameRepoEnv {
   SPAWN_GIT_URL: string;
@@ -34,10 +35,10 @@ function put(entries: TreeEntry[], entry: TreeEntry): TreeEntry[] {
   return [...entries.filter((e) => e.name !== entry.name), entry];
 }
 
-export async function openGame(env: GameRepoEnv): Promise<Game> {
-  const mainSha = await discoverMainRef(env.SPAWN_GIT_URL, "git-upload-pack", env.SPAWN_GIT_AUTH);
+export async function openGame(env: GameRepoEnv, send: Send = fetch): Promise<Game> {
+  const mainSha = await discoverMainRef(env.SPAWN_GIT_URL, "git-upload-pack", env.SPAWN_GIT_AUTH, send);
   if (!mainSha) throw new Error("Could not resolve refs/heads/main on Spawn git remote");
-  const objects = await fetchShallowObjects(env.SPAWN_GIT_URL, mainSha, env.SPAWN_GIT_AUTH);
+  const objects = await fetchShallowObjects(env.SPAWN_GIT_URL, mainSha, env.SPAWN_GIT_AUTH, send);
   const commitObj = objects.get(mainSha);
   if (!commitObj) throw new Error("Shallow pack missing main commit object");
   const rootObj = objects.get(parseCommitTree(commitObj.data));
@@ -79,7 +80,7 @@ export async function openGame(env: GameRepoEnv): Promise<Game> {
       if (nextYard !== yard) nextRoot = put(nextRoot, { mode: FOLDER, name: "yard", sha: add("tree", buildTree(nextYard)) });
       const commit = buildCommit(add("tree", buildTree(nextRoot)), mainSha, message);
       const commitSha = add("commit", commit);
-      await pushMainPack(env.SPAWN_GIT_URL, mainSha, commitSha, buildPackfile(added), env.SPAWN_GIT_AUTH);
+      await pushMainPack(env.SPAWN_GIT_URL, mainSha, commitSha, buildPackfile(added), env.SPAWN_GIT_AUTH, send);
       return commitSha;
     },
   };

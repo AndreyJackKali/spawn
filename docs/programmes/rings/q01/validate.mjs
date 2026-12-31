@@ -128,6 +128,19 @@ function shape(value, rule, path, errors) {
   }
 }
 
+function isPinnedBlob(value) {
+  const pin = /^https:\/\/github\.com(\/Spawn-Backrooms\/(?:spawn|backroom-rings)\/blob\/[a-f0-9]{40}\/)/.exec(value)?.[1];
+  if (!pin) return false;
+  // A browser resolves dot segments before following the link. The resolved
+  // path must still name a file under the same repository and commit.
+  try {
+    const { pathname } = new URL(value);
+    return pathname.startsWith(pin) && !pathname.endsWith('/');
+  } catch {
+    return false;
+  }
+}
+
 export function validateProjection(data, { requireReconciled = false } = {}) {
   const errors = [];
   shape(data, schema, '$', errors);
@@ -174,6 +187,9 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
   check(/^https:\/\/github\.com\/Spawn-Backrooms\/spawn\/issues\/[1-9]\d*$/.test(data.trackers.core), 'trackers.core: canonical tracker repository mismatch');
   check(/^https:\/\/github\.com\/Spawn-Backrooms\/backroom-rings\/issues\/[1-9]\d*$/.test(data.trackers.rings), 'trackers.rings: canonical tracker repository mismatch');
   unique(data.source_refs.map((source) => source.id), 'source references');
+  data.source_refs.forEach((source, index) => {
+    check(isPinnedBlob(source.url), `source_refs[${index}].url: expected a pinned blob path`);
+  });
   check(data.source_refs.some((source) => source.id === data.room_kinds.source_ref), 'room kinds: unknown source reference');
   unique(data.room_kinds.declared, 'room kinds');
   check(data.room_kinds.declared.length === 6, 'room kinds: declared kind set differs');
@@ -222,7 +238,10 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
     // that changes after validation, or an issue/pull form GitHub cannot
     // resolve. Like the trackers above and the immutable source_refs, a
     // receipt must be a numbered issue/pull or a blob at a commit pin.
-    check(handoff.public_receipt === null || /^https:\/\/github\.com\/Spawn-Backrooms\/(?:spawn|backroom-rings)\/(?:(?:issues|pull)\/[1-9]\d*|blob\/[a-f0-9]{40}\/[^\s]+)$/.test(handoff.public_receipt), `${handoff.id}: public receipt is not a canonical issue, pull request or pinned blob`);
+    const receipt = handoff.public_receipt;
+    check(receipt === null || isPinnedBlob(receipt) ||
+      /^https:\/\/github\.com\/Spawn-Backrooms\/(?:spawn|backroom-rings)\/(?:issues|pull)\/[1-9]\d*$/.test(receipt),
+      `${handoff.id}: public receipt is not a canonical issue, pull request or pinned blob`);
     if (handoff.state === 'reconciled') check(handoff.accountable_owner.state === 'assigned' && handoff.public_receipt !== null, `${handoff.id}: reconciled handoff lacks owner or public verdict`);
   }
   const firstWaveIds = ['Q02', 'Q03', 'Q05', 'K01', 'E03'];

@@ -92,6 +92,28 @@ export function roomStageRows(room) {
   }));
 }
 
+
+/** Catalogue fields are text, not GFM syntax. Character references survive
+ * table tokenization without inventing backslashes in the displayed value. */
+function oneLine(value) {
+  return String(value).replace(/[ \t]*[\r\n\u0085\u2028\u2029]+[ \t]*/gu, ' ');
+}
+function literalText(value) {
+  return oneLine(value)
+    .replace(/[&<>\\|`\[\]()*_~!#@:$"=]/gu, c => `&#${c.codePointAt(0)};`)
+    .replace(/\bwww\./giu, match => `${match.slice(0, -1)}&#46;`);
+}
+/** Backslashes do not escape delimiters inside CommonMark code spans. */
+function literalCode(value) {
+  const text = oneLine(value);
+  if (!text) return '<code></code>';
+  const maxRun = (text.match(/`+/gu) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
+  const fence = '`'.repeat(maxRun + 1);
+  const pad = text.startsWith('`') || text.endsWith('`') ||
+    (text.startsWith(' ') && text.endsWith(' ') && /[^ ]/u.test(text)) ? ' ' : '';
+  return fence + pad + text + pad + fence;
+}
+
 export function renderCoverageMarkdown(atlas) {
   // Only the sample room's rows are rendered below, so validate every
   // stage's evidence kind and contributor up front: a typo anywhere in
@@ -127,7 +149,7 @@ export function renderCoverageMarkdown(atlas) {
     '# Monid room-stage coverage (generated)',
     '',
     '> Generated from `backrooms/catalogue/bull-atlas.v1.json` (version '
-    + `${summary.version}) by \`agents/backroom-runtime/scripts/generate-monid-coverage.mjs\`. `
+    + `${literalText(summary.version)}) by \`agents/backroom-runtime/scripts/generate-monid-coverage.mjs\`. `
     + 'Do not edit by hand; regenerate instead.',
     '',
     '## Summary',
@@ -141,7 +163,7 @@ export function renderCoverageMarkdown(atlas) {
     '',
     '## Sample room-stage coverage row',
     '',
-    `Room \`${sample.id}\` — "${sample.input}" — has ${rows.length} ordered stages. `
+    `Room ${literalCode(sample.id)} — "${literalText(sample.input)}" — has ${rows.length} ordered stages. `
     + 'Availability is `unavailable` under the default Monid profile: a new room '
     + 'receives the default interface with no active provider credentials or budget, '
     + 'and truthfully reports unavailable capabilities until a qualified route is '
@@ -151,7 +173,9 @@ export function renderCoverageMarkdown(atlas) {
     '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const row of rows) {
-    lines.push(`| ${row.roomId} | ${row.stageId} | ${row.contributor} | ${row.evidence} | ${row.contribution} | ${row.requiredEffects.join(', ')} | ${row.availability} |`);
+    const cells = [row.roomId, row.stageId, row.contributor, row.evidence,
+      row.contribution, row.requiredEffects.join(', '), row.availability];
+    lines.push('| ' + cells.map(literalText).join(' | ') + ' |');
   }
   lines.push(
     '',

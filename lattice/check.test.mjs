@@ -447,3 +447,65 @@ test("accepts a textured emissive base with one RGB channel at the cutoff", () =
   const glb = texturedEmissiveGlb([0, 0.05, 0, 1]);
   assert.equal(inspectGlb(glb).tris, 12);
 });
+
+function glbFromChunks(chunks) {
+  const parts = chunks.flatMap(({ type, body }) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32LE(body.byteLength, 0);
+    head.writeUInt32LE(type, 4);
+    return [head, body];
+  });
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + parts.reduce((n, p) => n + p.byteLength, 0), 8);
+  return Buffer.concat([header, ...parts]);
+}
+
+function splitGlbChunks(glb) {
+  const chunks = [];
+  for (let offset = 12; offset < glb.byteLength;) {
+    const length = glb.readUInt32LE(offset);
+    chunks.push({ type: glb.readUInt32LE(offset + 4), body: glb.subarray(offset + 8, offset + 8 + length) });
+    offset += 8 + length;
+  }
+  return chunks;
+}
+
+test("inspectGlb refuses a second BIN chunk that would replace the measured geometry", () => {
+  const [json, bin] = splitGlbChunks(makeGlb({ size: [1, 1, 1] }));
+  const [, bigBin] = splitGlbChunks(makeGlb({ size: [40, 40, 40] }));
+  assert.deepEqual(inspectGlb(glbFromChunks([json, bin])).size_m.map(Math.round), [1, 1, 1]);
+  assert.throws(() => inspectGlb(glbFromChunks([json, bin, bigBin])), /BIN chunk must directly follow the JSON chunk/);
+});
+
+test("inspectGlb refuses a GLB whose first chunk is not JSON", () => {
+  const [json, bin] = splitGlbChunks(makeGlb());
+  assert.throws(() => inspectGlb(glbFromChunks([bin, json])), /first chunk must be the JSON chunk/);
+});
+
+test("inspectGlb refuses a chunk length that is not 4-byte aligned", () => {
+  const [json, bin] = splitGlbChunks(makeGlb());
+  const odd = { type: bin.type, body: Buffer.concat([bin.body, Buffer.alloc(1)]) };
+  assert.throws(() => inspectGlb(glbFromChunks([json, odd])), /not 4-byte aligned/);
+});
+
+test("inspectGlb still ignores an unknown chunk after the BIN chunk", () => {
+  const [json, bin] = splitGlbChunks(makeGlb({ size: [1, 1, 1] }));
+  const extra = { type: 0x41424344, body: Buffer.alloc(4) };
+  assert.equal(inspectGlb(glbFromChunks([json, bin, extra])).meshes, 1);
+});
+
+test("inspectGlb refuses non-object JSON chunk roots and repeated JSON chunks", () => {
+  const [json, bin] = splitGlbChunks(makeGlb({ size: [1, 1, 1] }));
+  const jsonChunk = (raw) => {
+    const pad = (4 - (Buffer.byteLength(raw) % 4)) % 4;
+    return { type: 0x4e4f534a, body: Buffer.from(raw + " ".repeat(pad), "utf8") };
+  };
+  for (const badRoot of ["null", "[]", "123", '"mesh"']) {
+    assert.throws(() => inspectGlb(glbFromChunks([jsonChunk(badRoot), bin])), /JSON chunk root must be an object/);
+  }
+  assert.throws(() => inspectGlb(glbFromChunks([jsonChunk("null"), json])), /JSON chunk root must be an object/);
+  assert.throws(() => inspectGlb(glbFromChunks([json, json])), /duplicate JSON chunk in GLB/);
+  assert.throws(() => inspectGlb(glbFromChunks([json, bin, json])), /duplicate JSON chunk in GLB/);
+});

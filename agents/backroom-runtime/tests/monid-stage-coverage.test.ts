@@ -106,3 +106,19 @@ test('a census that could not read everything says so', async () => {
   const empty = await censusRooms(directory({ rooms: [] }), [], NOW);
   assert.deepEqual([empty.complete, empty.visible, empty.blueprintsInstalled, empty.stages], [true, 0, 0, {}]);
 });
+
+test('a room without a profile cannot make an expired route count as currently qualified', async () => {
+  const expired = route({ validUntil: new Date(NOW - DAY / 2).toISOString() });
+  const read = async (r: CapableRoute) => censusRooms(directory({ rooms: [room('room-01', { profile: null })] }), [r], NOW);
+  const current = await read(route());
+  const stale = await read(expired);
+  assert.equal(current.stages['qualified-not-enabled'], 1);
+  assert.equal(stale.stages['temporarily-unavailable'] ?? 0, 1);
+  assert.equal(stale.stages['qualified-not-enabled'] ?? 0, 0);
+  assert.deepEqual(at([expired], [], null), ['temporarily-unavailable', 'MONID_ROUTE_EXPIRED']);
+  assert.deepEqual(at([route({ lifecycle: 'enabled', validFrom: new Date(NOW + 1).toISOString() })], []), ['temporarily-unavailable', 'MONID_ROUTE_EXPIRED']);
+  assert.deepEqual(at([route({ lifecycle: 'retired', validUntil: new Date(NOW - 1).toISOString() })], [], null), ['retired-route', 'MONID_ROUTE_RETIRED']);
+  assert.deepEqual(at([expired], []), ['temporarily-unavailable', 'MONID_ROUTE_EXPIRED']);
+  assert.deepEqual(at([expired, route({ routeId: 'route-b' })], [], null), ['qualified-not-enabled', 'MONID_PROFILE_MISSING']);
+  assert.deepEqual(at([route({ validUntil: new Date(NOW).toISOString() })], [], null), ['qualified-not-enabled', 'MONID_PROFILE_MISSING']);
+});

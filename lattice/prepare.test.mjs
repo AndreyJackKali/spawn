@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
+import { constants } from "node:fs";
 import { deflateSync } from "node:zlib";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, open, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { validateProposalDir } from "./check.mjs";
 import { prepareProposalDir } from "./prepare.mjs";
+
+const execFileAsync = promisify(execFile);
+const PREPARE_CLI = fileURLToPath(new URL("./prepare.mjs", import.meta.url));
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -146,5 +153,140 @@ test("prepareProposalDir fills GLB metadata and passes validation", async (t) =>
     const thin = JSON.parse(await readFile(proposalPath, "utf8"));
     assert.deepEqual(thin.assets[0].size_m, expected);
     assert.deepEqual(await validateProposalDir(dir), []);
+  });
+
+  await t.test("clamps zero-thickness planar meshes to 0.001 m so prepared size_m validates", async () => {
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0, 0.55], 4));
+    await prepareProposalDir(dir);
+    const planar = JSON.parse(await readFile(proposalPath, "utf8"));
+    assert.deepEqual(planar.assets[0].size_m, [1.8, 0.001, 0.55]);
+    assert.deepEqual(await validateProposalDir(dir), []);
+  });
+
+  await t.test("refuses 0-triangle GLBs, array asset entries, symlinks, and unknown CLI flags", async () => {
+    const beforeZeroTris = await readFile(proposalPath, "utf8");
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 0));
+    await assert.rejects(prepareProposalDir(dir), /has no triangles/);
+    assert.equal(await readFile(proposalPath, "utf8"), beforeZeroTris);
+
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+    await writeFile(proposalPath, JSON.stringify({ ...rawProposal, assets: [[]] }, null, 2) + "\n", "utf8");
+    await assert.rejects(prepareProposalDir(dir), /assets\[0\] must be an object/);
+
+    const outside = join(root, "outside-proposal.json");
+    await writeFile(outside, originalText, "utf8");
+    await rm(proposalPath);
+    await symlink(outside, proposalPath);
+    await assert.rejects(prepareProposalDir(dir), /symbolic link not allowed/);
+
+    await assert.rejects(execFileAsync(process.execPath, [PREPARE_CLI, "--unknown-flag"]), (err) => {
+      assert.equal(err.code, 1);
+      assert.match(err.stderr, /Usage: node lattice\/prepare\.mjs <proposal-dir> \[--dry-run\]/);
+      return true;
+    });
+  });
+
+  await t.test("rejects a short read when proposal.json shrinks between stat and read", async () => {
+    await rm(proposalPath, { force: true });
+    const paddedText = JSON.stringify({ ...rawProposal, notes: "x".repeat(120) }, null, 2) + "\n";
+    const shorterValidText = JSON.stringify(rawProposal) + "\n";
+    await writeFile(proposalPath, paddedText, "utf8");
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+
+    let shrunkOnce = false;
+    const shortReadIo = {
+      lstat,
+      async open(targetPath, flags) {
+        const fh = await open(targetPath, flags);
+        if (!shrunkOnce && targetPath === proposalPath) {
+          const origStat = fh.stat.bind(fh);
+          fh.stat = async (...args) => {
+            const st = await origStat(...args);
+            shrunkOnce = true;
+            await writeFile(proposalPath, shorterValidText, "utf8");
+            return st;
+          };
+        }
+        return fh;
+      },
+    };
+
+    await assert.rejects(prepareProposalDir(dir, { io: shortReadIo }), /file changed size while reading/);
+  });
+
+  await t.test("preserves newer editor saves when proposal.json is modified or replaced during asset inspection", async () => {
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+    const editorScratch = join(dir, ".unrelated-editor.tmp");
+    await writeFile(editorScratch, "keep me", "utf8");
+    t.after(() => rm(editorScratch, { force: true }));
+
+    // Case 1: in-place editor save while bench.glb is being opened/inspected.
+    await writeFile(proposalPath, originalText, "utf8");
+    const inPlaceEditorText = JSON.stringify({ ...rawProposal, title: "Editor In-Place Save" }, null, 2) + "\n";
+    const inPlaceIo = {
+      lstat,
+      async open(targetPath, flags) {
+        if (targetPath.endsWith("bench.glb")) {
+          await writeFile(proposalPath, inPlaceEditorText, "utf8");
+        }
+        return open(targetPath, flags);
+      },
+    };
+    await assert.rejects(prepareProposalDir(dir, { io: inPlaceIo }), /proposal changed while preparing/);
+    assert.equal(await readFile(proposalPath, "utf8"), inPlaceEditorText);
+    assert.equal(await readFile(editorScratch, "utf8"), "keep me");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".proposal.json.prepare-")), []);
+
+    // Case 2: atomic temp-file + rename editor save while bench.glb is being opened/inspected.
+    await writeFile(proposalPath, originalText, "utf8");
+    const atomicEditorText = JSON.stringify({ ...rawProposal, title: "Editor Atomic Save" }, null, 2) + "\n";
+    const atomicIo = {
+      lstat,
+      async open(targetPath, flags) {
+        if (targetPath.endsWith("bench.glb")) {
+          const tmpSave = join(dir, ".proposal.json.editor.tmp");
+          await writeFile(tmpSave, atomicEditorText, "utf8");
+          await rename(tmpSave, proposalPath);
+        }
+        return open(targetPath, flags);
+      },
+    };
+    await assert.rejects(prepareProposalDir(dir, { io: atomicIo }), /proposal changed while preparing/);
+    assert.equal(await readFile(proposalPath, "utf8"), atomicEditorText);
+    assert.equal(await readFile(editorScratch, "utf8"), "keep me");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".proposal.json.prepare-")), []);
+  });
+
+  await t.test("preserves original proposal.json and cleans only its own temp file on partial write then I/O error", async () => {
+    await writeFile(join(dir, "bench.glb"), makeGlb([1.8, 0.75, 0.55], 12));
+    await writeFile(proposalPath, originalText, "utf8");
+    const bystanderTmp = join(dir, ".editor-bystander.tmp");
+    await writeFile(bystanderTmp, "untouched bystander", "utf8");
+    t.after(() => rm(bystanderTmp, { force: true }));
+
+    let writeCalls = 0;
+    const partialWriteErrorIo = {
+      lstat,
+      async open(targetPath, flags, mode) {
+        const fh = await open(targetPath, flags, mode);
+        if ((flags & (constants.O_WRONLY | constants.O_RDWR)) !== 0) {
+          const origWrite = fh.write.bind(fh);
+          fh.write = async (buf, offset, length, position) => {
+            writeCalls += 1;
+            if (writeCalls === 1) {
+              return origWrite(buf, offset, Math.min(24, length), position);
+            }
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+          };
+        }
+        return fh;
+      },
+    };
+
+    await assert.rejects(prepareProposalDir(dir, { io: partialWriteErrorIo }), /ENOSPC/);
+    assert.equal(writeCalls, 2);
+    assert.equal(await readFile(proposalPath, "utf8"), originalText, "failed write must leave original intact");
+    assert.equal(await readFile(bystanderTmp, "utf8"), "untouched bystander");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith(".proposal.json.prepare-")), []);
   });
 });

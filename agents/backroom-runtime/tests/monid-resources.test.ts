@@ -75,7 +75,7 @@ async function bench(change: (contract: any) => void = () => {}): Promise<Bench>
     status = 'COMPLETED';
     w.response = () => {
       if (reply === 'lost') throw new Error('gone');
-      if (reply === 'refused') return { status: 400, headers: {}, text: '{"error":{"code":"BAD","message":"no"}}' };
+      if (reply === 'refused') return { status: 400, headers: {}, text: '{"code":400,"errorCode":"BAD_REQUEST","message":"no"}' };
       return answer();
     };
     const request = { ...RUN, operationId: `op-${++operations}`, routeId, input: { body } };
@@ -316,13 +316,30 @@ test('paid-through time after a release is usable only where the contract says s
   for (const [leaves, usable] of [['at-once', false], ['at-paid-through', true]] as const) {
     const b = await bench((contract) => { contract.release.leaves = leaves; });
     const ref = await b.provision();
+    b.disposition = present(b, { paidThroughMs: only(b).paidThroughMs });
+    await b.desk.verify(b.operator, ref);
     await b.call('release', { id: NUMBER }, { released: true });
     await b.poll();
     assert.equal(only(b).usableUntilMs, usable ? only(b).paidThroughMs : null);
+    const release = b.desk.receipts(ref).find((item) => item.event === 'release-ended')!;
+    assert.equal(release.detail.usableUntilMs, only(b).usableUntilMs);
     if (usable) assert.equal(b.desk.use(b.w.principal, ref), NUMBER); else assert.throws(() => b.desk.use(b.w.principal, ref), code('MONID_RESOURCE_NOT_USABLE'));
     b.w.now += PERIOD;
     assert.equal(only(b).usableUntilMs, null);
   }
+});
+
+test('a later task event cannot restore paid time after the provider confirms absence', async () => {
+  const b = await bench((contract) => { contract.release.leaves = 'at-paid-through'; });
+  const ref = await b.provision();
+  await b.call('release', { id: NUMBER }, { released: false });
+  await b.poll();
+  b.disposition = present(b, { state: 'absent' });
+  assert.equal((await b.desk.verify(b.operator, ref)).state, 'released');
+  assert.equal(only(b).usableUntilMs, null);
+
+  b.desk.roomEvent('task-completed', { ownerId: 'owner-01', roomId: 'room-01', stageId: 'step-01', eventRef: 'event-01' });
+  assert.equal(only(b).usableUntilMs, null);
 });
 
 test('each room event follows the contract, once, and leaves a dated duty', async () => {
@@ -475,4 +492,47 @@ test('an account, credential or route cannot go while a resource needs it, due o
   b.disposition = present(b, { state: 'absent' });
   await b.desk.verify(b.operator, only(b).resourceRef);
   assert.deepEqual(held({ accountRef: 'account-01' }), []);
+});
+
+test('a late refusal after verify resolved a resource does not crash, revert state or leak the hold', async () => {
+  const b = await bench();
+  const ref = await b.provision();
+  b.disposition = present(b, { state: 'absent' });
+  b.w.at = (where) => {
+    if (where !== 'send') return;
+    b.w.at = () => {};
+    b.w.response = (async () => {
+      assert.equal((await b.desk.verify(b.operator, ref)).state, 'released');
+      return { status: 400, headers: {}, text: '{"code":400,"errorCode":"BAD_REQUEST","message":"already released"}' };
+    }) as never;
+  };
+  const releaseOriginal = await b.call('release', { id: NUMBER }, 'refused');
+  assert.deepEqual([only(b).state, b.w.originals.get(releaseOriginal).state, b.w.ledger.balance('room-long').heldMinor], ['released', 'rejected', '10000']);
+
+  const late = await bench();
+  const provisionOriginal = await late.call('provision', {}, 'lost');
+  const lateRef = only(late).resourceRef;
+  late.w.now += DAY;
+  late.disposition = present(late, { state: 'present' });
+  assert.equal((await late.desk.verify(late.operator, lateRef)).state, 'active');
+  late.desk.rejected(provisionOriginal);
+  assert.equal(only(late).state, 'active');
+});
+
+test('endpoints of another resource contract on the same provider cannot target a resource', async () => {
+  const b = await bench();
+  b.contracts.push({
+    ...contractOf(b.w.now), kind: 'domain',
+    provision: { endpointId: '/domains', identity: ['domain', 'id'], paidThrough: null, periodMs: PERIOD },
+    renewal: { kind: 'on-request', call: { endpointId: '/domains-renew', part: 'body', field: 'id' }, periodMs: PERIOD },
+    release: { call: { endpointId: '/domains-release', part: 'body', field: 'id' }, confirmed: { path: ['released'], equals: true }, repeatable: true, leaves: 'at-once' },
+    uses: [{ endpointId: '/dns', part: 'body', field: 'id' }],
+  });
+  await b.provision();
+  const base = { actor: b.w.principal, roomId: 'room-01', stageId: 'step-01', operationId: 'op-cross', attempt: 1, workspaceRef: 'workspace-01', accountRef: 'account-01', payerRef: 'payer-01', providerId: 'exa', input: { body: { id: NUMBER } }, liabilityMinor: '10000' };
+  for (const endpointId of ['/domains-release', '/domains-renew', '/dns']) {
+    assert.deepEqual(b.desk.admit({ ...base, endpointId }), { refused: 'MONID_RESOURCE_UNKNOWN' }, endpointId);
+  }
+  const own = b.desk.admit({ ...base, endpointId: '/numbers-release' });
+  assert.ok('use' in own && own.use?.role === 'release');
 });
