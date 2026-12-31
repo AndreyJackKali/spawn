@@ -79,7 +79,12 @@ const text = (max: number) =>
         !LONE_SURROGATE.test(v) &&
         !hasNoncharacter(v),
       "Must not contain bidi, control or noncharacter characters",
-    );
+    )
+    // Private-use glyph mappings depend on an unagreed font. Even embedded
+    // Co characters can display differently from the reviewed creative and
+    // fingerprint bytes; the shared visible-label predicate only refuses
+    // labels made entirely of invisible characters.
+    .refine((v) => !/\p{Co}/u.test(v), "Must not contain private-use characters");
 
 export const affiliateCreativeCommand = z
   .object({
