@@ -215,6 +215,15 @@ export const run = z
   })
   .refine(
     (value) =>
+      value.state !== "awaiting_input" ||
+      (value.clarification !== undefined && value.clarification !== null),
+    {
+      path: ["clarification"],
+      message: "run.clarification is required when run.state is awaiting_input",
+    },
+  )
+  .refine(
+    (value) =>
       value.attempt_count === undefined ||
       value.attempts === undefined ||
       value.attempt_count >= value.attempts.length,

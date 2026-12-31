@@ -68,3 +68,51 @@ describe("blank-rendering run attempt state and clarification", () => {
     ).toBe(true);
   });
 });
+
+describe("awaiting-input run clarification", () => {
+  it.each([
+    ["absent", {}],
+    ["undefined", { clarification: undefined }],
+    ["null", { clarification: null }],
+  ] as const)("requires a clarification instead of %s", (_name, fields) => {
+    const parsed = run.safeParse({
+      run_id: "run_waiting",
+      revision: 1,
+      state: "awaiting_input",
+      ...fields,
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success)
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: ["clarification"] }),
+        ]),
+      );
+  });
+
+  it("retains the actual clarification without changing its question", () => {
+    const clarification = {
+      clarification_id: "clar_1",
+      question: "  Which one?\u200d  ",
+    };
+    expect(run.parse({
+      run_id: "run_waiting",
+      revision: 1,
+      state: "awaiting_input",
+      clarification,
+    }).clarification).toEqual(clarification);
+  });
+
+  it.each(["queued", "running", "succeeded", "failed", "cancelled"] as const)(
+    "keeps clarification optional or null for %s",
+    (state) => {
+      const input = { run_id: "run_other", revision: 1, state };
+      expect(run.safeParse(input).success).toBe(true);
+      expect(run.safeParse({ ...input, clarification: null }).success).toBe(true);
+      expect(run.safeParse({
+        ...input,
+        clarification: { clarification_id: "clar_1", question: "Retained?" },
+      }).success).toBe(true);
+    },
+  );
+});
