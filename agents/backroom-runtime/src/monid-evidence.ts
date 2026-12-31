@@ -131,12 +131,18 @@ const plainText = (text: string): string => text.replace(/&(?:#x([0-9a-f]+)|#([0
 /** Whether anything in this SVG text could run, load or change an address. */
 function moves(text: string): boolean {
   if (/<\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|object|embed|audio|video|handler|listener)\b/i.test(text)) return true;
-  if (/[\s/"']on[a-z]+\s*=/i.test(text) || /attributeName\s*=\s*["']?\s*(?:on|(?:[\w.-]+:)?href)/i.test(text)) return true;
+  if (/[\s/"']on[a-z]+\s*=/i.test(text) || /attributeName\s*=\s*["']?\s*(?:on|style|src|(?:[\w.-]+:)?href)/i.test(text)) return true;
   const inside = /^(?:#|data:image\/(?:png|jpeg|gif|webp);base64,)/i;
   for (const [, double, single, bare] of text.matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) if (!inside.test((double ?? single ?? bare ?? '').trim())) return true;
   for (const [, address] of text.matchAll(/url\(\s*(?:["']|&quot;|&apos;)?([^)]*)/gi)) if (!inside.test(address!.trim())) return true;
-  // `image-set("https://…")` loads an address without `url(`. An escape inside a style could spell any of the above.
-  return /@import|image-set\(|style\s*=\s*(?:"[^"]*\\|'[^']*\\)/i.test(text) || (text.includes('\\') && /<(?:[\w.-]+:)?style\b/i.test(text));
+  // `image-set("https://…")` loads an address without `url(`. A CSS escape
+  // can spell any of the above. This lexical filter cannot reliably isolate
+  // style bodies from XML attributes, comments, CDATA or decoded quotes, so
+  // reject *any* backslash in a document containing CSS. A doubtful file is
+  // refused, not cleaned, even if the backslash belongs to a plain text label.
+  if (/@import|image-set\(/i.test(text)) return true;
+  if (text.includes('\\') && /<\s*(?:[\w.-]+:)?style\b|[\s/"'](?:[\w.-]+:)?style\s*=/i.test(text)) return true;
+  return false;
 }
 
 /** The headers a host must send with a stored file. An SVG opened by itself is a page, so it may load and run nothing. */
