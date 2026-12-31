@@ -237,15 +237,20 @@ export function recordCreatorContinuationFailure(
   }
     if (hash(stored.continuation_session ?? null) !== hash(original.session))
       return;
-    // A manual run is never retried by this handler (only a pending
-    // cancellation is outstanding work), so a schedule row naming one must
-    // not survive the failure: returning without removing it would leave
-    // the row due at the same time forever and redeliver the same
-    // continuation on every alarm, ahead of automatic work ordered behind
-    // it. Switching the run back to automatic schedules a fresh attempt
-    // through put(). The stored body is preserved, as for a settled run.
+    // A manual or already-held run is never retried by this handler
+    // (only a pending cancellation is outstanding work). A delayed failure
+    // cannot clear a recorded authority/review/unknown-outcome hold or
+    // finish decision; an explicit continuation decision must do that.
+    // Remove any stale schedule for this run without changing its body,
+    // as for a settled run. Keep the same-session fence above.
+    const automationState = stored.run.automation?.state;
     if (
-      stored.run.progression !== "automatic" &&
+      (stored.run.progression !== "automatic" ||
+        automationState === "waiting_browser" ||
+        automationState === "blocked_authority" ||
+        automationState === "blocked_review" ||
+        automationState === "outcome_unknown" ||
+        automationState === "finished") &&
       !stored.run.cancellation_pending
     ) {
       sql.exec(
