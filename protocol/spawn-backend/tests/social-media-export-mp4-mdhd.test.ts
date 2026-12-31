@@ -163,7 +163,15 @@ function mp4(
           box(
             "stsd",
             u32(0, 1),
-            box("mp4a", u32(0), u16(0, 1), Buffer.alloc(20), box("esds", MP4A_ESDS)),
+            box(
+              "mp4a",
+              u32(0),
+              u16(0, 1),
+              u32(0, 0),
+              u16(2, 16, 0, 0),
+              u32(48000 * 65536),
+              box("esds", MP4A_ESDS),
+            ),
           ),
           box("stts", u32(0, 1, 4, 1024)),
           box("stsz", u32(0, 0, 4), u32(20, 20, 20, 20)),
