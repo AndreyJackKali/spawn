@@ -174,12 +174,17 @@ describe("commissioning contracts trimmed acceptance_tests and protocol error-co
       attempt_id: "att_1",
       executor_agent_id: "agent_1",
       executor_agent_version: 1,
-      items: [baseItem],
+      // Non-partial delivery must contain every agreed deliverable, even
+      // an optional one. Keep this fixture complete so each guard below
+      // changes only the duplicate dimension it is testing.
+      items: [baseItem, { ...baseItem, deliverable_name: "summary", artifact_id: "art_2" }],
       checks: [
         { acceptance_test: "includes methodology", passed: true, evidence_hash: HASH },
         { acceptance_test: "cites sources", passed: true, evidence_hash: HASH },
       ],
     };
+
+    expect(validateCandidateManifest(baseManifest, terms)).toEqual(baseManifest);
 
     expectDomainError(
       () =>
