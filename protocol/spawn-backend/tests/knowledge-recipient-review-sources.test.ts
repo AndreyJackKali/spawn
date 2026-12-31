@@ -135,20 +135,21 @@ test("a supersede to an already-blocked pin cannot brick the genesis", async () 
   expect(host.read().initialSources).toEqual([pinA]);
   expect(host.read().blocked).toEqual([pinB]);
 
-  // Superseding pinA to the blocked pinB would make the genesis [pinB]:
-  // the guard would demand pinB and the blocked check would refuse it.
+  // The authorized correction still blocks pinA. It must not install
+  // already-blocked pinB or leave the superseded pinA available.
   await expect(
     applyRecipientCommand(host.port, SCOPE, correction("correction-2", pinA, "superseded", pinB, "9", "0")),
-  ).resolves.toEqual({ state: "refused", reason: "quarantined" });
-  expect(host.read().epoch).toBe(1);
-  expect(host.read().initialSources).toEqual([pinA]);
-  expect(host.read().blocked).toEqual([pinB]);
+  ).resolves.toEqual({ state: "correction_recorded", quarantined: true });
+  expect(host.read().epoch).toBe(2);
+  expect(host.read().initialSources).toEqual([]);
+  expect(host.read().blocked).toEqual([pinA, pinB]);
 
-  // A later supersede to an unblocked pin still works and can be reviewed.
+  // The empty genesis retains the retired pin's vacancy, so an authorized
+  // later supersede to an unblocked pin still works and can be reviewed.
   expect(
     (await applyRecipientCommand(host.port, SCOPE, correction("correction-3", pinA, "superseded", pinC, "2", "3"))).state,
   ).toBe("correction_recorded");
-  expect(host.read().epoch).toBe(2);
+  expect(host.read().epoch).toBe(3);
   expect(host.read().initialSources).toEqual([pinC]);
   await expect(
     applyRecipientCommand(host.port, SCOPE, {
@@ -157,7 +158,7 @@ test("a supersede to an already-blocked pin cannot brick the genesis", async () 
       review: {
         candidate: hex("4"),
         predecessor: null,
-        epoch: 2,
+        epoch: 3,
         sources: [pinC],
         reviewReceipt: hex("5"),
         verdict: "supports",
