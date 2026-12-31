@@ -13,7 +13,7 @@ export interface NegotiationAccess<Subject> {
   identify(subject: Subject): Principal | null;
   authorize(capability: ConversationCapability, action: NegotiationAction, principal: Principal, conversationId: string | null): boolean;
 }
-export type NegotiationLimits = {conversations?: number; messagesPerConversation?: number; requestsPerConversation?: number; draftsPerConversation?: number; targets?: number; pageSize?: number};
+export type NegotiationLimits = {conversations?: number; messagesPerConversation?: number; requestsPerConversation?: number; draftsPerConversation?: number; targets?: number; pageSize?: number; openOriginalsPerConversation?: number};
 export type NegotiationStorage = Pick<WorkbenchStorage, 'sql' | 'atomic' | 'now' | 'pinPolicy'> & {readonly scope?: WorkbenchStorage['scope']};
 export type ParticipationTerms = {purpose: string};
 export type TargetRegistration = {target_ref: string; visibility: 'public' | 'private'; label: string};

@@ -4,12 +4,16 @@
 
 ## Ports
 
-- **Storage.** Takes `sql`, `atomic`, `now` and `pinPolicy`. The limits are pinned with `pinPolicy('conversation-negotiation', …)`, so reopening a store with different limits fails with `OFFLINE_POLICY_CHANGED`.
+- **Storage.** Takes `sql`, `atomic`, `now` and `pinPolicy`. Existing v1 limits remain pinned with `pinPolicy('conversation-negotiation', …)`. The new `openOriginalsPerConversation` cap is pinned separately on first upgrade, preserving the legacy policy bytes. Reopening with different pinned limits fails with `OFFLINE_POLICY_CHANGED`.
 - **Access.** Takes `identify(subject)` and `authorize(capability, action, principal, conversationId)`.
   - `identify` resolves the host's opaque subject to `{project_ref, installation_ref}`. A request never names its own author.
   - `authorize` must return exactly `true`. Any other value denies, including a promise.
   - Every read action needs `conversations:read` and every write action needs `conversations:write`, as the generated descriptors require.
   - The port is called on entry and again after each mutation, inside the same transaction. A revocation between the two calls rolls the write back.
+
+## Open-original retention
+
+At most 256 retained open-original rows per conversation by default (a host may pin a smaller positive limit). A direct open consumes one row; a facade open typically consumes two (the underlying open and the whole descriptor call). The cap includes both parties, every valid existing legacy row, and opens containing an optional message. Records are never evicted. Fresh originals that cannot fit are refused with `CONVERSATION_CAPACITY`; exact retained replays continue to work under current authority, including in a legacy conversation already over the cap. A facade request that cannot reserve both rows rolls back its nested open/join/message changes. Ordinary messages, proposals and work requests keep their independent existing bounds. This is retention safety, not admission to work or funding.
 
 ## Transitions
 
