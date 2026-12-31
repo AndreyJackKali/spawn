@@ -328,3 +328,58 @@ describe("metaTemplateProvenance matches export_snapshot source_identity", () =>
     ).toBe(true);
   });
 });
+
+
+describe("workflow step cap allocations fit the consented maximum (#5489)", () => {
+  const allocation = (caps: string[], maximum: string | null) => makeWorkflow({
+    steps: caps.map((budget_cap_micro_usd, i) => ({
+      ...step(`allocation-${i}`, "role-1"),
+      budget_cap_micro_usd,
+    })),
+    execution: maximum === null ? null : {
+      mode: "injected_test",
+      max_budget_micro_usd: maximum,
+      allow_model_calls: true,
+    },
+  });
+
+  it("rejects a combined allocation exceeding the workflow maximum", () => {
+    const parsed = workflow.safeParse(allocation(["60", "41"], "100"));
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toContainEqual(expect.objectContaining({
+        path: ["steps"],
+        message: "workflow step budget caps must sum to at most execution.max_budget_micro_usd",
+      }));
+    }
+  });
+
+  it("permits exact and smaller allocations, zero caps and no steps", () => {
+    for (const caps of [["60", "40"], ["60", "39"], ["0", "100"], []]) {
+      expect(workflow.safeParse(allocation(caps, "100")).success).toBe(true);
+    }
+  });
+
+  it("keeps draft allocations readable without execution consent", () => {
+    expect(workflow.safeParse(allocation(["200", "300"], null)).success).toBe(true);
+  });
+
+  it("keeps integer precision above the safe Number range", () => {
+    expect(workflow.safeParse(allocation(["9007199254740993", "2"], "9007199254740995")).success).toBe(true);
+    expect(workflow.safeParse(allocation(["9007199254740993", "3"], "9007199254740995")).success).toBe(false);
+  });
+
+  it("preserves individual-cap and malformed-amount validation", () => {
+    for (const input of [
+      allocation(["101"], "100"),
+      allocation(["01", "2"], "100"),
+      allocation(["1"], "00"),
+    ]) {
+      const parsed = workflow.safeParse(input);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues.some((issue) => issue.path.join(".").includes("budget"))).toBe(true);
+      }
+    }
+  });
+});

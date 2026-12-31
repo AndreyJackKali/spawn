@@ -1011,6 +1011,36 @@ export const workflow = z.object({
       });
     }
   }
+  // Step caps are allocations of the one consented workflow maximum.
+  // Keep the existing individual-cap and format diagnostics, and compare
+  // the combined allocation exactly only when each amount parsed canonically.
+  if (
+    value.execution &&
+    /^[1-9]\d*$/.test(value.execution.max_budget_micro_usd)
+  ) {
+    const maximum = BigInt(value.execution.max_budget_micro_usd);
+    let allocated = 0n;
+    let allCapsValid = true;
+    for (const step of value.steps) {
+      if (!/^(0|[1-9]\d*)$/.test(step.budget_cap_micro_usd)) {
+        allCapsValid = false;
+        break;
+      }
+      const cap = BigInt(step.budget_cap_micro_usd);
+      if (cap > maximum) {
+        allCapsValid = false;
+        break;
+      }
+      allocated += cap;
+    }
+    if (allCapsValid && allocated > maximum) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps"],
+        message: "workflow step budget caps must sum to at most execution.max_budget_micro_usd",
+      });
+    }
+  }
 });
 export const association = z
   .object({ room, task, association: taskLink })
