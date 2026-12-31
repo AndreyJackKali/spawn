@@ -118,12 +118,19 @@ export const researchPayloadSchema = z.discriminatedUnion("kind", [
   (v) => v.kind !== "execution" || v.fill_at_ms >= v.decision_at_ms,
   "Execution fill must not precede the decision");
 export type ResearchPayload = z.infer<typeof researchPayloadSchema>;
-/** New records name each cost exactly once. Stored ones may not, and stay
- * readable so the evaluator can report them incomparable. */
+/** New records name each cost exactly once and bind issuer identity to
+ * applicability. Stored originals stay readable so the evaluator can
+ * refuse incoherent evidence rather than lose retained history. */
 export const researchIngestionPayloadSchema = researchPayloadSchema.refine(
   v => v.kind !== "execution" ||
     (v.costs.length === 4 && new Set(v.costs.map(c => c.kind)).size === 4),
-  "Execution costs must name each kind once");
+  "Execution costs must name each kind once").refine(v => {
+  if (v.kind !== "issuer") return true;
+  const fields = [v.issuer_id, v.instrument_id, v.terms_version];
+  return v.applicability === "applicable"
+    ? fields.every(field => field !== null)
+    : fields.every(field => field === null);
+}, "Issuer identity must match applicability");
 export const researchWireRecordSchema = z.object({
   id: researchId, lineage: researchId, revision: z.number().int().min(1).max(128), parent_id: researchId.nullable(),
   source_event_id: researchId, source_id: researchId, clocks: z.object({
