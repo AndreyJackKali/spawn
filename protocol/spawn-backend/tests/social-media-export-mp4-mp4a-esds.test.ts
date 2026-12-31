@@ -60,7 +60,10 @@ function box(type: string, ...payload: Buffer[]): Buffer {
   return Buffer.concat([u32(body.length + 8), text(type), body]);
 }
 
-function mp4(entryType: string, description?: Buffer): Uint8Array {
+function audioRecord(channels = 2, bits = 16, rate = 44100): Buffer {
+  return Buffer.concat([u32(0), u16(0, 1), u32(0, 0), u16(channels, bits, 0, 0), u32(rate * 65536)]);
+}
+function mp4(entryType: string, description?: Buffer, record = audioRecord()): Uint8Array {
   const duration = SAMPLES * SAMPLE_TICKS;
   const sizes = Array.from({ length: SAMPLES }, (_, i) => 60 + (i % 7) * 10);
   const chunks: number[] = [];
@@ -128,11 +131,7 @@ function mp4(entryType: string, description?: Buffer): Uint8Array {
     ),
   );
   const audioEntry = Buffer.concat([
-    u32(0),
-    u16(0, 1),
-    u32(0, 0),
-    u16(2, 16, 0, 0),
-    u32(44100 << 16),
+    record,
     ...(description ? [description] : []),
   ]);
   const audioTrak = box(
@@ -356,5 +355,50 @@ describe("MP4 mp4a esds measurement", () => {
     refusal(
       mp4("mp4a", box("esds", Buffer.concat([copy, Buffer.from([0x06, 0])]))),
     );
+  });
+});
+
+describe("MP4 version-zero audio sample-entry measurement", () => {
+  const description = box("esds", ESDS_AAC);
+  function edit(at: number, write: (header: Buffer, at: number) => void): Uint8Array {
+    const header = audioRecord();
+    write(header, at);
+    return mp4("mp4a", description, header);
+  }
+
+  it("measures nonzero whole sample rates and valid channel/sample-size shapes without comparing the entry rate to mdhd", () => {
+    for (const [channels, bits, rate] of [[1, 16, 44100], [2, 16, 48000], [6, 24, 48000]]) {
+      expect(inspectGeneratedMediaBytes(mp4("mp4a", description, audioRecord(channels, bits, rate)))).toEqual(MEASURED);
+    }
+  });
+
+  it("rejects a truncated base audio record before reading its fields", () => {
+    // Non-AAC entry: no codec-specific configuration failure hides the record length check.
+    for (const length of [8, 15, 27]) refusal(mp4("sowt", undefined, audioRecord().subarray(0, length)));
+  });
+
+  it("refuses nonzero reserved bytes in the common SampleEntry header", () => {
+    for (let at = 0; at < 6; at++) refusal(edit(at, (header, offset) => { header[offset] = 1; }));
+  });
+
+  it("refuses either reserved word on the version-zero AudioSampleEntry", () => {
+    refusal(edit(10, (header, at) => { header.writeUInt16BE(1, at); }));
+    refusal(edit(12, (header, at) => { header.writeUInt32BE(1, at); }));
+  });
+
+  it("refuses zero channel count and zero sample size", () => {
+    refusal(edit(16, (header, at) => { header.writeUInt16BE(0, at); }));
+    refusal(edit(18, (header, at) => { header.writeUInt16BE(0, at); }));
+  });
+
+  it("refuses nonzero predefined and reserved halfwords", () => {
+    refusal(edit(20, (header, at) => { header.writeUInt16BE(1, at); }));
+    refusal(edit(22, (header, at) => { header.writeUInt16BE(1, at); }));
+  });
+
+  it("refuses zero and fractional 16.16 sample rates", () => {
+    for (const value of [0, 1, 44100 * 65536 + 1]) {
+      refusal(edit(24, (header, at) => { header.writeUInt32BE(value, at); }));
+    }
   });
 });

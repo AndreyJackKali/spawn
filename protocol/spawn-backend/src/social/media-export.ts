@@ -3496,6 +3496,31 @@ class Mp4Inspection {
           "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
           415,
         );
+        // The six reserved bytes of the common SampleEntry precede its
+        // data reference. Check the complete known record before reading
+        // fields or walking any child configuration boxes.
+        requireValue(
+          entry.end - entry.data >= record &&
+            this.u32(entry.data) === 0 &&
+            this.view.getUint16(entry.data + 4) === 0,
+        );
+        // ISO/IEC 14496-12 AudioSampleEntry (version zero) defines two
+        // reserved words, channel count, sample size, two zero halfwords
+        // and a whole, nonzero 16.16 sample rate. Do not equate that rate
+        // to the media timescale or the codec's own configuration.
+        // QuickTime versions 1/2 have different fields/extended records;
+        // preserve their existing codec-specific interpretation.
+        if (recordVersion === 0)
+          requireValue(
+            this.u32(entry.data + 8) === 0 &&
+              this.u32(entry.data + 12) === 0 &&
+              this.view.getUint16(entry.data + 16) > 0 &&
+              this.view.getUint16(entry.data + 18) > 0 &&
+              this.view.getUint16(entry.data + 20) === 0 &&
+              this.view.getUint16(entry.data + 22) === 0 &&
+              this.view.getUint16(entry.data + 24) > 0 &&
+              this.view.getUint16(entry.data + 26) === 0,
+          );
         const details = this.boxes(entry.data + record, entry.end);
         this.bitrate(details);
         // An entry whose codec keeps a configuration record of its own has
