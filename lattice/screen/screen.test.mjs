@@ -198,3 +198,68 @@ test("nothing in the browser's part can send, run or write markup", () => {
   }
   assert.equal(typeof createScreenPanel, "function"); assert.ok(Object.isFrozen(THEME));
 });
+
+/** Small DOM surface for the page's focus lifecycle; the browser probe also exercises native focus. */
+function screenPanelFocusFixture() {
+  const document = { activeElement: null };
+  class Element {
+    constructor() { this.children = []; this.parentNode = null; this.dataset = {}; this.textContent = ""; this.hidden = false; this.scrollHeight = 10; this.scrollTop = 0; this.clientHeight = 10; }
+    setAttribute() {}
+    removeAttribute() {}
+    addEventListener() {}
+    append(...children) { for (const one of children) { one.remove(); one.parentNode = this; this.children.push(one); } }
+    replaceChildren(...children) { for (const one of [...this.children]) one.remove(); this.append(...children); }
+    remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter((one) => one !== this); this.parentNode = null; } }
+    contains(one) { return one === this || this.children.some((child) => child.contains(one)); }
+    focus() { if (!this.hidden) document.activeElement = this; }
+  }
+  document.createElement = () => new Element();
+  document.body = new Element();
+  const host = new Element(), replacement = new Element(), outside = new Element();
+  document.body.append(host, replacement, outside);
+  const state = { view: view(), end: null, live: true, skew: 0, picture: null };
+  let change;
+  const feed = { now: state, start() {}, stop() {}, close() {} };
+  const panel = createScreenPanel({ room: "LATCH-03", document, feed: ({ onChange }) => { change = onChange; return feed; }, now: () => now });
+  panel.mount(host);
+  const output = panel.root.children.find((one) => one.className === "room-screen-output"), again = panel.root.children.find((one) => one.className === "room-screen-again");
+  return { document, host, replacement, outside, panel, output, again, state, change: () => change() };
+}
+
+test("a screen panel retains local focus when a focused output or resume control becomes hidden", () => {
+  const { document, panel, state, output, again, outside, change } = screenPanelFocusFixture();
+  try {
+    output.focus(); state.view = view({ commands: [command({ lines: ["new"] })] }); change();
+    assert.equal(document.activeElement, output, "visible focused output must stay focused");
+    state.live = false; change(); assert.equal(output.hidden, true);
+    assert.equal(document.activeElement, panel.root, "hidden output must give focus to the visible panel");
+    state.end = "time"; change(); again.focus();
+    state.end = null; change(); assert.equal(again.hidden, true);
+    assert.equal(document.activeElement, panel.root, "hidden resume control must give focus to the visible panel");
+    state.live = true; change(); outside.focus(); state.live = false; change();
+    assert.equal(document.activeElement, outside, "updates must not take unrelated focus");
+  } finally { panel.close(); }
+});
+
+test("screen panel remount returns focus only to a visible retained control", () => {
+  const { document, panel, state, output, host, replacement, change } = screenPanelFocusFixture();
+  try {
+    output.focus();
+    const retained = panel.beforeRender(); host.replaceChildren();
+    state.live = false; change(); panel.mount(replacement, retained);
+    assert.equal(document.activeElement, panel.root, "do not restore focus into hidden output");
+    state.live = true; change(); output.focus();
+    const visible = panel.beforeRender(); replacement.replaceChildren(); panel.mount(host, visible);
+    assert.equal(document.activeElement, output, "visible retained focus is unchanged");
+  } finally { panel.close(); }
+});
+
+test("a screen panel does not overwrite focus transferred by a host during a draw", () => {
+  const { document, panel, state, output, outside, change } = screenPanelFocusFixture();
+  try {
+    let hidden = output.hidden;
+    Object.defineProperty(output, "hidden", { get: () => hidden, set: (value) => { hidden = value; if (value) outside.focus(); } });
+    output.focus(); state.live = false; change();
+    assert.equal(document.activeElement, outside, "preserve focus explicitly moved during hiding");
+  } finally { panel.close(); }
+});
