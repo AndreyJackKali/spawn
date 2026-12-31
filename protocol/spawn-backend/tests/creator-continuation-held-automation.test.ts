@@ -16,7 +16,7 @@ const session = {
 const foreign = { owner_id: "other-owner", project_id: "other-project" };
 const DUE = 1_000;
 const NOW = 10_000;
-const heldStates = ["blocked_authority", "blocked_review", "outcome_unknown", "finished"] as const;
+const heldStates = ["blocked_authority", "blocked_review", "outcome_unknown", "finished", "waiting_browser"] as const;
 type AutomationState = typeof heldStates[number] | "ready";
 
 function fixture() {

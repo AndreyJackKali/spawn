@@ -246,6 +246,7 @@ export function recordCreatorContinuationFailure(
     const automationState = stored.run.automation?.state;
     if (
       (stored.run.progression !== "automatic" ||
+        automationState === "waiting_browser" ||
         automationState === "blocked_authority" ||
         automationState === "blocked_review" ||
         automationState === "outcome_unknown" ||
