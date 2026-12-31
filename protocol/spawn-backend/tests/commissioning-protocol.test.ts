@@ -703,3 +703,95 @@ describe("retained terms (prior-writer) lifecycle", () => {
     expect(validateCommissionReview(review, manifest, checked, reviewer, 0).decision).toBe("approve");
   });
 });
+
+describe("candidate completeness follows the accepted partial-delivery terms", () => {
+  const cases = [
+    { name: "complete non-partial order", partial: false, items: ["report", "appendix"], allowed: true },
+    { name: "non-partial order missing optional appendix", partial: false, items: ["report"], allowed: false },
+    { name: "non-partial order missing required report", partial: false, items: ["appendix"], allowed: false },
+    { name: "complete partial-enabled order", partial: true, items: ["report", "appendix"], allowed: true },
+    { name: "partial-enabled order missing optional appendix", partial: true, items: ["report"], allowed: true },
+    { name: "partial-enabled order missing required report", partial: true, items: ["appendix"], allowed: false },
+  ];
+
+  function candidate(partial: boolean, names: string[]) {
+    const accepted = validateCommissionTerms(
+      terms({
+        partial_delivery_allowed: partial,
+        deliverables: [
+          { name: "report", schema: "markdown_v1", required: true },
+          { name: "appendix", schema: "markdown_v1", required: false },
+        ],
+      }),
+      card(),
+      now,
+    );
+    const manifest = {
+      schema_version: "commission_manifest.v1" as const,
+      order_id: accepted.order_id,
+      terms_hash: hash(accepted),
+      attempt_id: "attempt_1",
+      executor_agent_id: "agent_exec",
+      executor_agent_version: 1,
+      items: names.map((name) => ({
+        deliverable_name: name,
+        schema: "markdown_v1",
+        artifact_id: `art_${name}`,
+        artifact_revision: 1,
+        content_hash: h("1"),
+        byte_length: 128,
+        mime_type: "text/markdown",
+        license_hash: h("2"),
+        provenance_hash: h("3"),
+      })),
+      checks: [{
+        acceptance_test: accepted.acceptance_tests[0],
+        passed: true,
+        evidence_hash: h("4"),
+      }],
+    };
+    const review = {
+      review_id: "rev_1",
+      order_id: accepted.order_id,
+      manifest_hash: hash(manifest),
+      reviewer_agent_id: "agent_rev",
+      reviewer_agent_version: 1,
+      decision: "approve" as const,
+      evidence_hash: h("5"),
+      reason: "All checks passed.",
+    };
+    const reviewer = {
+      agent_id: "agent_rev",
+      agent_version: 1,
+      evidence_verified: true,
+      attempt_id: "attempt_1",
+      executor_agent_id: "agent_exec",
+      executor_agent_version: 1,
+    };
+    return { accepted, manifest, review, reviewer };
+  }
+
+  it.each(cases)("validates a candidate for $name", ({ partial, items, allowed }) => {
+    const { accepted, manifest } = candidate(partial, items);
+    const validate = () => validateCandidateManifest(manifest, accepted);
+    if (allowed) {
+      expect(validate()).toEqual(manifest);
+    } else {
+      const error = capture(validate);
+      expect(error).toBeInstanceOf(DomainError);
+      expect(error).toMatchObject({ code: "DELIVERABLE_MISSING", status: 422 });
+    }
+  });
+
+  it.each(cases)("rechecks completeness before review approval for $name", ({ partial, items, allowed }) => {
+    const { accepted, manifest, review, reviewer } = candidate(partial, items);
+    const validate = () => validateCommissionReview(review, manifest, accepted, reviewer, 0);
+    if (allowed) {
+      expect(validate()).toEqual(review);
+    } else {
+      const error = capture(validate);
+      expect(error).toBeInstanceOf(DomainError);
+      expect(error).toMatchObject({ code: "DELIVERABLE_MISSING", status: 422 });
+    }
+  });
+});

@@ -330,7 +330,7 @@ export function validateCandidateManifest(
   }
   assert(
     checkedTerms.deliverables
-      .filter((v) => v.required)
+      .filter((v) => v.required || !checkedTerms.partial_delivery_allowed)
       .every((v) => manifest.items.some((i) => i.deliverable_name === v.name)),
     "DELIVERABLE_MISSING",
     422,
