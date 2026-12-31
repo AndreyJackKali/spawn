@@ -89,6 +89,14 @@ function knownManifest(m) {
   const services = new Map(m.services.map((s) => [s.service_id, s]));
   requireValue(services.size === m.services.length,
     "Source manifest services must not repeat a service_id");
+  // parseBackroomCatalogue compares each service's verification steps with
+  // the full workflow in order, including the empty list for rooms without stages.
+  for (const service of m.services) {
+    const required = service.verification_predicate.required_stage_ids;
+    requireValue(Array.isArray(required) && required.length === stageIds.length &&
+      stageIds.every((id, index) => required[index] === id),
+    "Service required_stage_ids must match the native stages in order");
+  }
   for (const skill of m.skills) {
     const offer = services.get(skill.service_id);
     requireValue(offer, "Source skill must name a service the manifest offers");

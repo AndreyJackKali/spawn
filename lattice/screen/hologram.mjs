@@ -30,9 +30,10 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
 
   function redraw() {
     const { view, end, live, skew, picture: given } = feed.now;
-    if ((given?.sha256 ?? null) !== pictured) {
-      pictured = given?.sha256 ?? null; picture = null;
-      if (given) { const next = image(); next.onload = () => { if (pictured === given.sha256) { picture = next; drawn = "again"; } }; next.src = given.url; }
+    const shown = live && !end ? given : null;
+    if ((shown?.sha256 ?? null) !== pictured) {
+      pictured = shown?.sha256 ?? null; picture = null;
+      if (shown) { const next = image(); next.onload = () => { if (pictured === shown.sha256) { picture = next; drawn = "again"; } }; next.src = shown.url; }
     }
     const model = end ? blank(room, ENDS[end] ?? ENDS.gone) : describe(live || !view ? view : { ...view, seen: "unknown", commands: [], files: [], file_kinds: [], picture: null }, { room, now: now(), skew });
     const next = JSON.stringify([model, far, pictured, picture !== null]);
@@ -53,7 +54,7 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
   redraw();
   return {
     object,
-    /** Every frame, with the camera and seconds. It listens and draws only while somebody is near enough. */
+    /** Every frame, with the camera and seconds. It listens only while somebody is near enough. */
     update(camera, seconds) {
       if (gone) return;
       object.getWorldPosition(place);
@@ -64,9 +65,11 @@ export function createRoomScreen({ T, address, room, theme, width = 2.4, listenW
       const next = far ? away > readWithin : away > readWithin * 1.2;
       if (next !== far) { far = next; due = 0; }
       if (near && seconds >= due) { due = seconds + 0.5; redraw(); }
+      // After stop(), redraw drops the picture and its hash, so this runs only once.
+      else if (!near && pictured !== null) redraw();
     },
     /** After `Still watching?`. */
-    again() { feed.start(); },
+    again() { ended = null; due = 0; feed.start(); },
     get state() { return { live: feed.now.live, end: feed.now.end, far }; },
     /** The room is left. A room that is kept for later must call `pause` instead. */
     pause() { leave(); },

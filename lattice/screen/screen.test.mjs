@@ -21,6 +21,38 @@ test("it says who works on what, for how long and how it ended", () => {
   assert.deepEqual([code.status, code.good], ["Ended with code 2", false]);
   assert.equal(describe(view({ commands: [command(), command()] }), { now }).status, "2 commands running");
   assert.deepEqual([span(0, 59_000), span(0, 3_600_000), size(0), size(1536), size(5 * 1024 ** 2)], ["59 s", "1 h 00 min", "0 B", "1.5 KB", "5.0 MB"]);
+  assert.deepEqual([size(1023.5 * 1024), size(1023.5 * 1024 ** 2), size(Infinity), size(NaN), size(-10)], ["1.0 MB", "1.0 GB", "0 B", "0 B", "0 B"]);
+});
+
+test("stale pictures are hidden when a feed drops live status, and mismatched picture hashes are ignored", async () => {
+  const { feed, all } = feedOf();
+  feed.start(); await tick(5);
+  all[0].say("view", { view: view({ picture: { sha256: "expected-sha" } }) });
+  all[0].say("picture", { sha256: "wrong-sha", media_type: "image/png", untrusted_picture: "AAAA" });
+  assert.equal(feed.now.picture, null);
+  all[0].say("picture", { sha256: "expected-sha", media_type: "image/png", untrusted_picture: 12345 });
+  assert.equal(feed.now.picture, null);
+  all[0].say("picture", { sha256: "expected-sha", media_type: "image/png", untrusted_picture: "AAAA" });
+  assert.equal(feed.now.picture?.sha256, "expected-sha");
+  feed.close();
+
+  const nowState = { view: view({ picture: { sha256: "p1" } }), picture: { sha256: "p1", url: "data:image/png;base64,AAAA" }, end: null, live: true, skew: 0 };
+  const fakeFeed = { now: nowState, start() {}, stop() {}, close() {} };
+  let drawImages = 0;
+  const ctx = sheet({ drawImage: () => { drawImages++; } }), canvas = { getContext: () => ctx };
+  const T = threeStub(), camera = (z) => ({ getWorldPosition: (into) => { into.set(0, 0, z); return into; } });
+  const loadedImages = [];
+  const screen = createRoomScreen({
+    T, address: () => "", room: "LATCH-03", canvas, feed: () => fakeFeed, now: () => now,
+    image: () => { const img = { width: 320, height: 180, onload: null, set src(v) { this._src = v; loadedImages.push(this); } }; return img; },
+  });
+  loadedImages[0].onload();
+  screen.update(camera(2), 1);
+  assert.equal(drawImages, 1);
+  nowState.live = false;
+  screen.update(camera(2), 2);
+  assert.equal(drawImages, 1, "stale picture must not be painted while disconnected");
+  screen.dispose();
 });
 
 test("every state of a computer has its own words, and an unknown one never passes for awake", () => {
@@ -33,9 +65,9 @@ test("every state of a computer has its own words, and an unknown one never pass
 });
 
 /** Writes down what is drawn, and measures every letter as ten wide. */
-function sheet() {
+function sheet(methods = {}) {
   const drawn = [];
-  const ctx = new Proxy({ drawn }, { get: (target, name) => target[name] ?? (name === "measureText" ? (text) => ({ width: [...text].length * 10 }) : name === "createLinearGradient" ? () => ({ addColorStop() {} }) : name === "fillText" ? (text) => drawn.push(text) : () => {}), set: () => true });
+  const ctx = new Proxy({ drawn, ...methods }, { get: (target, name) => target[name] ?? (name === "measureText" ? (text) => ({ width: [...text].length * 10 }) : name === "createLinearGradient" ? () => ({ addColorStop() {} }) : name === "fillText" ? (text) => drawn.push(text) : () => {}), set: () => true });
   return ctx;
 }
 test("the stand-in's label is in the picture itself, near and far, and only then", () => {
@@ -110,7 +142,7 @@ test("a screen in a room listens when somebody comes near, draws only what chang
   const now = { view: null, picture: null, end: null, live: false, skew: 0 }, asked = [], feed = { now, start: () => asked.push("start"), stop: () => asked.push("stop"), close: () => asked.push("close") };
   const T = threeStub(), camera = (z) => ({ getWorldPosition: (into) => { into.set(0, 0, z); return into; } });
   let paints = 0;
-  const ctx = sheet(), canvas = { getContext: () => new Proxy(ctx, { get: (target, name) => { if (name === "clearRect") paints++; return target[name]; } }) };
+  const ctx = sheet({ clearRect: () => { paints++; } }), canvas = { getContext: () => ctx };
   const screen = createRoomScreen({ T, address: () => "", room: "LATCH-03", canvas, feed: () => feed, now: () => Date.parse(at) });
   assert.equal(paints, 1);
   screen.update(camera(40), 1); assert.deepEqual([asked.at(-1), paints], ["stop", 1]);
@@ -122,6 +154,28 @@ test("a screen in a room listens when somebody comes near, draws only what chang
   now.live = false; ctx.drawn.length = 0; screen.update(camera(2), 7); assert.ok(!ctx.drawn.includes("ok 1"), "old output passed for live");
   screen.dispose(); assert.equal(asked.at(-1), "close"); assert.ok(screen.object.removed); assert.ok(screen.object.children.every((one) => one.geometry.gone && one.material.gone));
   const before = asked.length; screen.update(camera(2), 9); assert.equal(asked.length, before);
+});
+
+test("moving out of listening range clears the last screenshot from the canvas", () => {
+  const picture = { sha256: "p1", url: "data:image/png;base64,AAAA" };
+  const state = { view: view({ picture }), picture, end: null, live: true, skew: 0 };
+  const feed = { now: state, start() {}, stop() { state.live = false; }, close() {} };
+  const calls = [], ctx = sheet({ clearRect: () => calls.push("clearRect"), drawImage: () => calls.push("drawImage") });
+  const image = { width: 320, height: 180 }, camera = (z) => ({ getWorldPosition: (into) => { into.set(0, 0, z); return into; } });
+  const screen = createRoomScreen({
+    T: threeStub(), address: () => "", room: "LATCH-03", canvas: { getContext: () => ctx },
+    feed: () => feed, now: () => now, image: () => image,
+  });
+  image.onload();
+  screen.update(camera(2), 1);
+  assert.equal(calls.at(-1), "drawImage");
+  calls.length = 0;
+  screen.update(camera(17), 1.1);
+  assert.equal(screen.state.live, false);
+  assert.deepEqual(calls, ["clearRect"]);
+  screen.update(camera(17), 2);
+  assert.deepEqual(calls, ["clearRect"], "staying out of range needs no further repaint");
+  screen.dispose();
 });
 
 test("a screen that ended comes back: a full room by itself, a long look after a step, and any after a walk away", () => {

@@ -297,14 +297,24 @@ export function gameEntry(build) {
   };
 }
 
+function isIsoDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m - 1, d);
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === d;
+}
+
 /** Problems with the list of approvals itself. Whether a digest still matches is checked against each build. */
 export function approvedListErrors(list) {
   if (!isObject(list) || list.schema_version !== APPROVED_SCHEMA || !Array.isArray(list.builds)) return [`must be a ${APPROVED_SCHEMA} document`];
   const errors = [];
+  onlyFields(list, ["schema_version", "builds"], "approved-builds", errors);
   list.builds.forEach((entry, i) => {
     const ok = isObject(entry) && Object.keys(entry).sort().join() === "approved_by,approved_on,digest,id,rev" &&
-      ID.test(entry.id) && isInt(entry.rev, 1, 1_000_000) && SHA256.test(entry.digest) &&
-      /^[A-Za-z0-9-]{1,39}$/.test(entry.approved_by) && /^\d{4}-\d\d-\d\d$/.test(entry.approved_on);
+      typeof entry.id === "string" && ID.test(entry.id) && isInt(entry.rev, 1, 1_000_000) &&
+      typeof entry.digest === "string" && SHA256.test(entry.digest) &&
+      typeof entry.approved_by === "string" && /^[A-Za-z0-9-]{1,39}$/.test(entry.approved_by) && isIsoDate(entry.approved_on);
     if (!ok) errors.push(`builds[${i}] must hold id, rev, digest, approved_by and approved_on`);
   });
   if (new Set(list.builds.map((b) => b?.id)).size !== list.builds.length) errors.push("a build is approved twice");

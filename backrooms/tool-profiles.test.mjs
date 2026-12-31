@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkToolProfiles, load } from "./tool-profiles.mjs";
 
 const loaded = load();
@@ -38,7 +43,70 @@ test("each kind of drift or gap is named", () => {
     [(family) => { family.enabled = true; }, /another shape/],
     [(_family, copy) => { copy.families.push(structuredClone(first)); }, /repeats a family/],
     [(_family, copy) => { copy.results.capabilities["image.edit"] = "nothing"; }, /nothing says what image.edit gives back/],
+    [(_family, copy) => { copy.results.capabilities["image.edit"] = "toString"; }, /nothing says what image.edit gives back/],
+    [(family) => { family.district = "stage"; family.name = "stage.v1.json"; }, /names another family/],
+    [(family) => { family.packet = "toString"; }, /names another family/],
+    [(family) => { family.stages = null; }, /has another shape/],
+    [(family) => { family.stages = []; }, /has another shape/],
+    [(family) => { family.definitions = null; }, /has another shape/],
+    [(family) => { family.definitions = []; }, /has another shape/],
     [(_family, copy) => { copy.map.blueprints.find((item) => item.id === "SALON-06").stages[0].provided_by = "tool"; }, /SALON-06\/step-01 is missing/],
   ];
   for (const [change, expected] of rows) assert.ok(problems(change).some((problem) => expected.test(problem)), String(expected));
+});
+
+test("district spelling must match the map even when the filename matches the district", () => {
+  for (const district of ["Visual", "visual ", "", "visual-draft"]) {
+    const data = load();
+    const family = data.families.find((entry) => entry.district === "visual");
+    family.district = district;
+    family.name = `${district}.v1.json`;
+    assert.match(checkToolProfiles(data).problems.join("\n"), /names another family/);
+  }
+});
+
+test("malformed result kinds and rules are reported without skipping later stages", () => {
+  for (const field of ["rules", "result"]) {
+    for (const value of [null, [], "mask", undefined]) {
+      const found = problems((family, data) => {
+        const result = data.results.capabilities["image.edit"];
+        if (field === "rules") data.results.results[result].rules = value;
+        else data.results.results[result] = value;
+        family.stages["GRAIN-02/step-03"].reviewer_checks = [];
+      }).join("\n");
+      assert.match(found, /GRAIN-02\/step-02.*image\.edit gives back/);
+      assert.match(found, /GRAIN-02\/step-03 gives the reviewer nothing to check/);
+    }
+  }
+});
+
+test("CLI rejects a manifest name in the body and checks the actual filename", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "spawn-tool-profiles-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const path of ["backrooms/tool-profiles.mjs", "backrooms/catalogue/tool-profiles", "backrooms/catalogue/stage-capability-map.v1.json", "examples/bull-commission/cli-entry.mjs"]) {
+    cpSync(new URL("../" + path, import.meta.url), join(dir, path), { recursive: true });
+  }
+  symlinkSync(fileURLToPath(new URL("./check.mjs", import.meta.url)), join(dir, "backrooms/check.mjs"));
+  const run = () => spawnSync(process.execPath, ["backrooms/tool-profiles.mjs"], { cwd: dir, encoding: "utf8" });
+  const visual = join(dir, "backrooms/catalogue/tool-profiles/visual.v1.json");
+  const raw = JSON.parse(readFileSync(visual, "utf8"));
+  writeFileSync(visual, JSON.stringify({ ...raw, name: "visual.v1.json" }));
+  const original = run();
+  assert.equal(original.status, 1, original.stderr);
+  assert.match(original.stderr, /visual\.v1\.json: .*unexpected.*name/);
+  renameSync(visual, join(dir, "backrooms/catalogue/tool-profiles/visual-draft.v1.json"));
+  const result = run();
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /visual-draft\.v1\.json: names another family/);
+  assert.match(result.stderr, /visual-draft\.v1\.json: .*unexpected.*name/);
+});
+
+test("CLI runs when invoked through a symlink", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "spawn-tool-profiles-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const link = join(dir, "tool-profiles-link.mjs");
+  symlinkSync(fileURLToPath(new URL("./tool-profiles.mjs", import.meta.url)), link);
+  const result = spawnSync(process.execPath, [link], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /95 of 95 tool stages described/);
 });

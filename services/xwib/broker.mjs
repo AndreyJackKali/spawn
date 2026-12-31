@@ -1,4 +1,4 @@
-import { discovery, exact, isToken, registry } from "./registry.mjs";
+import { discovery, exact, isRecord, isToken, registry } from "./registry.mjs";
 
 const encoder = new TextEncoder();
 function base64url(bytes) {
@@ -79,18 +79,19 @@ function cookie(request, name) {
 function query(url, keys) {
   const { searchParams: q } = url;
   if (q.size !== keys.length || !keys.every((k) => q.has(k)))
-    throw TypeError("query");
+    return null;
   return Object.fromEntries(q);
 }
 
 async function readJson(request) {
+  const length = request.headers.get("content-length");
   if (
     request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !==
       "application/json" ||
     !request.body ||
-    Number(request.headers.get("content-length")) > 2048
+    (length !== null && (!/^\d+$/.test(length) || Number(length) > 2048))
   )
-    throw TypeError("body");
+    return null;
   const reader = request.body.getReader();
   let size = 0;
   const bytes = new Uint8Array(2048);
@@ -99,21 +100,25 @@ async function readJson(request) {
     if (done) break;
     if (size + value.length > bytes.length) {
       void reader.cancel().catch(() => {});
-      throw TypeError("body");
+      return null;
     }
     bytes.set(value, size);
     size += value.length;
   }
-  const raw = new TextDecoder("utf-8", { fatal: true }).decode(
-    bytes.subarray(0, size),
-  );
-  const obj = JSON.parse(raw);
+  let raw, obj;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size));
+    obj = JSON.parse(raw);
+  } catch {
+    return null;
+  }
   // Flat messages only. Reject duplicate names, including escaped aliases.
   if (
+    !isRecord(obj) ||
     Object.keys(obj).length !==
-    (raw.match(/"(?:[^"\\]|\\.)*"\s*:/g) || []).length
+      (raw.match(/"(?:[^"\\]|\\.)*"\s*:/g) || []).length
   )
-    throw TypeError("body");
+    return null;
   return obj;
 }
 
@@ -156,6 +161,7 @@ export function createBroker(env, transact, { local = false } = {}) {
         url,
         start ? ["world"] : ["world", "visit", "state", "code"],
       );
+      if (!q) return refuse(path, "invalid_request", 400);
       const route = routes.get(q.world);
       if (!route?.admit) return refuse(path, "admission_closed", 403);
       // A launch is scoped to its random state, including concurrent visits
@@ -213,7 +219,8 @@ export function createBroker(env, transact, { local = false } = {}) {
     if (request.method !== "POST") return fail("method", 405);
     if (url.search) return fail("invalid_request");
     const body = await readJson(request);
-    if (!isToken(body?.visit)) return fail("invalid_visit");
+    if (!body) return fail("invalid_request");
+    if (!isToken(body.visit)) return fail("invalid_visit");
     const visit = body.visit;
     const op = path.slice("/xwib/v1/".length);
     let cmd, route;
@@ -286,10 +293,8 @@ export function createBroker(env, transact, { local = false } = {}) {
   return async (request) => {
     try {
       return await process(request);
-    } catch (err) {
+    } catch {
       const path = new URL(request.url).pathname;
-      if (err instanceof TypeError || err instanceof SyntaxError)
-        return refuse(path, "invalid_request", 400);
       return refuse(path, "portal_unavailable", 503);
     }
   };

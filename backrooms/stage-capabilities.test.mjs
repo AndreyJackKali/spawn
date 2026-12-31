@@ -74,9 +74,21 @@ test("each kind of drift is named with its place", () => {
   const human = sources.atlas.rooms.flatMap((room) => room.stages.map((stage) => ({ room, stage }))).find((item) => item.stage.contributor === "human");
   assert.deepEqual(drift((s) => { own(s, human.room.id).stages.find(([id]) => id === human.stage.id)[1] = "evidence.search"; }), [`CONTRIBUTOR_MISMATCH ${human.room.id}/${human.stage.id}`]);
   assert.deepEqual(drift((s) => { s.requirements.capabilities["image.edit"].effects = ["magic"]; }), ["CAPABILITY_INVALID image.edit"]);
+  assert.deepEqual(drift((s) => { s.requirements.capabilities["image.edit"].effects = ["artifact", "artifact"]; }), ["CAPABILITY_INVALID image.edit"]);
+  assert.deepEqual(drift((s) => { s.requirements.capabilities["image.edit"].effects = null; }), ["CAPABILITY_INVALID image.edit"]);
+  assert.deepEqual(drift((s) => { s.atlas.rooms[0].stages.push(s.atlas.rooms[0].stages[0]); }), [`STAGE_DUPLICATED ${first.id}`]);
   assert.deepEqual(drift((s) => { s.requirements.packets[0].district = "stage"; }), ["PACKET_DUPLICATED packets"]);
+  assert.deepEqual(drift((s) => { s.requirements.packets[0].packet = "M20"; }), ["PACKET_DUPLICATED packets"]);
   assert.deepEqual(drift((s) => { s.requirements.packets[0].district = "nowhere"; }), ["PACKET_DISTRICT_UNKNOWN nowhere"]);
   assert.deepEqual(drift((s) => { s.requirements.version = "v2"; }), ["REQUIREMENTS_VERSION_UNKNOWN v2"]);
+});
+
+test("invalid capability entries are reported by name", () => {
+  const changed = copy();
+  for (const item of [null, [], "tool"]) {
+    changed.requirements.capabilities["image.edit"] = item;
+    assert.ok(findDrift(changed).some(({ code, where }) => code === "CAPABILITY_INVALID" && where === "image.edit"));
+  }
 });
 
 test("a map is never built from drifted sources", () => {
