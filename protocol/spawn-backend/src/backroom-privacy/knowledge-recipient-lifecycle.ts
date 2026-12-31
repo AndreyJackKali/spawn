@@ -20,6 +20,9 @@ export type RecipientState = Readonly<{
   accepted: Accepted | null;
   /** Candidates built from a genesis that a pre-acceptance correction amended. Absent until then. */
   retiredCandidates?: readonly string[];
+  /** Genesis pins removed without an admissible replacement before acceptance.
+   * Keep only this lineage eligible to revive an empty genesis. */
+  vacatedGenesisSources?: readonly SourcePin[];
   /** Pre-acceptance candidates a newer review overwrote as pending. They stay
    * reviewable until a correction fences the genesis they were built from,
    * which then retires them alongside the pending candidate. Absent until then. */
@@ -275,22 +278,32 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
     if (r.verdict !== "supports") return refusal(state,"invalid");
     if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
     const accepted = { ...r, revision: c.revision, acceptanceReceipt: c.acceptanceReceipt, authorityReceipt: c.authorityReceipt };
-    const { supersededCandidates: _settled, ...rest } = state;
+    const { supersededCandidates: _settled, vacatedGenesisSources: _vacated, ...rest } = state;
     return { next: { ...rest, accepted, pending: null }, reply: { state: "accepted", revision: c.revision } };
   }
   if (!intersects(state.known,[c.target])) return refusal(state,"unrelated");
-  // A supersede that would amend the genesis to an already-blocked pin bricks
-  // the recipient: the pre-acceptance guard then demands exactly that pin,
-  // and the blocked check refuses it, so no review can ever pass. Refuse the
-  // correction instead, leaving the current genesis reviewable and a later
-  // supersede to an unblocked pin possible. Corrections that do not amend
-  // the genesis (including post-acceptance) still record and block the target.
-  if (!state.accepted && c.correction === "superseded" && c.replacement &&
-    intersects(state.initialSources,[c.target]) &&
-    intersects(state.blocked,[c.replacement])) return refusal(state,"quarantined");
+  // A valid correction always blocks its target. Do not install a replacement
+  // already blocked by an earlier notice. Removing an active genesis pin
+  // without an admissible replacement leaves a vacancy, not authority to
+  // revive an arbitrary historical pin.
+  const replacement = c.correction === "superseded" && c.replacement &&
+    !intersects(state.blocked,[c.replacement]) ? c.replacement : null;
+  const activeGenesisTarget = !state.accepted && intersects(state.initialSources,[c.target]);
+  const vacancies = state.vacatedGenesisSources ?? [];
+  // A legacy singleton with exactly one prior retraction is unambiguous.
+  // Other legacy histories need an authenticated journal reconstruction;
+  // "known" alone cannot distinguish a vacated genesis from an old branch.
+  const legacyVacancy = state.vacatedGenesisSources === undefined && state.epoch === 1 &&
+    state.known.length === 1 && samePins(state.known,[c.target]) &&
+    state.blocked.length === 1 && samePins(state.blocked,[c.target]) &&
+    retired(state).includes(state.initialCandidate);
+  const restoreVacancy = !state.accepted && state.initialSources.length === 0 &&
+    replacement !== null && intersects(state.blocked,[c.target]) &&
+    (intersects(vacancies,[c.target]) || legacyVacancy);
   const blocked = union(state.blocked,[c.target]);
   const active = state.accepted?.sources ?? state.initialSources;
-  const newlyAffected = !intersects(state.blocked,[c.target]) && (intersects(active,[c.target]) || !!state.pending && intersects(state.pending.sources,[c.target]));
+  const newlyAffected = activeGenesisTarget || restoreVacancy || (!intersects(state.blocked,[c.target]) &&
+    (intersects(active,[c.target]) || !!state.pending && intersects(state.pending.sources,[c.target])));
   if (newlyAffected && state.epoch === Number.MAX_SAFE_INTEGER) throw Error("RECIPIENT_EPOCH_EXHAUSTED");
   // A pre-acceptance correction amends the genesis the guard above enforces: a superseded
   // genesis source is replaced by its authorized replacement, a retracted one is dropped.
@@ -306,11 +319,16 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
   const known = c.correction === "superseded" && c.replacement
     ? union(state.known, [c.replacement])
     : state.known;
-  if (!state.accepted && intersects(state.initialSources,[c.target])) {
-    if (c.correction === "superseded" && c.replacement) {
-      initialSources = union(state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target)), [c.replacement]);
+  let vacatedGenesisSources = state.vacatedGenesisSources;
+  if (activeGenesisTarget || restoreVacancy) {
+    initialSources = state.initialSources.filter(pin => pinKey(pin) !== pinKey(c.target));
+    if (replacement !== null) {
+      initialSources = union(initialSources,[replacement]);
+      if (vacatedGenesisSources !== undefined || restoreVacancy) {
+        vacatedGenesisSources = vacancies.filter(pin => pinKey(pin) !== pinKey(c.target));
+      }
     } else {
-      initialSources = state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target));
+      vacatedGenesisSources = union(vacancies,[c.target]);
     }
   }
   // Before acceptance, a correction that affects the genesis or the pending review makes
@@ -320,7 +338,8 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
         ...(state.pending ? [state.pending.candidate] : [])])].sort()
     : state.retiredCandidates;
   let next: RecipientState = { ...state, blocked, initialSources, known, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending,
-    ...(retiredCandidates ? { retiredCandidates } : {}) };
+    ...(retiredCandidates ? { retiredCandidates } : {}),
+    ...(vacatedGenesisSources !== undefined ? { vacatedGenesisSources } : {}) };
   if (!state.accepted && newlyAffected) {
     const { supersededCandidates: _merged, ...rest } = next;
     next = rest;
