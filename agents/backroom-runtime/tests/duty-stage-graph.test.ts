@@ -38,7 +38,13 @@ function fixture(mutate: (manifest: BackroomManifest) => void) {
   const manifest = structuredClone(getBackroomManifest('AL1C3-00'));
   manifest.native_stages = structuredClone(resolveEffectiveStages(manifest));
   manifest.services[0].verification_predicate.required_stage_ids = manifest.native_stages.map((stage) => stage.id);
+  // This is a synthetic staged blueprint fixture, not the published
+  // source-other AL1C3 manifest. Preserve the graph-test boundary when
+  // the source/stages/definition coherence check runs at admission.
+  manifest.source_kind = 'blueprint';
   mutate(manifest);
+  manifest.definition_sha256 = createHash('sha256')
+    .update(canonicalJson(manifest.native_stages)).digest('hex');
   redigest(manifest);
   const request: DutyExecutionRequest = {
     trigger: 'authorized_request', room_id: 'AL1C3-00',
