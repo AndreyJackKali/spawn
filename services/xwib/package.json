@@ -24,5 +24,10 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.4"
+    }
   }
 }
