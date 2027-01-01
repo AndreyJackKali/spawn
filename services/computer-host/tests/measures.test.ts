@@ -390,3 +390,20 @@ test("the median and the slowest are those of what ended well, and only the newe
     assert.deepEqual((await measures.view(host)).times[0], { what: "wake", done: 1100, not_done: 1, median_ms: 7, slowest_ms: 7 });
   });
 });
+
+test("Measures.note ignores non-finite timings, invalid things counts, and non-contract event names", async () => {
+  const measures = new Measures(() => 10);
+  const host = { server: "srv_one", journal: { computers: () => [] }, ports: { gateway: { state: async () => null } } } as never;
+  measures.note("operation_ended", { what: "wake", state: "done", ms: undefined });
+  measures.note("operation_ended", { what: "wake", state: "done", ms: Number.NaN });
+  measures.note("operation_ended", { what: "wake", state: "done", ms: Number.POSITIVE_INFINITY });
+  measures.note("swept", { things: -1 });
+  measures.note("swept", { things: Number.NaN });
+  measures.note("swept", { things: 1.5 });
+  measures.note("swept", { things: 0 });
+  measures.note("bad-event-name", {});
+  measures.note("swept", { things: 2 });
+  const view = await measures.view(host);
+  assert.deepEqual(view.times, [{ what: "wake", done: 3, not_done: 0, median_ms: null, slowest_ms: null }]);
+  assert.deepEqual(view.events, [{ name: "swept", count: 2, last_at: "1970-01-01T00:00:00.010Z" }]);
+});

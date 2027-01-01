@@ -5,6 +5,7 @@ import type { ComputerHost } from "./host.ts";
 const KEPT = 1000;
 /** Said in the log, and nothing to count: it is timed instead, or it is how things should be. */
 const USUAL = new Set(["operation_ended", "command_ended", "template_built", "templates_removed", "overtaken"]);
+const EVENT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,59}$/;
 
 /** Counts what the host says in its log, and how long its work takes.
  *
@@ -23,12 +24,21 @@ export class Measures {
       const what = about["what"] as ComputerWork, one = this.work.get(what) ?? { done: 0, not_done: 0, last: [] };
       this.work.set(what, one);
       if (about["state"] !== "done") one.not_done++;
-      else { one.done++; one.last.push(Math.max(0, Math.round(Number(about["ms"])))); if (one.last.length > KEPT) one.last.shift(); }
+      else {
+        one.done++;
+        const ms = Number(about["ms"]);
+        if (Number.isFinite(ms)) {
+          one.last.push(Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.round(ms))));
+          if (one.last.length > KEPT) one.last.shift();
+        }
+      }
     }
-    if (USUAL.has(event) || (!this.events.has(event) && this.events.size >= 100)) return;
+    if (USUAL.has(event) || !EVENT_NAME.test(event) || (!this.events.has(event) && this.events.size >= 100)) return;
     // A sweep says how many things it took away.
-    const more = typeof about["things"] === "number" ? about["things"] : 1;
-    this.events.set(event, { count: (this.events.get(event)?.count ?? 0) + more, last_ms: this.now() });
+    const raw = about["things"];
+    const more = raw === undefined ? 1 : typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+    if (more === 0) return;
+    this.events.set(event, { count: Math.min(Number.MAX_SAFE_INTEGER, (this.events.get(event)?.count ?? 0) + more), last_ms: this.now() });
   }
 
   async view(host: ComputerHost): Promise<HostMeasures> {
