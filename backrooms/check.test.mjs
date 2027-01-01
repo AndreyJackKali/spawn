@@ -979,6 +979,16 @@ test("art.pixel_grid does not replace the art minimum and unknown capabilities a
   assert.ok(unknown.some((error) => error.includes('unknown capability "art.hologram"')));
 });
 
+test("non-string capabilities produce validation errors without coercion", () => {
+  for (const field of ["required_work_capabilities", "optional_work_capabilities"]) {
+    const template = artTemplate(["art.image_generate"]);
+    template[field].push({ toString: null });
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].startsWith(`test.${field}:`));
+  }
+});
+
 test("an oversized capability list is refused by length, not one error per entry", () => {
   // Only CAPABILITIES.length distinct known capabilities exist, so a longer
   // list is necessarily duplicates or unknowns. It must cost one error, not

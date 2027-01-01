@@ -506,8 +506,13 @@ export function checkTemplate(template, where, status) {
     // otherwise produced 100,000 errors (29 MB joined) from one template.
     capabilityShapeOk[field] = check(errors, `${where}.${field}`, Array.isArray(list) && list.length <= CAPABILITIES.length && new Set(list).size === list.length, "must be a list without duplicates");
     if (!capabilityShapeOk[field]) continue;
-    for (const capability of list)
+    for (const capability of list) {
+      if (!check(errors, `${where}.${field}`, typeof capability === "string", "capabilities must be strings")) {
+        capabilityShapeOk[field] = false;
+        continue;
+      }
       check(errors, `${where}.${field}`, CAPABILITIES.includes(capability), `unknown capability "${capability}"; use one of ${CAPABILITIES.join(", ")}`);
+    }
   }
   // Cross-list checks scan the original arrays, so they must honor the same
   // shape/size gate: a rejected list never reaches the minimum or overlap
