@@ -293,7 +293,9 @@ function checkPlacementEnvelope(placement, sizeM, at, errors) {
   }
   const [x, y, z, yaw] = placement;
   const [w, h, d] = sizeM;
-  if (y < 0 || y + h > ENVELOPE.max_y) {
+  // Match placementErrors in lattice-build.mjs at the room boundaries.
+  const slack = 1e-9;
+  if (y < 0 || y + h > ENVELOPE.max_y + slack) {
     errors.push(`${at}.placement Y range [${y.toFixed(2)}, ${(y + h).toFixed(2)}] exceeds C12 ceiling ${ENVELOPE.max_y}m`);
   }
   // Reduce full turns before multiplying so even finite yaw values cannot overflow.
@@ -307,7 +309,7 @@ function checkPlacementEnvelope(placement, sizeM, at, errors) {
   ].map(([cx, cz]) => [x + cx * cos + cz * sin, z - cx * sin + cz * cos]);
 
   for (const [cx, cz] of corners) {
-    if (Math.abs(cx) > ENVELOPE.half_x || Math.abs(cz) > ENVELOPE.half_z) {
+    if (Math.abs(cx) > ENVELOPE.half_x + slack || Math.abs(cz) > ENVELOPE.half_z + slack) {
       errors.push(`${at}.placement rotated footprint exceeds C12 envelope (±${ENVELOPE.half_x}, ±${ENVELOPE.half_z})`);
       break;
     }
@@ -317,7 +319,6 @@ function checkPlacementEnvelope(placement, sizeM, at, errors) {
   // blocks the entrance.
   const rhx = Math.max(...corners.map(([cx]) => Math.abs(cx - x)));
   const rhz = Math.max(...corners.map(([, cz]) => Math.abs(cz - z)));
-  const slack = 1e-9;
   const blocksEntrance =
     y < ENVELOPE.entrance_bottom_below &&
     y + h > ENVELOPE.entrance_top_above &&

@@ -328,6 +328,21 @@ test("rejects bounding box mismatch and C12 envelope / entrance lane violations"
   assert.ok(!(await validateProposalDir(beside.dir)).some((e) => /entrance lane/.test(e)));
 });
 
+test("C12 placement tolerates rounding at the walls and ceiling", async (t) => {
+  const size = [2, 0.5, 1.12];
+  const place = async (y, z) => {
+    const { dir } = await createTempProposal(t, {
+      glb: makeGlb({ size }), asset: { size_m: size, placement: [0, y, z, 0] },
+    });
+    return validateProposalDir(dir);
+  };
+  // The rear edge is exactly -6.54 m, but -5.98 - 1.12 / 2 rounds down.
+  assert.deepEqual(await place(0, -5.98), []);
+  assert.deepEqual(await place(5.2 + 5e-10, 0), []);
+  assert.ok((await place(0, -5.981)).some((e) => /exceeds C12 envelope/.test(e)));
+  assert.ok((await place(5.201, 0)).some((e) => /exceeds C12 ceiling/.test(e)));
+});
+
 test("checks rotated footprints even for very large finite yaw", async (t) => {
   const yaw = Number.MAX_VALUE;
   // At 128 degrees the bench extends ~0.85m along X and ~0.97m along Z.
