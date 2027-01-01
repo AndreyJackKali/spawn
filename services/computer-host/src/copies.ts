@@ -246,21 +246,33 @@ export async function* seal(source: AsyncIterable<Uint8Array>, key: string, id: 
 
 export async function* unseal(source: AsyncIterable<Uint8Array>, key: string, id: string): AsyncGenerator<Buffer> {
   const parts = source[Symbol.asyncIterator](), about = Buffer.from(id);
-  let head = Buffer.alloc(0);
-  while (head.byteLength < MARK.byteLength + SALT) {
-    const next = await parts.next();
-    if (next.done) throw new BrokenCopy("it is cut short");
-    head = Buffer.concat([head, next.value]);
-  }
-  if (!head.subarray(0, MARK.byteLength).equals(MARK)) throw new BrokenCopy("it isn't a saved copy");
-  const own = keyFor(key, head.subarray(MARK.byteLength, MARK.byteLength + SALT), id), first = head.subarray(MARK.byteLength + SALT);
-  const rest = async function* () { yield first; for (;;) { const next = await parts.next(); if (next.done) return; yield next.value; } };
-  let index = 0;
-  for await (const { part, last } of cut(rest(), PART + TAG)) {
-    if (part.byteLength < TAG) throw new BrokenCopy("it is cut short");
-    const decipher = createDecipheriv("aes-256-gcm", own, nonce(index++, last), { authTagLength: TAG }).setAAD(about).setAuthTag(part.subarray(part.byteLength - TAG));
-    let plain: Buffer;
-    try { plain = Buffer.concat([decipher.update(part.subarray(0, part.byteLength - TAG)), decipher.final()]); } catch { throw new BrokenCopy(last ? "its end isn't the end" : "a part of it was changed"); }
-    yield plain;
+  let exhausted = false;
+  try {
+    let head = Buffer.alloc(0);
+    while (head.byteLength < MARK.byteLength + SALT) {
+      const next = await parts.next();
+      if (next.done) { exhausted = true; throw new BrokenCopy("it is cut short"); }
+      head = Buffer.concat([head, next.value]);
+    }
+    if (!head.subarray(0, MARK.byteLength).equals(MARK)) throw new BrokenCopy("it isn't a saved copy");
+    const own = keyFor(key, head.subarray(MARK.byteLength, MARK.byteLength + SALT), id), first = head.subarray(MARK.byteLength + SALT);
+    const rest = async function* () {
+      yield first;
+      for (;;) {
+        const next = await parts.next();
+        if (next.done) { exhausted = true; return; }
+        yield next.value;
+      }
+    };
+    let index = 0;
+    for await (const { part, last } of cut(rest(), PART + TAG)) {
+      if (part.byteLength < TAG) throw new BrokenCopy("it is cut short");
+      const decipher = createDecipheriv("aes-256-gcm", own, nonce(index++, last), { authTagLength: TAG }).setAAD(about).setAuthTag(part.subarray(part.byteLength - TAG));
+      let plain: Buffer;
+      try { plain = Buffer.concat([decipher.update(part.subarray(0, part.byteLength - TAG)), decipher.final()]); } catch { throw new BrokenCopy(last ? "its end isn't the end" : "a part of it was changed"); }
+      yield plain;
+    }
+  } finally {
+    if (!exhausted) await parts.return?.();
   }
 }

@@ -400,3 +400,35 @@ test("files outlive their server: saved on one, stored, and put back on another"
   two.host.accept("ensure", two.ensure(id, 2, back), { ...at, put_address: null }); await rest(two);
   assert.deepEqual([two.host.report(id)!.seen, two.host.report(id)!.filled, await text(two, 2)], ["awake", true, "the room's work"]);
 });
+
+test("unseal closes its source iterator on bad magic, tampered chunks, and early exit", async () => {
+  const tracked = (chunks: Buffer[]) => {
+    let closed = false;
+    const iterable = (async function* () {
+      try {
+        for (const chunk of chunks) yield chunk;
+      } finally {
+        closed = true;
+      }
+    })();
+    return { iterable, isClosed: () => closed };
+  };
+
+  // 1. Invalid magic header
+  const badMagic = tracked([Buffer.alloc(64, 0x41), Buffer.alloc(64, 0x42)]);
+  await assert.rejects(all(unseal(badMagic.iterable, KEY, ID)), broken);
+  assert.equal(badMagic.isClosed(), true, "source should be closed on bad magic");
+
+  // 2. Tampered chunk after valid header
+  const valid = await all(seal(pieces(Buffer.alloc(2 * MIB + 128, 0x55), 256 * 1024), KEY, ID));
+  const tampered = Buffer.from(valid);
+  tampered[60]! ^= 0xff;
+  const badTag = tracked([tampered.subarray(0, 64), tampered.subarray(64, 1024 * 1024 + 64), tampered.subarray(1024 * 1024 + 64)]);
+  await assert.rejects(all(unseal(badTag.iterable, KEY, ID)), broken);
+  assert.equal(badTag.isClosed(), true, "source should be closed on tampered chunk");
+
+  // 3. Consumer breaks out early after first decrypted chunk
+  const early = tracked([valid.subarray(0, 40), valid.subarray(40, 40 + MIB + 16), valid.subarray(40 + MIB + 16)]);
+  for await (const _ of unseal(early.iterable, KEY, ID)) break;
+  assert.equal(early.isClosed(), true, "source should be closed on early break");
+});
