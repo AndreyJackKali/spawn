@@ -231,6 +231,7 @@ export async function buildDirErrors(dir) {
 
 /** Checks all builds and approvals. `waiting` lists builds whose exact version nobody has approved. */
 export async function checkBuilds(ids = [], paths = PATHS) {
+  for (const id of ids) assertBuildId(id);
   const found = (await readdir(paths.builds, { withFileTypes: true }).catch(() => [])).filter((e) => e.name !== "README.md");
   const names = ids.length ? ids : found.map((e) => e.name).sort();
   if (found.some((e) => !e.isDirectory())) return { errors: ["lattice/builds holds something that isn't a build folder"], names, waiting: [] };
@@ -358,6 +359,7 @@ async function main(argv) {
   } else if (command === "prepare" && rest[0]) {
     await prepareBuild(rest[0]);
   } else if (command === "plan" && rest[0]) {
+    assertBuildId(rest[0]);
     const errors = await buildDirErrors(join(PATHS.builds, rest[0]));
     if (errors.length) throw new Error(errors.join("\n"));
     process.stdout.write(floorPlan(await readJson(join(PATHS.builds, rest[0], "build.json"), MAX_BUILD_BYTES)));

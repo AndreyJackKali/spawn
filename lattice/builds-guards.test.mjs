@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, symlink, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approveBuild, floorPlan, glbErrors, prepareBuild } from "./builds.mjs";
+import { approveBuild, checkBuilds, floorPlan, glbErrors, prepareBuild } from "./builds.mjs";
 
 function makeGlbFromJsonAndTris(jsonObj, tris = 1, rawJsonOverride = null) {
   const positions = new Float32Array(Math.max(3, tris * 9));
@@ -188,4 +188,17 @@ test("floorPlan escapes XML characters in part shapes and colours", () => {
   assert.ok(!svg.includes("<script>"), "raw script tag should be escaped");
   assert.ok(!svg.includes('onload="evil()"'), "attribute breakout should be escaped");
   assert.ok(svg.includes("&lt;script&gt;") && svg.includes("&quot;"), "escaped entities must appear");
+});
+
+test("checkBuilds rejects path-traversal and invalid build IDs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "builds-check-id-"));
+  try {
+    const buildsDir = join(root, "builds");
+    await mkdir(buildsDir, { recursive: true });
+    const paths = { builds: buildsDir, approved: join(root, "approved.json"), codeowners: join(root, "CODEOWNERS") };
+    await assert.rejects(checkBuilds(["../outside"], paths), /build id must be lowercase/);
+    await assert.rejects(checkBuilds(["Bad_ID"], paths), /build id must be lowercase/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
