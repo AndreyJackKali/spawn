@@ -5,7 +5,14 @@ export interface TarEntry { path: string; folder: boolean; program: boolean; byt
 const ROOM = 1000;
 const BLOCK = 512;
 
+const MAX_OCTAL_12 = 0o77777777777;
 const octal = (value: number, length: number) => value.toString(8).padStart(length - 1, "0") + "\0";
+function paxRecord(key: string, value: Buffer | string): Buffer {
+  const field = Buffer.concat([Buffer.from(` ${key}=`), typeof value === "string" ? Buffer.from(value) : value, Buffer.from("\n")]);
+  let length = field.byteLength + 1;
+  while (String(length).length + field.byteLength !== length) length = String(length).length + field.byteLength;
+  return Buffer.concat([Buffer.from(String(length)), field]);
+}
 function header(name: Buffer, about: { mode: number; bytes: number; seconds: number; type: "0" | "5" | "x" }): Buffer {
   const block = Buffer.alloc(BLOCK);
   name.copy(block, 0, 0, 100);
@@ -28,14 +35,22 @@ const filled = (bytes: number) => Buffer.alloc((BLOCK - (bytes % BLOCK)) % BLOCK
 
 /** What stands before the content of an entry. */
 export function before(entry: TarEntry, seconds: number): Buffer {
-  const name = Buffer.from(`./${entry.path}${entry.folder ? "/" : ""}`), about = { mode: entry.folder || entry.program ? 0o755 : 0o644, bytes: entry.folder ? 0 : entry.bytes, seconds, type: entry.folder ? ("5" as const) : ("0" as const) };
-  if (name.byteLength < 100) return header(name, about);
-  // A longer name goes in front, in a record that says how long it is itself.
-  const field = Buffer.concat([Buffer.from(" path="), name, Buffer.from("\n")]);
-  let length = field.byteLength + 1;
-  while (String(length).length + field.byteLength !== length) length = String(length).length + field.byteLength;
-  const record = Buffer.concat([Buffer.from(String(length)), field]);
+  if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > MAX_OCTAL_12) throw new RangeError("tar seconds out of range");
+  const bytes = entry.folder ? 0 : entry.bytes;
+  if (!Number.isSafeInteger(bytes) || bytes < 0) throw new RangeError("tar bytes out of range");
+  const name = Buffer.from(`./${entry.path}${entry.folder ? "/" : ""}`);
+  const largeSize = bytes > MAX_OCTAL_12;
+  const about = { mode: entry.folder || entry.program ? 0o755 : 0o644, bytes: largeSize ? 0 : bytes, seconds, type: entry.folder ? ("5" as const) : ("0" as const) };
+  const paxRecords: Buffer[] = [];
+  if (name.byteLength >= 100) paxRecords.push(paxRecord("path", name));
+  if (largeSize) paxRecords.push(paxRecord("size", String(bytes)));
+  if (paxRecords.length === 0) return header(name, about);
+  // Longer names or >= 8 GiB sizes go in front in a PAX extended header record.
+  const record = Buffer.concat(paxRecords);
   return Buffer.concat([header(Buffer.from("./name"), { mode: 0o644, bytes: record.byteLength, seconds, type: "x" }), record, filled(record.byteLength), header(name.subarray(0, 99), about)]);
 }
-export const after = (bytes: number): Buffer => filled(bytes);
+export const after = (bytes: number): Buffer => {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) throw new RangeError("tar bytes out of range");
+  return filled(bytes);
+};
 export const END = Buffer.alloc(2 * BLOCK);
