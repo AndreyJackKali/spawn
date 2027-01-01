@@ -35,17 +35,32 @@ export function controlServer(book: Book): Server {
   });
 }
 function act(book: Book, told: Told): Answers[Told["do"]] {
+  if (told === null || typeof told !== "object" || Array.isArray(told)) throw new TypeError("unknown message");
   switch (told.do) {
     case "open": book.open(opening(told.opening)); return {};
-    case "close": book.close(told.computer_id); return {};
-    case "sync": return book.sync(told.openings.map(opening), told.leave);
+    case "close":
+      if (typeof told.computer_id !== "string" || told.computer_id === "") throw new TypeError("not a computer id");
+      book.close(told.computer_id);
+      return {};
+    case "sync":
+      if (!Array.isArray(told.openings) || !Array.isArray(told.leave) || !told.leave.every((id) => typeof id === "string" && id !== "")) throw new TypeError("not a sync");
+      return book.sync(told.openings.map(opening), told.leave);
     case "lease": return { answers: book.lease(readLeases(told.leases)) };
     case "state": return book.state();
     default: throw new TypeError("unknown message");
   }
 }
 function opening(one: Opening): Opening {
-  if (typeof one.machine !== "string" || one.machine === "" || typeof one.computer_id !== "string" || !Number.isSafeInteger(one.generation) || !Number.isSafeInteger(one.lease_generation) || !Array.isArray(one.rules?.sites) || !Array.isArray(one.rules.keys) || one.rules.sites.length > COMPUTER_LIMITS.sitesPerRoom) throw new TypeError("not an opening");
+  if (
+    one === null || typeof one !== "object" || Array.isArray(one)
+    || typeof one.machine !== "string" || one.machine === ""
+    || typeof one.computer_id !== "string" || one.computer_id === ""
+    || !Number.isSafeInteger(one.generation) || one.generation < 1
+    || !Number.isSafeInteger(one.lease_generation) || one.lease_generation < 1
+    || one.rules === null || typeof one.rules !== "object" || Array.isArray(one.rules)
+    || !Array.isArray(one.rules.sites) || !one.rules.sites.every((site) => typeof site === "string") || one.rules.sites.length > COMPUTER_LIMITS.sitesPerRoom
+    || !Array.isArray(one.rules.keys) || !one.rules.keys.every((key) => typeof key === "string")
+  ) throw new TypeError("not an opening");
   return one;
 }
 /** The folder it is in decides who may use it: only the host's user and this one's. */
