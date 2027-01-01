@@ -31,6 +31,13 @@ const encoder = new TextEncoder();
 const FILE = "100644";
 const FOLDER = "40000";
 
+function validEntryName(name: string, fullPath: string): string {
+  if (!name || name === "." || name === ".." || name.toLowerCase() === ".git" || name.includes("/") || name.includes("\x00")) {
+    throw new Error(`Invalid commit path: ${JSON.stringify(fullPath)}`);
+  }
+  return name;
+}
+
 function put(entries: TreeEntry[], entry: TreeEntry): TreeEntry[] {
   return [...entries.filter((e) => e.name !== entry.name), entry];
 }
@@ -73,9 +80,11 @@ export async function openGame(env: GameRepoEnv, send: Send = fetch): Promise<Ga
       let nextRoot = root;
       let nextYard = yard;
       for (const [path, text] of files) {
+        const isYard = path.startsWith("yard/");
+        const name = validEntryName(isYard ? path.slice(5) : path, path);
         const sha = add("blob", encoder.encode(text));
-        if (path.startsWith("yard/")) nextYard = put(nextYard, { mode: FILE, name: path.slice(5), sha });
-        else nextRoot = put(nextRoot, { mode: FILE, name: path, sha });
+        if (isYard) nextYard = put(nextYard, { mode: FILE, name, sha });
+        else nextRoot = put(nextRoot, { mode: FILE, name, sha });
       }
       if (nextYard !== yard) nextRoot = put(nextRoot, { mode: FOLDER, name: "yard", sha: add("tree", buildTree(nextYard)) });
       const commit = buildCommit(add("tree", buildTree(nextRoot)), mainSha, message);
