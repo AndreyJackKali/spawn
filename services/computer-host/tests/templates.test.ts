@@ -183,3 +183,15 @@ test("the scripts that look into a copy work in a real shell", { skip: process.p
   assert.match(execFileSync("sh", ["-c", IDENTITY], { encoding: "utf8" }), /^(?:[0-9a-f]{64} \/\S+\n)*$/);
   execFileSync("sh", ["-n", "-c", TIDY]);
 });
+
+test("duplicate identity paths cannot overwrite a shared digest in template comparison", async () => {
+  const b = bench();
+  b.provider.identity = (copy) => ["shared /etc/machine-id", `${copy.computer_id} /etc/machine-id`];
+  await b.templates.look();
+  assert.deepEqual([b.logged, await b.ready()], [["template_failed base.v1 SAME_IDENTITY"], false]);
+
+  const b2 = bench();
+  b2.provider.identity = (copy) => [`${copy.computer_id} /etc/machine-id`, " /etc/ssh/ssh_host_ed25519_key"];
+  await b2.templates.look();
+  assert.deepEqual([b2.logged, await b2.ready()], [["template_failed base.v1 SAME_IDENTITY"], false]);
+});

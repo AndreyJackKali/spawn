@@ -90,7 +90,15 @@ export class Templates {
       const left = (await this.read(copy, PROGRAMS)).filter((name) => !EXPECTED.has(name) && !set.restart.includes(name));
       if (left.length > 0) throw new TemplateProblem("PROGRAM_LEFT", left.slice(0, 10).join(", "));
       if (!await this.agent.renew(copy, set.restart)) throw new TemplateProblem("SAME_IDENTITY", "the room agent didn't renew a copy");
-      seen.push(new Map((await this.read(copy, IDENTITY)).map((line) => { const at = line.indexOf(" "); return [line.slice(at + 1), line.slice(0, at)] as const; })));
+      const digests = new Map<string, string>();
+      for (const line of await this.read(copy, IDENTITY)) {
+        const at = line.indexOf(" ");
+        const digest = at > 0 ? line.slice(0, at) : "";
+        const path = at > 0 ? line.slice(at + 1) : "";
+        if (!digest || !path || digests.has(path)) throw new TemplateProblem("SAME_IDENTITY", "an identity line can't be read");
+        digests.set(path, digest);
+      }
+      seen.push(digests);
     }
     const [first, second] = seen as [Map<string, string>, Map<string, string>];
     // What only one of them shows can't be compared, and so counts as the same.
