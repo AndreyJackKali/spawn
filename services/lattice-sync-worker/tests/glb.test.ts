@@ -121,3 +121,22 @@ describe("GLB preparation for @backroom/lattice", () => {
     expect(parseYardIndex(formatted)).toEqual(sample);
   });
 });
+
+describe("parseGlb JSON root validation", () => {
+  it("rejects non-object JSON chunks cleanly in parseGlb and prepareGlbForYard", () => {
+    for (const payload of ["[]  ", "42  ", '"hi"', "true"]) {
+      const jsonBytes = new TextEncoder().encode(payload);
+      const buf = new Uint8Array(12 + 8 + jsonBytes.byteLength);
+      const v = new DataView(buf.buffer);
+      v.setUint32(0, 0x46546c67, true);
+      v.setUint32(4, 2, true);
+      v.setUint32(8, buf.byteLength, true);
+      v.setUint32(12, jsonBytes.byteLength, true);
+      v.setUint32(16, 0x4e4f534a, true);
+      buf.set(jsonBytes, 20);
+      expect(() => parseGlb(buf)).toThrow(/JSON chunk must be an object/i);
+      const res = prepareGlbForYard(buf);
+      expect(res.ok).toBe(false);
+    }
+  });
+});

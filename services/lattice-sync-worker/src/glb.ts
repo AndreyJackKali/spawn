@@ -105,7 +105,13 @@ export function parseGlb(raw: Uint8Array): ParsedGlb {
     off += 8;
     if (off + len > raw.byteLength) throw new Error("Truncated GLB chunk body");
     const slice = raw.subarray(off, off + len);
-    if (type === CHUNK_JSON) gltf = JSON.parse(decoder.decode(slice)) as GltfJson;
+    if (type === CHUNK_JSON) {
+      const parsed: unknown = JSON.parse(decoder.decode(slice));
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("GLB JSON chunk must be an object");
+      }
+      gltf = parsed as GltfJson;
+    }
     else if (type === CHUNK_BIN) bin = slice;
     off += len;
   }
