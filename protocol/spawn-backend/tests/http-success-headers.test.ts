@@ -19,4 +19,18 @@ describe("success response headers", () => {
     const res = success({ ok: true }, 200, [["Cache-Control", "private"]]);
     expect(res.headers.get("cache-control")).toBe("private");
   });
+
+  it("preserves Headers instances, header tuples, and explicit cache-control on 204/205/304 null-body responses", () => {
+    for (const status of [204, 205, 304]) {
+      const fromHeaders = success(null, status, new Headers({ "x-etag": "v1", "cache-control": "public, max-age=60" }));
+      expect(fromHeaders.status).toBe(status);
+      expect(fromHeaders.body).toBeNull();
+      expect(fromHeaders.headers.get("x-etag")).toBe("v1");
+      expect(fromHeaders.headers.get("cache-control")).toBe("public, max-age=60");
+
+      const fromTuples = success(null, status, [["x-trace", "abc"]]);
+      expect(fromTuples.headers.get("x-trace")).toBe("abc");
+      expect(fromTuples.headers.get("cache-control")).toBe("no-store");
+    }
+  });
 });

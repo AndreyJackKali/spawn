@@ -23,7 +23,7 @@ export function success(
   if (status === 204 || status === 205 || status === 304) {
     return new Response(null, {
       status,
-      headers: { "cache-control": "no-store", ...headers },
+      headers: merged,
     });
   }
   return Response.json(
