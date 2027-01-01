@@ -78,19 +78,33 @@ const KIB = 1024;
 
 /** Reads what `activity` wrote. Null when a part is missing. */
 export function activityFrom(text: string, number: string): Found | null {
-  const lines = text.split("\n"), head = new RegExp(`^spawn-agent 1 activity ${number} (\\d{1,10})$`).exec(lines[0]!);
-  if (!head) return null;
-  const self = head[1]!, seen = new Map<string, number[]>(), programs = new Map<string, { name?: string; parent?: string; memory?: number }>();
+  const lines = text.split("\n"), prefix = `spawn-agent 1 activity ${number} `, firstLine = lines[0] ?? "";
+  if (!firstLine.startsWith(prefix)) return null;
+  const self = firstLine.slice(prefix.length);
+  if (!/^\d{1,10}$/.test(self)) return null;
+  const seen = new Map<string, number[]>(), programs = new Map<string, { name?: string; parent?: string; memory?: number }>();
   for (const line of lines.slice(1)) {
     let match: RegExpExecArray | null;
     if ((match = /^load (\d{1,6})\.(\d\d) /.exec(line))) seen.set("load", [Number(match[1]) * 100 + Number(match[2])]);
-    else if ((match = /^(MemTotal|MemAvailable): +(\d{1,12}) kB$/.exec(line))) seen.set(match[1]!, [Number(match[2]) * KIB]);
+    else if ((match = /^(MemTotal|MemAvailable): +(\d{1,12}) kB$/.exec(line))) {
+      const memBytes = Number(match[2]) * KIB;
+      if (!Number.isSafeInteger(memBytes)) return null;
+      seen.set(match[1]!, [memBytes]);
+    }
     // What the file system keeps for itself is neither used nor free.
-    else if ((match = /^(disk|workspace) .*? (\d{1,14}) +(\d{1,14}) +(\d{1,14}) +\d+% \//.exec(line))) seen.set(match[1]!, [Number(match[2]) * KIB, Number(match[3]) * KIB]);
-    else if ((match = /^\/proc\/(\d{1,10})\/status:(Name|PPid|VmRSS):\s*(.*)$/.exec(line))) {
+    else if ((match = /^(disk|workspace) .*? (\d{1,14}) +(\d{1,14}) +(\d{1,14}) +\d+% \//.exec(line))) {
+      const totalBytes = Number(match[2]) * KIB, usedBytes = Number(match[3]) * KIB;
+      if (!Number.isSafeInteger(totalBytes) || !Number.isSafeInteger(usedBytes)) return null;
+      seen.set(match[1]!, [totalBytes, usedBytes]);
+    } else if ((match = /^\/proc\/(\d{1,10})\/status:(Name|PPid|VmRSS):\s*(.*)$/.exec(line))) {
       const one = programs.get(match[1]!) ?? {};
       programs.set(match[1]!, one);
-      if (match[2] === "Name") one.name = match[3]!; else if (match[2] === "PPid") one.parent = match[3]!; else one.memory = Number(/^\d{1,12}/.exec(match[3]!)?.[0] ?? 0) * KIB;
+      if (match[2] === "Name") one.name = match[3]!;
+      else if (match[2] === "PPid") one.parent = match[3]!;
+      else {
+        const rss = Number(/^\d{1,12}/.exec(match[3]!)?.[0] ?? 0) * KIB;
+        if (Number.isSafeInteger(rss)) one.memory = rss;
+      }
     }
   }
   const load = seen.get("load"), total = seen.get("MemTotal"), free = seen.get("MemAvailable"), disk = seen.get("disk"), workspace = seen.get("workspace");

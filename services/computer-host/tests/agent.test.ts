@@ -157,3 +157,17 @@ ${more}`;
   await assert.rejects(new RoomAgent(answering(() => ({ text: "nonsense" })).provider).activity(target, at), refused("COMPUTER_UNREACHABLE"));
   await assert.rejects(new RoomAgent(answering(() => new ProviderError("missing")).provider).activity(target, at), refused("COMPUTER_UNREACHABLE"));
 });
+
+test("activityFrom matches nonces literally and rejects overflowing KiB byte counts", () => {
+  const nonce = "a".repeat(32);
+  const sample = (diskTotalKib: string) => `spawn-agent 1 activity ${nonce} 50
+load 0.50 0.40 0.30 1/50 51
+MemTotal:        2000 kB
+MemAvailable:     500 kB
+disk /dev/vda ${diskTotalKib} 400 500 45% /
+workspace /dev/vdb 100 50 50 50% /workspace
+`;
+  assert.notEqual(activityFrom(sample("1000"), nonce), null);
+  assert.equal(activityFrom(sample("1000"), ".".repeat(32)), null);
+  assert.equal(activityFrom(sample("99999999999999"), nonce), null);
+});
