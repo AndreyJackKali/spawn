@@ -317,3 +317,33 @@ test("a recipe is only what its form says", async (t) => {
   const b = await open(t), { recipe } = await publish(b, ["notes"]);
   for (const over of [{ version: 0 }, { owner: "x" }, { bundle: null }, { files: [] }, { files: [recipe!.files[0], recipe!.files[0]] }, { needs: { ...recipe!.needs, keys: [{ name: "a", why: "x" }, { name: "a", why: "y" }] } }, { needs: { ...recipe!.needs, sites: ["10.0.0.1"] } }]) assert.throws(() => readRecipe({ ...recipe, ...over }), refuses("COMPUTER_REQUEST_INVALID"), JSON.stringify(over));
 });
+
+test("executable magic is detected across leading empty and single-byte stream chunks", async (t) => {
+  const b = await open(t), record = b.store.get(ROOM)!;
+  put(b, "bin/run.sh", "#!/bin/sh\necho ok\n");
+  put(b, "bin/tool", Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]));
+  const { files: calls } = b.bench.host.provider, originalStream = calls.stream.bind(calls);
+  calls.stream = async function* (target, path) {
+    yield Buffer.alloc(0);
+    for await (const chunk of originalStream(target, path)) {
+      for (let i = 0; i < chunk.byteLength; i++) yield chunk.subarray(i, i + 1);
+    }
+  };
+  const view = await b.client.pack(
+    "srv_one",
+    makeOperation("pack_files", {
+      op_id: `op_${"c".repeat(24)}`,
+      computer_id: record.computer_id,
+      generation: record.generation,
+      expires_at: new Date(b.bench.ms + 60_000).toISOString(),
+      input: { publication_id: `pub_${"c".repeat(24)}`, paths: ["bin"] },
+    }),
+    b.place(`pub_${"c".repeat(24)}`),
+    20,
+  );
+  assert.equal(view.state, "done", JSON.stringify(view.problem));
+  assert.deepEqual(
+    view.files.map((file) => [file.path, file.program]),
+    [["bin/run.sh", true], ["bin/tool", true]],
+  );
+});

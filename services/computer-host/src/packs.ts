@@ -155,7 +155,15 @@ export class Packs {
       if (isForKeys(path)) find(path, "file_for_keys"); else if (search.found || looksLikeKey(path.replaceAll("/", "\n"))) find(path, "key");
       // The rest is still looked through, so that an owner hears of everything at once. Nothing more is packed.
       if (pack.found.length > 0) continue;
-      const first = Buffer.concat(parts.slice(0, 1)).subarray(0, 4), program = first.subarray(0, 2).toString("latin1") === "#!" || first.toString("latin1") === "\x7fELF";
+      const head = Buffer.alloc(4);
+      let headLen = 0;
+      for (const part of parts) {
+        if (headLen >= 4) break;
+        const take = Math.min(4 - headLen, part.byteLength);
+        head.set(part.subarray(0, take), headLen);
+        headLen += take;
+      }
+      const first = head.subarray(0, headLen), program = first.subarray(0, 2).toString("latin1") === "#!" || first.toString("latin1") === "\x7fELF";
       for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
         const folder = path.slice(0, at);
         if (!folders.has(folder)) { folders.add(folder); yield before({ path: folder, folder: true, program: false, bytes: 0 }, DATE); }
