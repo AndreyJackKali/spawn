@@ -644,8 +644,16 @@ function at(value: unknown, keys: readonly string[]): unknown {
 }
 /** Only a full timestamp with its zone, or milliseconds. Anything looser could be read as the wrong day. */
 function time(value: unknown): number | null {
-  const read = typeof value === 'number' ? value : typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+  if (typeof value === 'string') {
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return null;
+    // Date.parse rolls impossible dates into the next month. Check the day before applying the offset.
+    const day = value.slice(0, 10);
+    const date = new Date(day);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) return null;
+    value = Date.parse(value);
+  }
+  if (typeof value !== 'number') return null;
   // Seconds would land in 1970, and nothing is prepaid for ten years.
-  return Number.isSafeInteger(read) && read > 1_600_000_000_000 && read < 4_000_000_000_000 ? read : null;
+  return Number.isSafeInteger(value) && value > 1_600_000_000_000 && value < 4_000_000_000_000 ? value : null;
 }
 function digestOf(value: unknown): string | null { try { return sha256Digest(canonicalJson(value)); } catch { return null; } }

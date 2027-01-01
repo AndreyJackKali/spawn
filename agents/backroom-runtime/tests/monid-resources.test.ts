@@ -452,6 +452,19 @@ test('only an exact time from the provider sets how long is paid for', async () 
   }
 });
 
+test('paid-through dates must exist in the provider’s time zone', async () => {
+  const provision = async (until: string) => {
+    const b = await bench((contract) => { contract.provision.paidThrough = ['until']; });
+    await b.call('provision', {}, { number: { id: NUMBER }, until });
+    await b.poll();
+    return only(b);
+  };
+  const invalid = await provision('2027-02-29T12:00:00Z');
+  assert.deepEqual([invalid.state, invalid.paidThroughMs], ['unidentified', null]);
+  const leapDay = await provision('2028-02-29T23:30:00-02:00');
+  assert.equal(leapDay.paidThroughMs, Date.parse('2028-03-01T01:30:00Z'));
+});
+
 test('a drain stops everything about a resource except giving it back', async () => {
   const b = await bench();
   const ref = await b.provision();
