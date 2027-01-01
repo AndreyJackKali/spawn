@@ -107,3 +107,17 @@ test("the command checks without writing and refuses unknown arguments", () => {
   for (const args of [["--help"], ["--write", "x"], ["--pins", "NOPE-00"]]) assert.notEqual(run(...args).status, 0);
   assert.equal(readFileSync(path, "utf8"), before);
 });
+
+test("malformed top-level requirements collections are reported without throwing", () => {
+  for (const badCaps of [null, []]) {
+    const changed = copy();
+    changed.requirements.capabilities = badCaps;
+    assert.ok(findDrift(changed).some(({ code }) => code === "CAPABILITY_INVALID"));
+  }
+  const badBlueprints = copy();
+  badBlueprints.requirements.blueprints = null;
+  assert.ok(findDrift(badBlueprints).some(({ code }) => code === "BLUEPRINT_OMITTED"));
+  const badPackets = copy();
+  badPackets.requirements.packets = null;
+  assert.ok(findDrift(badPackets).some(({ code }) => code === "PACKET_INVALID"));
+});

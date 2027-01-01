@@ -64,7 +64,10 @@ export function findDrift({ requirements, atlas, definitions }) {
   const problems = [];
   const report = (code, where) => problems.push({ code, where });
   if (requirements.version !== REQUIREMENTS_VERSION) return [{ code: "REQUIREMENTS_VERSION_UNKNOWN", where: String(requirements.version) }];
-  const capabilities = new Map(Object.entries(requirements.capabilities));
+  const rawCapabilities = requirements.capabilities;
+  const hasCapsObj = rawCapabilities !== null && typeof rawCapabilities === "object" && !Array.isArray(rawCapabilities);
+  if (!hasCapsObj) report("CAPABILITY_INVALID", "capabilities");
+  const capabilities = new Map(hasCapsObj ? Object.entries(rawCapabilities) : []);
   for (const [name, item] of capabilities) {
     if (item === null || typeof item !== "object" || Array.isArray(item)) {
       report("CAPABILITY_INVALID", name);
@@ -81,7 +84,7 @@ export function findDrift({ requirements, atlas, definitions }) {
     return found;
   };
   const wanted = index(atlas.rooms, "atlas");
-  const mapped = index(requirements.blueprints, "requirements");
+  const mapped = index(Array.isArray(requirements.blueprints) ? requirements.blueprints : [], "requirements");
   index(definitions.rooms, "definitions");
   for (const id of mapped.keys()) if (!wanted.has(id)) report("BLUEPRINT_UNKNOWN", id);
   for (const [id, blueprint] of wanted) {
@@ -103,10 +106,14 @@ export function findDrift({ requirements, atlas, definitions }) {
       if (stage !== undefined && (stage.contributor === "human") !== (provider === "person")) report("CONTRIBUTOR_MISMATCH", `${id}/${stageId}`);
     }
   }
-  const districts = requirements.packets.map((packet) => packet.district);
-  const packetIds = requirements.packets.map((packet) => packet.packet);
-  if (new Set(districts).size !== districts.length || new Set(packetIds).size !== packetIds.length) report("PACKET_DUPLICATED", "packets");
-  for (const district of districts) if (!definitions.districts.some((item) => item.id === district)) report("PACKET_DISTRICT_UNKNOWN", district);
+  if (!Array.isArray(requirements.packets)) {
+    report("PACKET_INVALID", "packets");
+  } else {
+    const districts = requirements.packets.map((packet) => packet.district);
+    const packetIds = requirements.packets.map((packet) => packet.packet);
+    if (new Set(districts).size !== districts.length || new Set(packetIds).size !== packetIds.length) report("PACKET_DUPLICATED", "packets");
+    for (const district of districts) if (!definitions.districts.some((item) => item.id === district)) report("PACKET_DISTRICT_UNKNOWN", district);
+  }
   return problems;
 }
 
