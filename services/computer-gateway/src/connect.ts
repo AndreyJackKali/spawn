@@ -1,5 +1,5 @@
 import { Resolver } from "node:dns/promises";
-import { connect as connectTcp, type Socket } from "node:net";
+import { BlockList, connect as connectTcp, isIP, type Socket } from "node:net";
 import { plainAddress, type Outside } from "./address.ts";
 
 export class NotAllowed extends Error {
@@ -26,7 +26,7 @@ export async function connectTo(name: string, port: number, options: { lookup: L
   for (const address of addresses.slice(0, TRIES)) {
     const socket = await one(options.dial ?? connectTcp, address, port, options.connectMs ?? CONNECT_MS);
     if (!socket) continue;
-    if (plainAddress(socket.remoteAddress ?? "") === plainAddress(address) && options.outside.has(socket.remoteAddress!)) return socket;
+    if (sameAddress(socket.remoteAddress ?? "", address) && options.outside.has(socket.remoteAddress!)) return socket;
     socket.destroy();
     throw new NotAllowed("ADDRESS_REFUSED");
   }
@@ -40,4 +40,14 @@ function one(dial: typeof connectTcp, host: string, port: number, ms: number): P
     socket.once("error", failed);
     socket.once("connect", () => done(socket));
   });
+}
+
+function sameAddress(a: string, b: string): boolean {
+  const pa = plainAddress(a), pb = plainAddress(b), kind = isIP(pa);
+  if (kind === 0 || kind !== isIP(pb)) return false;
+  if (pa === pb) return true;
+  const type = kind === 4 ? "ipv4" : "ipv6";
+  const list = new BlockList();
+  list.addAddress(pa, type);
+  return list.check(pb, type);
 }
