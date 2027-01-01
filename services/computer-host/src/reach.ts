@@ -50,9 +50,10 @@ export function listeningPorts(read: (file: string) => string = (file) => readFi
     const protocol = file.startsWith("tcp") ? "tcp" : "udp";
     for (const line of text.split("\n").slice(1)) {
       const [, local = "", , state] = line.trim().split(/\s+/), [address = "", port = ""] = local.split(":");
+      const parsedPort = /^[0-9a-f]+$/i.test(port) ? parseInt(port, 16) : 0;
       // 0A listens, and 07 is a UDP socket that nobody is bound to yet.
-      if (state !== (protocol === "tcp" ? "0A" : "07") || /^(?:.{6}7F|0{24}01000000|0{16}FFFF0000.{6}7F)$/.test(address)) continue;
-      found.set(`${protocol} ${port}`, { protocol, port: parseInt(port, 16) });
+      if (state !== (protocol === "tcp" ? "0A" : "07") || parsedPort < 1 || parsedPort > 65535 || /^(?:.{6}7F|0{24}01000000|0{16}FFFF0000.{6}7F)$/i.test(address)) continue;
+      found.set(`${protocol} ${parsedPort}`, { protocol, port: parsedPort });
     }
   }
   return [...found.values()].sort((a, b) => a.port - b.port || (a.protocol < b.protocol ? -1 : 1));

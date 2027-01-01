@@ -102,3 +102,16 @@ test("measuring says that a computer is alone only when nothing got through", { 
   assert.deepEqual([to("itself")["usable"], to("itself, afterwards")["usable"]], [true, true]);
   for (const what of ["another computer", "the internet", "a cloud's metadata", "the server's own ports"]) assert.equal(to(what)["closed"], true, JSON.stringify(to(what)));
 });
+
+test("listeningPorts ignores unbound port 0, skips lowercase loopback hex, and deduplicates mixed-case ports", () => {
+  const line = (local: string, state: string) => `   0: ${local} 00000000:0000 ${state} 00000000:00000000 00:00000000 00000000     0        0 1 1`;
+  const files: Record<string, string> = {
+    "/proc/net/tcp": ["head", line("0100007f:1f90", "0A"), line("00000000:003a", "0A"), line("00000000:003A", "0A")].join("\n"),
+    "/proc/net/tcp6": ["head", line("0000000000000000ffff00000100007f:1111", "0A"), line("00000000000000000000000000000000:0000", "0A")].join("\n"),
+    "/proc/net/udp": ["head", line("00000000:0000", "07"), line("00000000:0035", "07")].join("\n"),
+  };
+  assert.deepEqual(
+    listeningPorts((file) => { if (!files[file]) throw new Error("no such file"); return files[file]; }),
+    [{ protocol: "udp", port: 53 }, { protocol: "tcp", port: 58 }],
+  );
+});
