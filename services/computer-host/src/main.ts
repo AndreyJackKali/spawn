@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { serverId } from "./contract.ts";
 import { RoomAgent } from "./agent.ts";
@@ -31,16 +32,28 @@ export interface HostSettings {
   /** The gateway's own socket on this server, and the address at which computers find it. */
   gateway: { control: string; address: string };
 }
+function isGatewayAddress(value: unknown): value is string {
+  if (typeof value !== "string" || !value.startsWith("http://")) return false;
+  const match = /^(\[[^\]]+\]|[^/:]+)(?::(\d+))?$/.exec(value.slice("http://".length));
+  if (!match) return false;
+  const host = match[1]!, port = match[2];
+  if (host.startsWith("[") ? isIP(host.slice(1, -1)) !== 6 : isIP(host) !== 4) return false;
+  if (port !== undefined && (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" && url.pathname === "/" && url.search === "" && url.hash === "";
+  } catch { return false; }
+}
 export function readSettings(value: unknown): HostSettings {
   const wrong = (what: string): never => { throw new Error(`settings: ${what}`); };
-  if (value === null || typeof value !== "object") return wrong("not an object");
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return wrong("not an object");
   const given = value as Partial<HostSettings>;
   serverId(given.server, "server");
-  if (typeof given.listen?.address !== "string" || !Number.isInteger(given.listen.port)) wrong("listen needs an address and a port");
-  if (typeof given.journal !== "string") wrong("journal needs a path");
-  if (given.signing_keys === null || typeof given.signing_keys !== "object") wrong("signing_keys is missing");
-  if (typeof given.tls?.key_file !== "string" || typeof given.tls.cert_file !== "string") wrong("tls needs key_file and cert_file, because requests come over the internet");
-  if (typeof given.gateway?.control !== "string" || !/^http:\/\/[0-9a-f.:[\]]+$/i.test(given.gateway.address)) wrong("gateway needs control, a path, and address, such as http://10.64.0.1");
+  if (typeof given.listen?.address !== "string" || given.listen.address.length === 0 || !Number.isInteger(given.listen.port) || given.listen.port < 0 || given.listen.port > 65535) wrong("listen needs an address and a port");
+  if (typeof given.journal !== "string" || given.journal.length === 0) wrong("journal needs a path");
+  if (given.signing_keys === null || typeof given.signing_keys !== "object" || Array.isArray(given.signing_keys)) wrong("signing_keys is missing");
+  if (typeof given.tls?.key_file !== "string" || given.tls.key_file.length === 0 || typeof given.tls.cert_file !== "string" || given.tls.cert_file.length === 0) wrong("tls needs key_file and cert_file, because requests come over the internet");
+  if (typeof given.gateway?.control !== "string" || given.gateway.control.length === 0 || !isGatewayAddress(given.gateway.address)) wrong("gateway needs control, a path, and address, such as http://10.64.0.1");
   return given as HostSettings;
 }
 

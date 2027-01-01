@@ -42,3 +42,33 @@ test("a host starts, answers over TLS, shows a computer's screen, and stops", as
   stopped = true;
   await stop();
 });
+
+test("readSettings rejects out-of-range ports, arrays, empty paths, and malformed gateway addresses", () => {
+  const good = {
+    server: "srv_one",
+    listen: { address: "127.0.0.1", port: 8443 },
+    journal: "j.db",
+    signing_keys: { a: "x" },
+    tls: { key_file: "k", cert_file: "c" },
+    gateway: { control: "/run/g", address: "http://10.64.0.1:80" },
+  };
+  assert.equal(readSettings({ ...good, gateway: { control: "/run/g", address: "http://[::1]:8080" } }).server, "srv_one");
+  assert.throws(() => readSettings([]));
+  for (const over of [
+    { listen: { address: "127.0.0.1", port: -1 } },
+    { listen: { address: "127.0.0.1", port: 65536 } },
+    { listen: { address: "", port: 8443 } },
+    { journal: "" },
+    { signing_keys: [] },
+    { tls: { key_file: "", cert_file: "c" } },
+    { tls: { key_file: "k", cert_file: "" } },
+    { gateway: { control: "", address: "http://10.64.0.1" } },
+    { gateway: { control: "/run/g", address: "http://deadbeef" } },
+    { gateway: { control: "/run/g", address: "http://:::" } },
+    { gateway: { control: "/run/g", address: "http://10.64.0.1:0" } },
+    { gateway: { control: "/run/g", address: "http://10.64.0.1:99999" } },
+    { gateway: { control: "/run/g", address: "http://2130706433" } },
+  ]) {
+    assert.throws(() => readSettings({ ...good, ...over }), JSON.stringify(over));
+  }
+});
