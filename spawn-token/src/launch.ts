@@ -1,10 +1,14 @@
 import { ComputeBudgetProgram, PublicKey, Transaction } from '@solana/web3.js';
-import { PUMP_SDK, PUMP_PROGRAM_ID, pumpIdl } from '@pump-fun/pump-sdk';
-import { TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
+import { MAYHEM_PROGRAM_ID, PUMP_SDK, PUMP_PROGRAM_ID, pumpIdl } from '@pump-fun/pump-sdk';
+import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { LaunchError, canonicalJson, cloneStructured, isRecord, sha256, requireCondition, requireVisibleText, requirePlainName, validateText, validatePublicHttps, validateStoredLaunchUri } from './metadata.js';
 import type { LaunchInput, LaunchRpc, Clock, PreparedLaunch, Quote, LaunchReview, Lamports } from './types.js';
 export const OFFICIAL_PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 export const TOKEN_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+const LAUNCH_PROGRAMS = new Set([
+  OFFICIAL_PUMP_PROGRAM, TOKEN_PROGRAM, ComputeBudgetProgram.programId.toBase58(),
+  ASSOCIATED_TOKEN_PROGRAM_ID.toBase58(), MAYHEM_PROGRAM_ID.toBase58(),
+]);
 export const COMPUTE_UNIT_LIMIT = 400_000;
 export const QUOTE_TTL_MS = 60_000;
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };
@@ -81,7 +85,7 @@ function validateInput(input:LaunchInput,mode:'new'|'receipt'):void {
   // wallet must sign and pay, and the mint is a fresh account creation
   // allocates. A program address in either slot can never do that, so refuse
   // it here instead of letting a prepared launch carry it to simulation.
-  requireCondition(safe.wallet_public_key !== OFFICIAL_PUMP_PROGRAM && safe.wallet_public_key !== TOKEN_PROGRAM && safe.mint_address !== OFFICIAL_PUMP_PROGRAM && safe.mint_address !== TOKEN_PROGRAM,'INVALID_MINT_OR_WALLET');
+  requireCondition(!LAUNCH_PROGRAMS.has(safe.wallet_public_key) && !LAUNCH_PROGRAMS.has(safe.mint_address),'INVALID_MINT_OR_WALLET');
   validateText(safe.name,32,'INVALID_NAME',{allowPrivateUse}); validateText(safe.symbol,13,'INVALID_SYMBOL',{allowPrivateUse});
   if(mode==='new'){
     // agent_id names an agent that already exists, so it is not judged here.
