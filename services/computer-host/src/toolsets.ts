@@ -16,6 +16,7 @@ export interface Toolset {
   review: { state: "proposed" | "reviewed" | "retired" };
 }
 const GIB = 1024 ** 3;
+const REVIEW_STATES = new Set(["proposed", "reviewed", "retired"]);
 const digestOf = (set: Toolset) => set.image.slice(set.image.indexOf("@") + 1);
 export const pinOf = (set: Toolset): ToolsetPin => ({ id: set.id, version: set.version, digest: digestOf(set) });
 
@@ -28,8 +29,11 @@ export class FileToolsets implements ToolsetPort {
       if (!one.isDirectory()) continue;
       const set = JSON.parse(readFileSync(join(folder, one.name, "toolset.json"), "utf8")) as Omit<Toolset, "image"> & { schema: string; image: string | null };
       if (set.schema !== "spawn.toolset.v1") throw new Error(`${one.name}: another schema than this host knows`);
-      if (set.review.state === "proposed" || set.image === null) continue;
-      if (!/@sha256:[0-9a-f]{64}$/.test(set.image)) throw new Error(`${one.name}: its image has no digest`);
+      const state = set.review?.state;
+      if (typeof state !== "string" || !REVIEW_STATES.has(state)) throw new Error(`${one.name}: unknown review state`);
+      if (state === "proposed" || set.image === null) continue;
+      if (typeof set.image !== "string" || !/^[^\s@]+@sha256:[0-9a-f]{64}$/.test(set.image)) throw new Error(`${one.name}: its image has no digest`);
+      if (typeof set.boot_disk_gib !== "number" || !Number.isFinite(set.boot_disk_gib) || set.boot_disk_gib <= 0) throw new Error(`${one.name}: invalid boot_disk_gib`);
       const known = set as Toolset;
       if (this.byDigest.has(digestOf(known))) throw new Error(`${one.name}: another tool set has the same image`);
       this.byDigest.set(digestOf(known), known);
