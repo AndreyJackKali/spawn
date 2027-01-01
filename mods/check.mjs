@@ -549,6 +549,8 @@ async function webpContainerOk(readAt, size, header) {
   if (header.length < 30 || header.readUInt32LE(16) !== 10) return false;
   const flags = header[20], animated = !!(flags & 2);
   const canvas = [header.readUIntLE(24,3) + 1, header.readUIntLE(27,3) + 1];
+  // RFC 9649 section 2.7 limits the whole canvas, even when every frame is small.
+  if (canvas[0] * canvas[1] > 0xffffffff) return false;
   let at = 30, imageCount = 0, frameCount = 0, animCount = 0, alpha = false, lossless = false;
   const counts = { ICCP: 0, EXIF: 0, "XMP ": 0 };
   const alphaOk = async (offset, length, width, height) => {

@@ -2482,6 +2482,19 @@ function webpChunks(file) {
   }
   return out;
 }
+test("animated WebP canvas area must fit in 32 bits", () => {
+  const animation = (width, height) => {
+    const bytes = Buffer.from(realWebp.animated, "base64");
+    bytes.writeUIntLE(width - 1, 24, 3);
+    bytes.writeUIntLE(height - 1, 27, 3);
+    return bytes;
+  };
+  checkEncodedPreviews([
+    ["maximum canvas area", animation(65535, 65537), 0],
+    ["one pixel over the limit", animation(65536, 65536), 1],
+  ], "webp");
+});
+
 test("WebP repair validates every frame, canvas and metadata while retaining legal extensions", () => {
   const decoded = Object.fromEntries(Object.entries(realWebp).map(([k,v]) => [k,Buffer.from(v,"base64")]));
   const frames = webpChunks(decoded.animated);
