@@ -106,9 +106,20 @@ export async function search(paths: readonly string[], needles: readonly Needle[
       if (about.isDirectory()) { for (const name of readdirSync(path)) await look(join(path, name)); return; }
       if (about.isSymbolicLink()) { const to = realpathSync(path); if (!named.some((one) => to === one || to.startsWith(one === "/" ? one : `${one}/`))) out.push(path); return; }
       if (!about.isFile() && !about.isBlockDevice()) return;
-      let begins = Buffer.alloc(0);
+      const head: Buffer[] = [];
+      let headLen = 0;
       const parts = read(path, part);
-      await scan(path, (function* () { for (const one of parts) { if (begins.byteLength === 0) begins = Buffer.from(one.subarray(0, 8)); yield one; } })(), about.isBlockDevice());
+      await scan(path, (function* () {
+        for (const one of parts) {
+          if (headLen < 8) {
+            const take = Buffer.from(one.subarray(0, 8 - headLen));
+            head.push(take);
+            headLen += take.byteLength;
+          }
+          yield one;
+        }
+      })(), about.isBlockDevice());
+      const begins = Buffer.concat(head, headLen);
       files++;
       // Its memory is packed and written as text, line by line. Nothing here can look into that.
       if (about.isFile() && begins.equals(REPORT) && about.mtimeMs >= since) throw new Wrong(`${path} is the report of a program that crashed during this check, and its memory can't be searched`);
@@ -134,7 +145,20 @@ const REPORT = Buffer.from("ProblemT");
 const EMPTY = Buffer.alloc(4 * 1024 * 1024);
 function blank(all: Buffer): boolean { return all.byteLength <= EMPTY.byteLength && all.equals(EMPTY.subarray(0, all.byteLength)); }
 /** Where Linux puts memory that it has no room for, going by `/proc/swaps`. */
-export function swaps(text: string): string[] { return text.split("\n").slice(1).filter(Boolean).map((line) => line.split(/\s/)[0]!.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8)))); }
+export function swaps(text: string): string[] {
+  return text.split("\n").slice(1).filter(Boolean).map((line) => {
+    const field = line.split(/\s/)[0]!;
+    const chunks: Buffer[] = [];
+    let last = 0;
+    for (const match of field.matchAll(/\\([0-7]{3})/g)) {
+      if (match.index > last) chunks.push(Buffer.from(field.slice(last, match.index), "utf8"));
+      chunks.push(Buffer.from([parseInt(match[1]!, 8)]));
+      last = match.index + match[0].length;
+    }
+    if (last < field.length) chunks.push(Buffer.from(field.slice(last), "utf8"));
+    return Buffer.concat(chunks).toString("utf8");
+  });
+}
 
 /** Where the memory of a program lies that crashed. */
 const DUMPS = ["/var/lib/systemd/coredump", "/var/crash"];

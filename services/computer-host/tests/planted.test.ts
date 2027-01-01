@@ -192,3 +192,14 @@ test("a computer that is still being made is taken away all the same", async (t)
   await assert.rejects(planted({ call }, { toolset: TOOLSET, site: "registry.npmjs.org", path: "/left-pad", pace: 5, patience: 100, log: () => {}, look: async () => { throw new Error("it never slept"); } }), /^Wrong: it isn't awake in time$/);
   assert.equal(bench.server.machines.size, 0);
 });
+
+test("search detects compressed logs and crash reports across small chunk sizes, and swaps decodes UTF-8 octal escapes", async (t) => {
+  const dir = folder(t), needles: Needle[] = [{ what: "mark", forms: [Buffer.from("mark-1234")] }];
+  writeFileSync(join(dir, "syslog.gz"), gzipSync(Buffer.from("secret mark-1234 end")));
+  const res = await search([dir], needles, { part: 2 });
+  assert.deepEqual(res.found.map((one) => one.file), [`${join(dir, "syslog.gz")}, unpacked`]);
+  const crashDir = folder(t), report = join(crashDir, "app.crash");
+  writeFileSync(report, "ProblemType: Crash\n");
+  await assert.rejects(search([dir], needles, { if_there: [report], since: 0, part: 4 }), /report of a program that crashed/);
+  assert.deepEqual(swaps("Filename\tType\n/swap\\040\\303\\251\tfile\n"), ["/swap é"]);
+});
