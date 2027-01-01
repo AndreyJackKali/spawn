@@ -266,11 +266,21 @@ export function measure(bytes: Uint8Array): Omit<ScreenPicture, "sha256"> | null
   const sized = (type: ScreenPicture["type"], width: number, height: number) => (width >= 1 && height >= 1 && width <= SCREEN_LIMITS.pictureSide && height <= SCREEN_LIMITS.pictureSide ? { type, width, height } : null);
   if (view.length > 45 && view.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) && view.toString("latin1", 12, 16) === "IHDR") return view.subarray(-8, -4).toString("latin1") === "IEND" ? sized("image/png", view.readUInt32BE(16), view.readUInt32BE(20)) : null;
   if (view.length < 4 || view.readUInt16BE(0) !== 0xffd8 || view.readUInt16BE(view.length - 2) !== 0xffd9) return null;
-  for (let at = 2; at + 9 < view.length;) {
+  const end = view.length - 2;
+  for (let at = 2; at < end;) {
     if (view[at] !== 0xff) return null;
-    const kind = view[at + 1]!;
-    if (kind >= 0xc0 && kind <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(kind)) return sized("image/jpeg", view.readUInt16BE(at + 7), view.readUInt16BE(at + 5));
-    at += 2 + view.readUInt16BE(at + 2);
+    while (at < end && view[at] === 0xff) at++;
+    if (at >= end) return null;
+    const kind = view[at]!;
+    if (kind === 0x00 || kind === 0xd8 || kind === 0xd9 || kind === 0xda) return null;
+    if (kind === 0x01 || (kind >= 0xd0 && kind <= 0xd7)) { at += 1; continue; }
+    if (at + 3 > end) return null;
+    const length = view.readUInt16BE(at + 1);
+    if (length < 2 || at + 1 + length > end) return null;
+    if (kind >= 0xc0 && kind <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(kind)) {
+      return length >= 7 ? sized("image/jpeg", view.readUInt16BE(at + 6), view.readUInt16BE(at + 4)) : null;
+    }
+    at += 1 + length;
   }
   return null;
 }
