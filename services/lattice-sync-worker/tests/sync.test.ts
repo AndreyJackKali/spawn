@@ -317,6 +317,9 @@ describe("shared catalog (lattice/catalog/shared-assets.v1.json)", () => {
     expect(isAllowedSharedUrl("https://user:pw@spawnbackrooms.com/x.glb")).toBe(false);
     expect(isAllowedSharedUrl("https://spawnbackrooms.com/x.glb?token=1")).toBe(false);
     expect(isAllowedSharedUrl("not a url")).toBe(false);
+    expect(isAllowedSharedUrl("https://github.com/Spawn-Backrooms/%2e%2e/other/repo/raw/main/a.glb")).toBe(false);
+    expect(isAllowedSharedUrl("https://raw.githubusercontent.com/Spawn-Backrooms/%2E%2E/other/repo/main/a.glb")).toBe(false);
+    expect(isAllowedSharedUrl("https://raw.githubusercontent.com/Spawn-Backrooms/spawn%2f..%2fother/main/a.glb")).toBe(false);
   });
 
   it("rejects a document with the wrong schema or no assets array", () => {

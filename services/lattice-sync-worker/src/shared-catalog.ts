@@ -55,6 +55,7 @@ export function isAllowedSharedUrl(raw: string): boolean {
   if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash) return false;
   const host = url.hostname.toLowerCase();
   if (host === "spawnbackrooms.com" || host === "www.spawn.co") return true;
+  if (/%(?:2e|2f|5c)|\\/i.test(url.pathname)) return false;
   if (host === "github.com" || host === "raw.githubusercontent.com" || host === "media.githubusercontent.com") {
     return url.pathname.startsWith("/Spawn-Backrooms/");
   }
