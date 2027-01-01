@@ -59,11 +59,14 @@ export class Book {
   }
   lease(message: ComputerLeases): LeaseAnswers["answers"] {
     const issued_ms = Date.parse(message.issued_at);
+    if (!Number.isFinite(issued_ms)) return message.leases.map((one) => ({ computer_id: one.computer_id, state: "stale" as const }));
     return message.leases.map((one) => {
+      const expires_ms = Date.parse(one.expires_at);
+      if (!Number.isFinite(expires_ms)) return { computer_id: one.computer_id, state: "stale" as const };
       const before = this.leases.get(one.computer_id);
       // What SPAWN took back must not return with a message that was slow.
       const older = before && (issued_ms < before.issued_ms || one.generation < before.generation || (one.generation === before.generation && one.lease_generation < before.lease_generation));
-      const left = Math.min(Date.parse(one.expires_at) - this.wall(), COMPUTER_LIMITS.leaseSeconds * 1000);
+      const left = Math.min(expires_ms - this.wall(), COMPUTER_LIMITS.leaseSeconds * 1000);
       if (older) return { computer_id: one.computer_id, state: "stale" as const };
       this.leases.set(one.computer_id, { generation: one.generation, lease_generation: one.lease_generation, issued_ms, until: this.steady() + Math.max(0, left), keys: new Map(one.keys.map((key) => [key.name, key])) });
       this.review(one.computer_id);
@@ -75,7 +78,7 @@ export class Book {
 
   private lookup(caller: Caller): { opening: Opening; lease: Lease } | null {
     const opening = this.openings.get(caller.computer_id), lease = this.leases.get(caller.computer_id);
-    if (!opening || !lease || lease.until <= this.steady()) return null;
+    if (!opening || !lease || !(lease.until > this.steady())) return null;
     if (opening.machine !== caller.machine || opening.generation !== caller.generation || lease.generation !== opening.generation || lease.lease_generation !== opening.lease_generation) return null;
     return { opening, lease };
   }
@@ -126,7 +129,10 @@ export class Book {
   /** How often each kind of request was refused since the start. Only counts: who and where to stay out of it. */
   readonly refused = new Map<string, number>();
   state(): { open: number; leased: number; running_out: number; connections: number; refused: { code: string; count: number }[] } {
-    const now = this.steady(), left = [...this.openings.keys()].map((computer) => (this.leases.get(computer)?.until ?? 0) - now);
+    const now = this.steady(), left = [...this.openings.values()].map((opening) => {
+      const lease = this.leases.get(opening.computer_id);
+      return lease && lease.generation === opening.generation && lease.lease_generation === opening.lease_generation ? lease.until - now : 0;
+    });
     return { open: this.openings.size, leased: left.filter((ms) => ms > 0).length, running_out: left.filter((ms) => ms < 60_000).length, connections: [...this.held.values()].reduce((sum, all) => sum + all.size, 0), refused: [...this.refused].map(([code, count]) => ({ code, count })) };
   }
   end(): void { for (const timer of this.timers.values()) clearTimeout(timer); this.openings.clear(); for (const computer of [...this.held.keys()]) this.review(computer); for (const timer of this.timers.values()) clearTimeout(timer); }
