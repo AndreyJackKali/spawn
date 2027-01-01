@@ -53,6 +53,17 @@ describe('createSolanaRpcAdapters boundary guards', () => {
     });
   });
 
+  it('rejects trailing bytes instead of quoting a different message', async () => {
+    const f = await makeFixture();
+    const message = f.tx.serializeMessage();
+    const padded = Buffer.concat([message, Buffer.from([0])]);
+    await expect(f.adapters.launch.getFeeForMessage(padded.toString('base64'))).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'INVALID_MESSAGE_BASE64',
+    });
+    await expect(f.adapters.launch.getFeeForMessage(message.toString('base64'))).resolves.toBe('10000');
+  });
+
   it('rejects malformed base64 and null fee responses in getFeeForMessage with LaunchError', async () => {
     const f = await makeFixture();
     for (const bad of ['', '!!!not-base64!!!', 'abc', null as unknown as string]) {

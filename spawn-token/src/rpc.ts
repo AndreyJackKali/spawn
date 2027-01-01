@@ -66,7 +66,11 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       const rawBytes=Buffer.from(bytes,'base64');
       requireCondition(rawBytes.toString('base64')===bytes,'INVALID_MESSAGE_BASE64');
       let message:Message;
-      try{message=Message.from(rawBytes);}catch{throw new LaunchError('INVALID_MESSAGE_BASE64');}
+      try{
+        message=Message.from(rawBytes);
+        // Message.from can ignore trailing bytes. Quote only the exact message supplied.
+        requireCondition(rawBytes.equals(message.serialize()),'INVALID_MESSAGE_BASE64');
+      }catch{throw new LaunchError('INVALID_MESSAGE_BASE64');}
       const result=await connection.getFeeForMessage(message,'confirmed');
       requireCondition(result!=null&&typeof result==='object'&&!Array.isArray(result)&&Object.hasOwn(result,'value'),'INVALID_FEE_RESPONSE');
       const value=result.value;
