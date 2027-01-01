@@ -46,6 +46,7 @@ export function checkAbilities({ abilities, catalogue, toolsets }) {
   const problems = [], { tools, rooms, review, every_sub_agent: every } = abilities;
   // Only a named person can make this "reviewed".
   if (!exact(review, ["state", "reviewed_by"]) || !(review.state === "proposed" ? review.reviewed_by === null : review.state === "reviewed" && text(review.reviewed_by, 80))) problems.push("does not say who reviewed it");
+  if (!isObject(tools)) return [...problems, "another shape"];
   const activeSets = new Set(toolsets.filter((set) => set.review.state !== "retired").map((set) => set.id));
   for (const [id, tool] of Object.entries(tools)) {
     if (!exact(tool, ["title", "runs_on", "does"], ["toolset", "needs"]) || !text(tool.title, 40) || !text(tool.does, 100) || !RUNS_ON.includes(tool.runs_on)) problems.push(`tool ${id}: has another shape`);
@@ -80,14 +81,14 @@ export function checkAbilities({ abilities, catalogue, toolsets }) {
     for (const agent of agents) {
       if (!exact(agent, blueprint ? ["role", "tools"] : ["role", "name", "does", "tools"]) || (!blueprint && (!text(agent.name, 60) || !sentence(agent.does, 120)))) { bad(`${agent?.role}: has another shape`); continue; }
       if (!Array.isArray(agent.tools) || new Set(agent.tools).size !== agent.tools.length || !agent.tools.every((id) => typeof id === "string" && Object.hasOwn(tools, id) && !(Array.isArray(every) && every.includes(id)))) { bad(`${agent.role}: known tools, each once, without the ones that every sub-agent has`); continue; }
-      for (const id of agent.tools) if (tools[id].needs && !manifest.declared_capabilities.includes(tools[id].needs)) bad(`${agent.role}: ${id} needs ${tools[id].needs}, and the room does not declare it`);
+      for (const id of agent.tools) if (isObject(tools[id]) && tools[id].needs && !manifest.declared_capabilities.includes(tools[id].needs)) bad(`${agent.role}: ${id} needs ${tools[id].needs}, and the room does not declare it`);
     }
     const used = new Set([
       ...(validEvery ? every : []),
       ...agents.flatMap((one) => (Array.isArray(one.tools) ? one.tools : [])),
     ]);
-    for (const [id, tool] of Object.entries(tools)) if (tool.needs && manifest.declared_capabilities.includes(tool.needs) && !used.has(id) && !used.has(MADE_HERE[tool.needs])) bad(`declares ${tool.needs}, and no sub-agent has ${id}`);
-    const knownUsed = [...used].filter((id) => Object.hasOwn(tools, id) && (tools[id].runs_on !== "computer" || activeSets.has(tools[id].toolset)));
+    for (const [id, tool] of Object.entries(tools)) if (isObject(tool) && tool.needs && manifest.declared_capabilities.includes(tool.needs) && !used.has(id) && !used.has(MADE_HERE[tool.needs])) bad(`declares ${tool.needs}, and no sub-agent has ${id}`);
+    const knownUsed = [...used].filter((id) => Object.hasOwn(tools, id) && isObject(tools[id]) && (tools[id].runs_on !== "computer" || activeSets.has(tools[id].toolset)));
     const set = activeSets.size > 0 ? smallest(knownUsed, tools, toolsets) : "";
     if (room.toolset !== set) bad(`toolset: ${set} is the smallest that holds its tools`);
 

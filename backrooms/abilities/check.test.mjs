@@ -107,3 +107,17 @@ test("refuses retired toolsets, duplicate every_sub_agent entries, and malformed
     all.every_sub_agent.push("sound");
   }), /media\.v1 is the smallest/);
 });
+
+test("checkAbilities reports non-object tools map and null tool entries without throwing", () => {
+  const loaded = load();
+  const nullTools = structuredClone(loaded);
+  nullTools.abilities.tools = null;
+  const p1 = checkAbilities(nullTools);
+  assert.ok(p1.length > 0);
+
+  const nullEntry = structuredClone(loaded);
+  const firstToolId = Object.keys(nullEntry.abilities.tools)[0];
+  nullEntry.abilities.tools[firstToolId] = null;
+  const p2 = checkAbilities(nullEntry);
+  assert.ok(p2.some((line) => line.includes(`tool ${firstToolId}: has another shape`)));
+});
