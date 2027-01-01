@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { hostServiceRuntime, type HostServiceRuntime } from "virtax";
 import { Outside } from "./address.ts";
 import { Book } from "./book.ts";
@@ -23,8 +24,13 @@ export function readSettings(value: unknown): GatewaySettings {
   return given as GatewaySettings;
 }
 export function hostAndPort(listen: string): { host: string; port: number } {
-  const match = /^(?:\[([0-9a-f:.]+)\]|([0-9.]+))(?::(\d{1,5}))?$/i.exec(listen);
-  return match ? { host: (match[1] ?? match[2])!, port: Number(match[3] ?? 80) } : { host: listen, port: 80 };
+  if (isIP(listen) === 6) return { host: listen, port: 80 };
+  const match = /^(?:\[([0-9a-f:.]+)\]|([^:\s[\]]+))(?::(\d{1,5}))?$/i.exec(listen);
+  if (!match) throw new Error(`settings: invalid listen address ${listen}`);
+  if (match[1] !== undefined && isIP(match[1]) !== 6) throw new Error(`settings: invalid listen address ${listen}`);
+  const port = match[3] === undefined ? 80 : Number(match[3]);
+  if (port > 65535) throw new Error(`settings: invalid listen port ${listen}`);
+  return { host: (match[1] ?? match[2])!, port };
 }
 
 export async function startGateway(runtime: Pick<HostServiceRuntime, "listen" | "config" | "whoIs" | "close">): Promise<{ stop: () => Promise<void> }> {
