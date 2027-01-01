@@ -171,3 +171,17 @@ test("every kind of room starts with a set that is in use", () => {
   refused(checkDefaults({ ...defaults, by_kind: { coding: "base" } }, [good]), /each kind/);
   refused(checkDefaults(defaults, [{ ...good, review: { state: "retired", reviewed_by: "A person" } }]), /none that is in use/);
 });
+
+test("checkSmoke rejects POSIX set +o errexit alongside set +e", () => {
+  for (const line of [
+    "set +o errexit",
+    "set +uo errexit",
+    'sh -c "set +o errexit"',
+    "eval 'set +o errexit'",
+  ]) {
+    assert.match(checkSmoke(Buffer.from(`#!/bin/sh\nset -eu\n${line}\nfalse\n`)).join("\n"), /set \+e/);
+  }
+  let nested = "set +o errexit";
+  for (let d = 0; d < 12; d++) nested = `echo "$(${nested})"`;
+  assert.match(checkSmoke(Buffer.from(`#!/bin/sh\nset -eu\n${nested}\n`)).join("\n"), /set \+e/);
+});

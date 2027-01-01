@@ -355,7 +355,7 @@ function shellCommandOperands(name, args) {
 
 function applyConservativeSmokeFallback(script, state) {
   for (const raw of script.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))) {
-    if (/(?:^|[\s;|&({'"`])\s*set\s+(?:[-+][a-zA-Z]+\s+)*\+[a-zA-Z]*e[a-zA-Z]*(?=$|[\s;|&)}'"`])/.test(raw)) state.setPlusE = true;
+    if (/(?:^|[\s;|&({'"`])\s*set\s+(?:[-+][a-zA-Z]+\s+)*(?:\+[a-zA-Z]*e[a-zA-Z]*|\+[a-zA-Z]*o\s+errexit)(?=$|[\s;|&)}'"`])/.test(raw)) state.setPlusE = true;
     if (raw.includes("&&") && !/^(?:if|elif|while|until)\s/.test(raw)) state.badAnd = true;
   }
 }
@@ -381,7 +381,7 @@ function scanSmokeScript(script, state, depth = 0) {
       else if (kw === "then" || kw === "do" || kw === "else" || kw === "fi" || kw === "done") inCondition = false;
     }
 
-    if (res.name === "set" && res.args.some((a) => /^\+[a-zA-Z]*e[a-zA-Z]*$/.test(a.value))) {
+    if (res.name === "set" && res.args.some((a, i) => /^\+[a-zA-Z]*e[a-zA-Z]*$/.test(a.value) || (/^\+[a-zA-Z]*o$/.test(a.value) && res.args[i + 1]?.value === "errexit"))) {
       state.setPlusE = true;
     }
 
