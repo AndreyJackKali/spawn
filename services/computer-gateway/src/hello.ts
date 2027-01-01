@@ -54,6 +54,7 @@ function nameIn(hello: Reader): Hello {
   hello.take(hello.number(2));
   hello.take(hello.number(1));
   const extensions = new Reader(hello.take(hello.number(2)));
+  if (hello.left > 0) return "wrong";
   let name: string | null = null;
   while (extensions.left > 0) {
     const kind = extensions.number(2), body = extensions.take(extensions.number(2));
@@ -62,7 +63,9 @@ function nameIn(hello: Reader): Hello {
     if (name !== null) return "wrong";
     const outer = new Reader(body), names = new Reader(outer.take(outer.number(2)));
     if (outer.left > 0 || names.number(1) !== 0) return "wrong";
-    name = names.take(names.number(2)).toString("latin1").toLowerCase();
+    const nameLen = names.number(2);
+    if (nameLen === 0) return "wrong";
+    name = names.take(nameLen).toString("latin1").toLowerCase();
     if (names.left > 0) return "wrong";
   }
   return name === null ? "wrong" : { name };
