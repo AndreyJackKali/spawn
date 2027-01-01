@@ -726,6 +726,17 @@ test('rejects fixed-mode manifests listing more than one loopback port', () => {
   );
 });
 
+test('rejects setup flags without a value at the end of the command', () => {
+  for (const [flag, reason] of [
+    ['--client-id', /setup_command_client_id_mismatch/],
+    ['--oauth-client-id', /setup_command_client_id_mismatch/],
+    ['--callback-port', /setup_command_callback_port_mismatch/],
+  ]) {
+    const setup_command = `example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT} ${flag}`;
+    assert.throws(() => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES), reason, flag);
+  }
+});
+
 test('rejects a setup_command that drifts from the manifest endpoint, client, or callback port', () => {
   // setup_command is the copy-paste path users actually run, and the host
   // never reads connector.json: a command naming another endpoint, client

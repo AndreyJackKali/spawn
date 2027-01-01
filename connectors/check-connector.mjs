@@ -912,7 +912,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
         (/^--(?:oauth-)?client-id$/.test(scanTokens[i])
           ? [null, scanTokens[i + 1]]
           : null);
-      if (client && client[1] !== undefined && client[1] !== clientId) {
+      if (client && client[1] !== clientId) {
         throw new Error('setup_command_client_id_mismatch');
       }
       const callback =
@@ -922,8 +922,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
           : null);
       if (
         callback &&
-        callback[1] !== undefined &&
-        (!/^\d+$/.test(callback[1]) || !loopbackPorts.has(Number(callback[1])))
+        (callback[1] === undefined || !/^\d+$/.test(callback[1]) || !loopbackPorts.has(Number(callback[1])))
       ) {
         throw new Error('setup_command_callback_port_mismatch');
       }
