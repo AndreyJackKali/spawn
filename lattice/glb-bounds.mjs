@@ -60,6 +60,7 @@ export function sceneBounds(gltf, bin) {
       for (const [x, y, z] of points(gltf, bin, accessor)) {
         for (let axis = 0; axis < 3; axis++) {
           const at = m[axis] * x + m[4 + axis] * y + m[8 + axis] * z + m[12 + axis];
+          if (!Number.isFinite(at)) throw new Error("a POSITION vertex or node transform is not finite");
           if (at < min[axis]) min[axis] = at;
           if (at > max[axis]) max[axis] = at;
         }

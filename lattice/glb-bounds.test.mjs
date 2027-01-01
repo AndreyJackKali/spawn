@@ -98,3 +98,26 @@ test("sceneBounds accepts an empty POSITION accessor as no geometry", () => {
   const { gltf, bin } = fixture({ count: 0 });
   assert.equal(sceneBounds(gltf, bin), null);
 });
+
+test("sceneBounds rejects NaN or non-finite vertex coordinates and malformed node matrices", () => {
+  const floats = new Float32Array([0, 0, 0, 1, 2, 3, Number.NaN, 0, 0]);
+  const bin = new Uint8Array(floats.buffer);
+  const gltf = {
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+  };
+  assert.throws(() => sceneBounds(gltf, bin), /not finite/);
+
+  const validFloats = new Float32Array([0, 0, 0, 1, 1, 1]);
+  const validBin = new Uint8Array(validFloats.buffer);
+  const badNodeGltf = {
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 24 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 2, type: "VEC3" }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    nodes: [{ mesh: 0 }, { mesh: 0, matrix: [1, 0, 0, 0] }],
+    scenes: [{ nodes: [0, 1] }],
+    scene: 0,
+  };
+  assert.throws(() => sceneBounds(badNodeGltf, validBin), /not finite/);
+});
