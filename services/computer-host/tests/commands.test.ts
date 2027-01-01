@@ -427,3 +427,19 @@ test("what runs the setup lets a program say what runs it", { skip: process.plat
     writeFileSync(file, `#!${process.execPath}\nconsole.log("node");\n`); chmodSync(file, 0o755); assert.equal(run(), "node\n");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("Commands.read and Commands.wait reject negative, non-integer, and non-finite offsets or wait durations", async (t) => {
+  const b = open(t), id = await awake(b), op = command(b, id, ["echo", "hello"]);
+  await b.commands.start(op);
+  await finished(b, id, op.input.command_id);
+  const cmd = op.input.command_id;
+  for (const badFrom of [-1, -100, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => b.commands.read(id, cmd, badFrom), refuses("COMPUTER_REQUEST_INVALID"), `read from=${badFrom}`);
+    await assert.rejects(() => b.commands.wait(id, cmd, 10, badFrom), refuses("COMPUTER_REQUEST_INVALID"), `wait from=${badFrom}`);
+  }
+  for (const badMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(() => b.commands.wait(id, cmd, badMs), refuses("COMPUTER_REQUEST_INVALID"), `wait ms=${badMs}`);
+  }
+  const ok = b.commands.read(id, cmd, 0);
+  assert.deepEqual([ok.from, ok.cut, ok.next], [0, 0, 6]);
+});

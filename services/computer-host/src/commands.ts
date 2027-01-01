@@ -214,6 +214,8 @@ export class Commands {
 
   /** Waits until it ended, or until there is something after `from`, or for so long. */
   async wait(computer: string, id: string, ms: number, from: number | null = null): Promise<void> {
+    if (!Number.isFinite(ms) || ms < 0) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "wait is not a non-negative number");
+    if (from !== null && (!Number.isSafeInteger(from) || from < 0)) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "from is not a non-negative integer");
     const until = Date.now() + Math.min(ms, COMPUTER_LIMITS.callWaitSeconds * 1000);
     for (;;) {
       const row = this.of(computer, id), left = until - Date.now();
@@ -233,6 +235,7 @@ export class Commands {
   }
 
   private view(row: Row, asked = 0): CommandView {
+    if (!Number.isSafeInteger(asked) || asked < 0) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "from is not a non-negative integer");
     if (asked > row.wrote) throw new ComputerRefusal("COMPUTER_REQUEST_INVALID", "from is after the end");
     const page = COMPUTER_LIMITS.outputPageBytes, taken: Uint8Array[] = [], { journal } = this.host;
     // What isn't kept any more is jumped over, and said.
