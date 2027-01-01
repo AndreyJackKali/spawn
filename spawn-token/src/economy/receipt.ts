@@ -47,7 +47,7 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   requireCondition(plan.requires_human_review===true&&plan.can_sign===false&&plan.can_execute===false&&plan.irreversible_admin_revocation===false,'PLAN_AUTHORITY_MISMATCH');
   const {plan_hash,...unsigned}=plan;requireCondition(plan_hash===await sha256(canonicalJson(unsigned)),'PLAN_HASH_MISMATCH');
   requireCondition(plan.economy_id===binding.economy_id&&plan.agent_id===binding.agent_id&&plan.owner_id===binding.owner_id&&plan.policy_version===policy.version&&plan.network===binding.network&&plan.genesis_hash===binding.genesis_hash&&plan.mint_address===binding.mint_address&&policy.economy_id===binding.economy_id&&policy.owner_id===binding.owner_id&&policy.fee_basis==='creator_fees_received'&&policy.platform_share_bps===2000,'PLAN_IDENTITY_MISMATCH');
-  requireCondition(Number.isSafeInteger(binding.launch_slot)&&binding.launch_slot>=0&&Number.isSafeInteger(plan.observed_slot)&&plan.observed_slot>=binding.launch_slot,'FINALITY_SLOT_MISMATCH');
+  requireCondition(Number.isSafeInteger(binding.launch_slot)&&binding.launch_slot>=1&&Number.isSafeInteger(plan.observed_slot)&&plan.observed_slot>=binding.launch_slot,'FINALITY_SLOT_MISMATCH');
   // A 32-byte mint is at most 44 base58 characters; refuse an overlong
   // mint by length before PublicKey base58-decodes it quadratically
   // here and at the bonding-curve derivation below, as

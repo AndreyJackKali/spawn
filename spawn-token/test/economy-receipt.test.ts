@@ -84,7 +84,7 @@ describe('verifyEconomyFeeReceipt slot and status shape guards',()=>{
   expect(res).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
  });
 
- it.each([-1,42.5,Number.NaN,Number.POSITIVE_INFINITY])('rejects invalid binding.launch_slot %s',async(badSlot)=>{
+ it.each([-1,0,42.5,Number.NaN,Number.POSITIVE_INFINITY])('rejects invalid binding.launch_slot %s',async(badSlot)=>{
   const plan=await makePlan(45);
   const tx=await makeTx(plan,50);
   const res=await verifyEconomyFeeReceipt({...baseBinding,launch_slot:badSlot},policy,plan,SIG,makeRpc(tx));
