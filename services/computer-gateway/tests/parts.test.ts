@@ -106,3 +106,15 @@ test("settings and the address that virtax gives", () => {
   assert.equal(readSettings({ control: "/run/spawn/control", refuse: [] }).control, "/run/spawn/control");
   for (const wrong of [null, {}, { control: "x", refuse: [] }, { control: "/x" }, { control: "/x", refuse: [1] }, { control: "/x", refuse: [], dns: "1.1.1.1" }]) assert.throws(() => readSettings(wrong));
 });
+
+test("Outside compares own IPv6 canonically and validates refuse entries", () => {
+  const outside = new Outside(["::ffff:9.9.9.9"], () => ["2a00::5", "::ffff:1.2.3.4"]);
+  assert.equal(outside.has("2a00:0:0:0:0:0:0:5"), false);
+  assert.equal(outside.has("2A00:0000::0005"), false);
+  assert.equal(outside.has("1.2.3.4"), false);
+  assert.equal(outside.has("9.9.9.9"), false);
+  assert.equal(outside.has("::ffff:9.9.9.9"), false);
+  for (const bad of ["9.9.9.9/", "9.9.9.9/24/8", "9.9.9.9/abc", "9.9.9.9/33", "2606:4700::/129", "9.9.9.9/-1"]) {
+    assert.throws(() => new Outside([bad]), `expected throw for ${bad}`);
+  }
+});

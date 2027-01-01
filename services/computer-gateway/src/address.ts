@@ -33,15 +33,31 @@ export class Outside {
   constructor(refuse: readonly string[] = [], own: () => string[] = ownAddresses) {
     this.own = own;
     for (const one of refuse) {
-      const [net, bits] = one.split("/") as [string, string?], kind = isIP(net);
+      const parts = one.split("/");
+      if (parts.length > 2) throw new Error(`not an address: ${one}`);
+      const [rawNet, bits] = parts as [string, string?];
+      const net = bits === undefined ? plainAddress(rawNet) : rawNet.toLowerCase();
+      const kind = isIP(net);
       if (kind === 0) throw new Error(`not an address: ${one}`);
-      this.refused.addSubnet(net, bits === undefined ? (kind === 4 ? 32 : 128) : Number(bits), kind === 4 ? "ipv4" : "ipv6");
+      const maxBits = kind === 4 ? 32 : 128;
+      if (bits !== undefined && !/^\d+$/.test(bits)) throw new Error(`not an address: ${one}`);
+      const prefix = bits === undefined ? maxBits : Number(bits);
+      if (prefix > maxBits) throw new Error(`not an address: ${one}`);
+      this.refused.addSubnet(net, prefix, kind === 4 ? "ipv4" : "ipv6");
     }
   }
   has(given: string): boolean {
-    const address = plainAddress(given);
+    const address = plainAddress(given), kind = isIP(address);
+    if (!isPublic(address)) return false;
+    const type = kind === 4 ? "ipv4" : "ipv6";
     // A server can have a public address too, and what listens there is meant for SPAWN and not for a computer.
-    return isPublic(address) && !this.refused.check(address, isIP(address) === 4 ? "ipv4" : "ipv6") && !this.own().includes(address);
+    if (this.refused.check(address, type)) return false;
+    const ownList = new BlockList();
+    for (const one of this.own()) {
+      const plain = plainAddress(one), ownKind = isIP(plain);
+      if (ownKind === 4 || ownKind === 6) ownList.addAddress(plain, ownKind === 4 ? "ipv4" : "ipv6");
+    }
+    return !ownList.check(address, type);
   }
 }
 const ownAddresses = () => Object.values(networkInterfaces()).flatMap((list) => list ?? []).map((one) => plainAddress(one.address));
