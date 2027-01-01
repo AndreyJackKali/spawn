@@ -64,11 +64,11 @@ export function parsePktLines(buf: Uint8Array): Uint8Array[] {
   let off = 0;
   while (off + 4 <= buf.byteLength) {
     const lenHex = decoder.decode(buf.subarray(off, off + 4));
+    if (!/^[0-9a-f]{4}$/i.test(lenHex)) break;
     const len = parseInt(lenHex, 16);
-    if (!Number.isFinite(len)) break;
     off += 4;
     if (len === 0 || len === 1 || len === 2) continue;
-    if (off + len - 4 > buf.byteLength) break;
+    if (len < 4 || off + len - 4 > buf.byteLength) break;
     lines.push(buf.subarray(off, off + len - 4));
     off += len - 4;
   }
