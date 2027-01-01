@@ -104,6 +104,21 @@ test('a throttled start waits as long as asked, spreads out and gives up after a
   assert.ok(b.started.includes('three'));
 });
 
+test('a rate limit on the last try still pauses other starts on that account', async () => {
+  const b = bench({ maxTries: 1 });
+  const first = b.add('owner-a', 'room-1', 'one');
+  b.answer = (entry) => entry.input === 'one' ? { kind: 'rate-limited' } : { kind: 'started', originalId: 'original-two' };
+  await b.queue.work();
+  assert.equal(b.queue.find(first.entryRef)!.state, 'refused');
+
+  b.add('owner-b', 'room-2', 'two');
+  b.now += LIMITS.firstBackoffMs - 1;
+  assert.equal((await b.queue.work()).started, 0);
+  b.now += 1;
+  assert.equal((await b.queue.work()).started, 1);
+  assert.deepEqual(b.started, ['one', 'two']);
+});
+
 test('a start that never answers is asked for again, and in the end left to recovery', async () => {
   const b = bench({ maxTries: 2 });
   const entry = b.add('owner-a', 'room-1', 'one');

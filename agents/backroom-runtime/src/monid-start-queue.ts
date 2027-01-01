@@ -274,8 +274,9 @@ export class MonidStartQueue {
         const { firstBackoffMs, maxBackoffMs } = this.limits;
         const backoff = Math.min(firstBackoffMs * 2 ** Math.min(entry.tries - 1, 30), maxBackoffMs);
         this.sql.exec(`UPDATE monid_start_queue SET state = 'waiting', ready_ms = ?, code = ? WHERE entry_ref = ?`, this.now() + backoff + this.jitter(backoff), outcome.kind === 'not-sent' ? outcome.code : 'MONID_RATE_LIMITED', ref);
-        if (outcome.kind === 'rate-limited') this.pause(accountRef, null);
       }
+      // The account must back off even when this entry has no tries left.
+      if (outcome.kind === 'rate-limited') this.pause(accountRef, null);
     });
   }
   private jitter(span: number): number { return Math.floor(Math.min(Math.max((this.ports.random ?? Math.random)(), 0), 0.999) * span); }
